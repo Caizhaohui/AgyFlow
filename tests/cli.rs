@@ -386,12 +386,10 @@ fn legacy_project_metadata_is_read_and_migrated_with_validation()
     fs::rename(&current, &legacy)?;
     let config = legacy.join("project.toml");
     let original = fs::read_to_string(&config)?;
-    fs::write(
-        &config,
-        format!(
-            "{original}\n[validation]\ntest_commands = [[\"cargo\", \"test\"]]\nrequires_hpc = true\n"
-        ),
-    )?;
+    let original = format!(
+        "{original}\n[validation]\ntest_commands = [[\"cargo\", \"test\"]]\nrequires_hpc = true\n"
+    );
+    fs::write(&config, &original)?;
 
     let status = f.run(&["status", "--json"])?;
     assert!(status.status.success());
@@ -412,6 +410,7 @@ fn legacy_project_metadata_is_read_and_migrated_with_validation()
     );
 
     assert!(f.run(&["init"])?.status.success());
+    assert_eq!(fs::read_to_string(current.join("project.toml"))?, original);
     let migrated: toml::Value = toml::from_str(&fs::read_to_string(current.join("project.toml"))?)?;
     assert_eq!(
         migrated["validation"]["test_commands"][0][0].as_str(),

@@ -73,13 +73,16 @@ impl Project {
             Some(legacy_dir) => self.read_metadata(&legacy_dir)?,
             None => None,
         };
-        let metadata = legacy.unwrap_or(Metadata {
-            schema: 1,
-            project_id: self.id.clone(),
-            worktree: self.root.clone(),
-            validation: None,
-        });
-        let data = toml::to_string(&metadata).map_err(|_| Error::Config)?;
+        let data = match legacy {
+            Some(data) => data,
+            None => toml::to_string(&Metadata {
+                schema: 1,
+                project_id: self.id.clone(),
+                worktree: self.root.clone(),
+                validation: None,
+            })
+            .map_err(|_| Error::Config)?,
+        };
         if publish(&dir, data.as_bytes())? {
             fsync(&root).map_err(|_| Error::Write)?;
             return Ok(true);
@@ -91,7 +94,7 @@ impl Project {
         }
     }
 
-    fn read_metadata(&self, dir: &OwnedFd) -> Result<Option<Metadata>, Error> {
+    fn read_metadata(&self, dir: &OwnedFd) -> Result<Option<String>, Error> {
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let file = match openat(dir, CONFIG, flags, Mode::empty()) {
             Ok(fd) => File::from(fd),
@@ -103,7 +106,7 @@ impl Project {
         if stored.schema != 1 || stored.project_id != self.id || stored.worktree != self.root {
             return Err(Error::Config);
         }
-        Ok(Some(stored))
+        Ok(Some(data))
     }
 }
 
