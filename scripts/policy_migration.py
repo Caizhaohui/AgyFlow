@@ -605,7 +605,7 @@ def apply(confirm: bool) -> None:
         print(f"backup          : {backup_dir}")
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
-        print(f"rollback        : {sys.argv[0]} rollback --backup {backup_dir}")
+        print(f"rollback        : {REPO / 'scripts/migrate_policy_v42.sh'} rollback --backup {backup_dir}")
     finally:
         release_lock()
 
