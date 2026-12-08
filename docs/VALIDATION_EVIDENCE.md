@@ -13,13 +13,14 @@
 | qfree / vnode2 | 3504211 | 第三轮独立审查修正，revision `acafa4b49ce53f0ed275080c1b63989defa078c9`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504232 | 第四轮独立审查修正，revision `0f5707ea874be75d7ca4e344343c20d7ef56a08b`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504268 | 第五轮独立审查修正，revision `93634a1107ff7dc3b34986351cd8b10df7cd25c3`，Slurm COMPLETED / 0:0 |
-| qfree / vnode2 | 3504276 | 第六轮独立审查修正，精确源码 revision `371f1b294ce4e7c476b485b47a0cf17b9ccf3a82`，Slurm COMPLETED / 0:0 |
+| qfree / vnode2 | 3504276 | 第六轮独立审查修正，revision `371f1b294ce4e7c476b485b47a0cf17b9ccf3a82`，Slurm COMPLETED / 0:0 |
+| qfree / vnode2 | 3504296 | 第七轮独立审查修正，精确源码 revision `43528d621e40fee1a260e80aee3d406a39490aa1`，Slurm COMPLETED / 0:0 |
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
-验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 通过 8 个单元与 16 个 CLI 集成测试；作业 `3504113`、`3504188`、`3504211`、`3504232`、`3504268` 与 `3504276` 通过 10 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log`、`target/slurm-3504113.log`、`target/slurm-3504188.log`、`target/slurm-3504211.log`、`target/slurm-3504232.log`、`target/slurm-3504268.log` 与 `target/slurm-3504276.log`。
+验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 通过 8 个单元与 16 个 CLI 集成测试；作业 `3504113`、`3504188`、`3504211`、`3504232`、`3504268`、`3504276` 与 `3504296` 通过 10 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log`、`target/slurm-3504113.log`、`target/slurm-3504188.log`、`target/slurm-3504211.log`、`target/slurm-3504232.log`、`target/slurm-3504268.log`、`target/slurm-3504276.log` 与 `target/slurm-3504296.log`。
 
-`371f1b2` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,856,392 字节，SHA-256 为 `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26`。该二进制与 `acafa4b`/`0f5707e`/`93634a1` 的构建产物相同，为第六轮审查修正后的构建产物。
+`43528d6` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,856,392 字节，SHA-256 为 `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26`。该二进制与 `acafa4b`/`0f5707e`/`93634a1`/`371f1b2` 的构建产物相同，为第七轮审查修正后的构建产物。
 
 ## V4.2 候选包与全局迁移
 

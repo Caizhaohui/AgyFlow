@@ -371,3 +371,51 @@ The fifth-pass change introduces a `TypeError` on the normal migration path. `pl
 - `policy` returned `4.2 / PASS` with binding `PASS`; `gate` returned `DENY` with exactly four Runtime blockers; `contract` returned v1 `UNIMPLEMENTED`.
 - **UNVERIFIED:** independent Slurm accounting, live Runtime quiescence, interruption/corruption/concurrent-write behavior, historical external OMA state.
 ```
+
+## 第七轮流
+
+| 项目 | 值 |
+|---|---|
+| 第七轮审查 docs revision | `e7b86cc29ada2f1e1940f97194c72b835cca241d` |
+| 第七轮审查 code/candidate revision | `371f1b294ce4e7c476b485b47a0cf17b9ccf3a82` |
+| 第七轮结论 | `AMEND_REQUIRED`（仅 Low） |
+| 第七轮原始输出 SHA-256 | `769722c65da3d8df46cf2c70dcae29f1a9e4063fc86ed34b5e9e6c9f2c73b455` |
+
+第七轮确认 `staged binding validation`、`rollback guide`、`recorded evidence`、`gate/contract/mock/launcher` 为 `PASS`。剩余 Low：
+
+- `plan()` 调用 `validate_inputs()` 会创建 `STATE_DIR`，不是严格只读。
+- 复用已部署 binding 作为候选时，`make_stage()` 会插入第二个 `migrated_from`，触发重复键拒绝。
+- 验证记录表格的 accounting note 位置曾被指出破坏表格（已调整到行后）。
+
+修正：
+
+- `validate_inputs(create_state: bool = True)`；`plan`/`verify` 使用 `create_state=False`，不再创建状态目录。
+- `make_stage()` 先删除所有现有 `migrated_from` 行，再插入唯一一行；复用部署 binding 的候选现在可以通过 staging。
+- 验证记录表格保持 3 列，accounting note 位于行后。
+
+## 第七轮审查器原始输出
+
+```text
+## Verdict — AMEND_REQUIRED
+
+The staged binding check and rollback sequence are in place. The validation evidence table remains malformed, and `plan` can create a state directory.
+
+### Sixth-pass verification
+
+| Item | Result | Evidence |
+|---|---|---|
+| 1. Staged binding validation | PASS | `apply` reads the staged binding through the same Python validator used by `plan`, before writing the recovery marker or replacing active files. |
+| 2. Rollback guide | PASS | The documented sequence matches `rollback_from`: marker identity, backup hashes, quiescence recheck, `ROLLBACK_IN_PROGRESS`, install, verify, and clear. |
+| 3. Validation evidence table | FAIL | The accounting note is after the rows. The header has three cells and the separator has four. |
+| 4. Regression | PASS for gate/contract/mock/launcher; UNVERIFIED for current plan/temp apply-rollback execution. |
+| 5. Recorded evidence | PASS | Job 3504276 records revision, 10 unit + 16 integration tests, release completion, matching binary hash. |
+
+### Additional findings
+
+- **Low, pre-existing — `plan` can write to disk.** `plan()` calls `validate_inputs()`, which creates `STATE_DIR` and missing parents.
+- **Low — A custom candidate reused from a deployment can pass `plan` and fail staging.** When the candidate already has one `migrated_from` key, `make_stage()` inserts a second.
+
+### Checks and limitations
+
+**UNVERIFIED:** independent Slurm accounting, live Runtime quiescence, concurrent OMA writes, recovery under interruption or corruption, and historical preservation of external OMA state.
+```
