@@ -403,24 +403,21 @@ fn legacy_project_metadata_is_read_and_migrated_with_validation()
     assert_eq!(gate.status.code(), Some(2));
     let gate: Value = serde_json::from_slice(&gate.stdout)?;
     assert_eq!(gate["project"]["initialized"], true);
-    assert!(!gate["blockers"]
-        .as_array()
-        .expect("blockers are an array")
-        .iter()
-        .any(|blocker| blocker == "PROJECT_NOT_INITIALIZED"));
+    assert!(
+        !gate["blockers"]
+            .as_array()
+            .expect("blockers are an array")
+            .iter()
+            .any(|blocker| blocker == "PROJECT_NOT_INITIALIZED")
+    );
 
     assert!(f.run(&["init"])?.status.success());
-    let migrated: toml::Value = toml::from_str(&fs::read_to_string(
-        current.join("project.toml"),
-    )?)?;
+    let migrated: toml::Value = toml::from_str(&fs::read_to_string(current.join("project.toml"))?)?;
     assert_eq!(
         migrated["validation"]["test_commands"][0][0].as_str(),
         Some("cargo")
     );
-    assert_eq!(
-        migrated["validation"]["requires_hpc"].as_bool(),
-        Some(true)
-    );
+    assert_eq!(migrated["validation"]["requires_hpc"].as_bool(), Some(true));
     assert!(legacy.join("project.toml").exists());
     Ok(())
 }
