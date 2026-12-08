@@ -5,8 +5,8 @@
 | R0 | PARTIALLY_VALIDATED |
 | R1 | HOST_VALIDATED（只读能力），MOCK_VALIDATED（策略正例与隔离），真实启动 BLOCKED |
 | R2-A 全局策略 | V4.2 已激活，指纹 `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`，备份与回滚已验证 |
-| R2-B 策略执行 | HOST_VALIDATED（`gate` / `contract` / Mock 适配层），真实派发 DENY |
-| 实现及验证 Git revision | `a173be08eea54cb7f4814756a432d9b4cacda6e5` |
+| R2-B 策略执行 | HOST_VALIDATED（`gate` / `contract` / Mock 适配层），第二轮审查修正完成，第三轮待审，真实派发 DENY |
+| 实现及验证 Git revision | `211bda6e2f8922bb612d6ff62e0905e3fddc995e` |
 | Independent Review | R1 见 [独立审查记录](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md)；R2 待审查 |
 | Production Activation | NOT_AUTHORIZED |
 | Next Phase | R2 Runtime 接口实现（需要 `allow_oma_patch` 或独立 OMA 分支） |
