@@ -29,3 +29,22 @@
 3. 旧 XDG 配置测试没有证明 fallback 生效。现在使用无效旧 schema 验证读取，并验证新配置优先级和旧文件未变化。
 
 审查器启动时报告其沙箱为 `danger-full-access`。它没有修改 tracked files；首轮报告作为 findings 已保存，其额外验证使用临时 fixture。Follow-up 将使用显式 read-only 配置。当前 revision `b83fd6f5b07b4974cedeaff98f479d132299ee22` 的复审状态仍为 `REVIEW_PENDING`。
+
+### 第二轮 Codex 只读审查
+
+| 项目 | 值 |
+|---|---|
+| Reviewer | Codex CLI 0.172.0，GPT-6.2-Sol |
+| Review session | `01a2553e-8539-73f2-afca-d3dad0f8699e` |
+| Compared range | `2d3adc4bcd0263998c0fe1c2338bc892961c7a7a` → `9fb09a5` |
+| 沙箱 | `read-only`；审查未运行测试 |
+| 结论 | `AMEND_REQUIRED`，2 项 P2、1 项 P3 |
+| 输出 SHA-256 | `58cf8e92b9f957f0feba624af27d2b678eb04c37685de0a52d9661ac6f7a3e5f` |
+
+发现及修正：
+
+1. Slurm 临时目录可能位于其他 Git 工作树内。Smoke 项目现在创建独立 Git repository，防止向父工作树解析。
+2. TOML 重新序列化可能使有效旧文件超过读取大小限制。迁移现在发布已解析校验过的原始 UTF-8 文本，回归测试断言内容完全一致。
+3. 临时路径可能通过 symlink alias 访问。脚本在生成 policy、Runtime 和项目路径前先 canonicalize fixture 根目录。
+
+以上修正由 Slurm job `3505395` 在干净 revision `173ee0d081dab5bf4680d8db967e8fea1a8dc0ad` 验证。最终只读复审状态为 `REVIEW_PENDING`。

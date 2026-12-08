@@ -12,9 +12,9 @@
 | Runtime conformance | UNVERIFIED | 部署声明的 revision 无法从本地部署目录验证；路由、Registry、租约标签与活动策略仍有已记录差异 |
 | R2-A 全局策略 | HOST_VALIDATED | V4.2 已激活；备份与隔离副本 rollback 证据见迁移报告 |
 | R2-B 门禁与契约 | CONTRACT_ONLY | `gate` 为 DENY；契约 v1 为 UNIMPLEMENTED；生产适配器不可用，Mock 仅用于测试 |
-| 当前代码提交 | `b87f984`、`f9ff866`、`d622de9`、`6eda22d`、`b83fd6f` | Clap exit 修正、rename、legacy metadata 兼容与隔离验证；见 [rename 报告](AGYFLOW_RENAME_MIGRATION_REPORT.md) |
-| 当前树验证 | PASS | Slurm job `3505384`，干净 revision `b83fd6f`；Rust 1.89.0，10 单元 + 19 CLI 测试 |
-| 当前独立审查 | REVIEW_PENDING（修正复审中） | 首轮 Codex 审查的 3 项发现已修复；新 revision 的只读复审待完成 |
+| 当前代码提交 | `b87f984`、`f9ff866`、`d622de9`、`6eda22d`、`b83fd6f`、`53b302b`、`173ee0d` | Clap exit 修正、rename、legacy metadata 兼容与隔离验证；见 [rename 报告](AGYFLOW_RENAME_MIGRATION_REPORT.md) |
+| 当前树验证 | PASS | Slurm job `3505395`，干净 revision `173ee0d`；Rust 1.89.0，10 单元 + 19 CLI 测试 |
+| 当前独立审查 | REVIEW_PENDING（最终只读复审中） | 两轮 Codex finding 已修复；最终 revision 的审查待完成 |
 | Production activation | NOT_AUTHORIZED | 不启动 Runtime、不派发模型、不更改生产插件或策略 |
 | 下一阶段 | R2 Runtime 接口实现 | 需单独授权 `allow_oma_patch` 或由 Runtime 维护方提供独立分支 |
 

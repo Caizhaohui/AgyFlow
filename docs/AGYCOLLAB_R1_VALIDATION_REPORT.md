@@ -2,7 +2,7 @@
 
 | 验收项 | 结果 | 证据范围 |
 |---|---|---|
-| 格式、Clippy、编译、release | PASS | Slurm qfree 作业 3505384，干净 revision `b83fd6f`，Rust 1.89.0 |
+| 格式、Clippy、编译、release | PASS | Slurm qfree 作业 3505395，干净 revision `173ee0d`，Rust 1.89.0 |
 | 单元、集成 | PASS | 10 单元 + 19 CLI 测试；旧 metadata、XDG fallback 与隔离 fixture 使用临时目录 |
 | 合法路由、非法 fallback、指纹 | MOCK_VALIDATED | 合成 V4.2 正例与错误变体；主机的 V4.0 策略正确被拒绝 |
 | 缺失 Runtime、异常输入、只读状态 | MOCK_VALIDATED / HOST_VALIDATED | 缺失/非法绑定与未验证状态分开报告 |
@@ -11,7 +11,7 @@
 | 原生 CLI 的覆盖 | PARTIALLY_VALIDATED（诊断） | 2026-12-08 只读复核 OpenCode v2.4.5、Codex 0.172.0 与 Antigravity changelog 1.5.26；无推理或真实 session |
 | Health、专用 Agent、会话与所有权 | BLOCKED | 缺少可信的项目级只读状态、原子会话绑定和权限证据 |
 | Runtime 保全 | HOST_VALIDATED（只读冒烟） | 关键状态元数据的一致性，见原始证据 |
-| 独立审查 | REVIEW_PENDING（修正复审中） | 首轮 3 项发现已修复，既有 PASS 仍仅适用于其历史 revision，见[审查记录](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md) |
+| 独立审查 | REVIEW_PENDING（最终只读复审中） | 两轮 findings 已修复，既有 PASS 仍仅适用于其历史 revision，见[审查记录](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md) |
 | 生产验证 | 未执行 | 生产激活未授权 |
 
 本轮开发未修改生产项目、生产插件或全局策略，未使用生产 Dispatch，也未执行 Git push。已有生产状态保持由原 Runtime 管理。具体命令、日志路径和产物校验值见 [验证记录](VALIDATION_EVIDENCE.md)。
