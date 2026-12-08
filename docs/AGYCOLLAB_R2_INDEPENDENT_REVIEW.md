@@ -243,3 +243,73 @@ Migration and recovery still have fail-closed gaps. The gate can reach `ALLOW` w
 - Both policy calls returned `4.2 / PASS` with binding `PASS`; default gate returned `DENY` with exactly the four Runtime blockers; contract returned v1 `UNIMPLEMENTED`; R1 isolation unchanged; launch blocked.
 - **UNVERIFIED:** migration and rollback under interruption, corruption, or concurrent OMA writes; original first-deployment script bytes; historical byte-for-byte preservation of external OMA state.
 ```
+
+## 第四轮流
+
+| 项目 | 值 |
+|---|---|
+| 第四轮审查 docs revision | `a8d249a0e9f280977e63d2fe095db4c3954808f3` |
+| 第四轮审查 code/candidate revision | `acafa4b49ce53f0ed275080c1b63989defa078c9` |
+| 第四轮结论 | `AMEND_REQUIRED` |
+| 第四轮原始输出 SHA-256 | `76af4ff464ae23198c9bdb20f229eef1ef4b636cc6765642308ec3923810088d` |
+
+第四轮确认 `Medium 4`（门禁一致性）、`Medium 5`（契约字段）、`Medium 6`（CLI 输入安全）、`Low 7`（历史元数据）、`Low 8`（Mock worktree 与阻断码映射）为 `PASS`。仍失败：
+
+- `atomic_write()` 仍按路径名创建/替换，再打开目录描述符；`require_canonical_dir()` 仍用 `abspath`，相对路径可通过。
+- `check_recovery()` 只阻断 `IN_PROGRESS`，会删除 `ROLLBACK_IN_PROGRESS`，后续 apply 可丢弃中断的回滚记录。
+- 旧部署备份的 `before` 记录没有 `binding` 字段；新 `verify_state()` 会把 `None` 与 `PASS` 比较，导致 rollback 在恢复文件后失败。
+- 最终活动检查可能重新读取 binding，探测与已验证 root 不同的 Runtime。
+- 文档声称 Mock 覆盖 ownership session 缺失、ownership revision/policy 不匹配，但 Mock 没有这些用例。
+
+针对第四轮的修正：
+
+- `atomic_write()` 先打开目录描述符，再通过 `dir_fd` 创建临时文件、`os.replace` 与 `fsync`；`require_canonical_dir()` 拒绝相对路径并要求 `resolve() == path`。
+- `check_recovery()` 同时阻断 `IN_PROGRESS` 与 `ROLLBACK_IN_PROGRESS`。
+- `verify_state()` 在旧备份没有 `binding` 字段时跳过 binding 比较，仍校验 version/validation/fingerprint；新备份同时校验 binding。
+- 最终活动检查使用已验证的 `active_root`，不再重新解析 binding。
+- `binding_fields()` 拒绝重复键；`runtime_root()` 要求 binding 路径 canonical。
+- 恢复 backup 读回校验；新增 `missing_ownership_session_ref`、`ownership_revision_mismatch`、`ownership_policy_mismatch` Mock 用例与测试。
+
+## 第四轮审查器原始输出
+
+```text
+## Verdict — AMEND_REQUIRED
+
+The fourth pass closes the ownership-evidence gap and adds the missing session-worktree test. Migration still has path-safety and quiescence gaps. The new rollback path can reject all three documented deployment backups after replacing the live files, and a subsequent apply can discard the interrupted-rollback marker. The shipped launcher remains blocked.
+
+## Reviewed revisions and evidence
+
+| Item | Exact revision or fingerprint |
+|---|---|
+| Documentation | `a8d249a0e9f280977e63d2fe095db4c3954808f3` |
+| Code and candidate policy | `acafa4b49ce53f0ed275080c1b63989defa078c9` |
+| R1 baseline | `63335c121822d5e0df423358cd57498487a26250` |
+| Committed candidate, independently recomputed | `12196272d529fe76d80ca0169493706747abede253f2ead7338bd8a2c7080ce0` |
+| Recorded deployment, reconstructed and matched to all four manifest hashes | `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2` |
+| Release binary, independently hashed | `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26` |
+
+### Third-pass findings
+
+| Item | Result | Evidence |
+|---|---|---|
+| 1. High — Migration quiescence | FAIL | `runtime_root()` accepts a noncanonical path after resolving; line parser overwrites duplicate keys; final check reloads the active binding. |
+| 2. High — Atomicity and recovery | FAIL | Automatic rollback skips explicit quiescence; a later apply deletes `ROLLBACK_IN_PROGRESS`. |
+| 3. High — Path safety | FAIL | `atomic_write()` replaces by pathname before opening the directory FD; `require_canonical_dir()` accepts relative paths. |
+| 4. Medium — Gate coherence | PASS | Ownership session reference, lease ID, fence, heartbeat, revision, worktree, fingerprint, and conformance checks are present. |
+| 5. Medium — Contract fields | PASS | `ownership_status`, `session_verify`, `session_bind`, `worktree`, `lease_id`, raw `session_ref`, `fencing_token` present. |
+| 6. Medium — CLI input safety | PASS | Symlink/`/./`/trailing-slash rejection, non-UTF-8 JSON, allowlisted role/revision, redaction. |
+| 7. Low — History and metadata | PASS | Deployment fingerprints, activation time, `migrated_from`, and test counts match. |
+| 8. Low — Mock worktree and blocker mapping | PASS | Session worktree mismatch tested; 40 emitted and 40 documented blocker codes. |
+
+### New findings
+
+1. **High — A subsequent apply discards an interrupted rollback record.**
+2. **High — All three documented deployment backups fail the new binding comparison after installation.**
+3. **Low — The enforcement guide overstates mock coverage.**
+
+### Checks and limitations
+
+- Job `3504211` records revision `acafa4b`, 10 unit and 16 integration tests, release completion, and the matching binary hash.
+- Backup evidence matched; active fingerprint reconstructed; current live policy files **UNVERIFIED** in this pass.
+- Historical preservation of external OMA state and migration behavior under interruption/corruption/concurrent writes are **UNVERIFIED**.
+```
