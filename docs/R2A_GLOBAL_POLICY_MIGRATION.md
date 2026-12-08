@@ -28,7 +28,7 @@
 1. 候选包四文件存在，均为普通文件，不是符号链接。
 2. `agy-collab policy --policy-dir <candidate> --json` 返回 `version = 4.2`、`validation = PASS`、64 位指纹。
 3. 活动策略目录存在，四个活动文件均为普通文件，不是符号链接。
-4. Runtime 数据库只读查询：活动租约数为 0，非终态任务数为 0。
+4. Runtime 数据库只读查询：使用 `mode=ro&immutable=1`，活动租约数为 0，非终态任务数为 0。若存在非空 `-wal`（说明有活动写入者或未应用帧），直接 fail closed，不打开数据库。
 5. `oma_runtime.py` 未运行。
 
 `apply --confirm` 门禁：
@@ -85,7 +85,16 @@ scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z
 ```
 
-## 5. 迁移后仍未闭合的阻断
+## 5. 只读检查的副作用控制
+
+迁移前的 Runtime 活动检查最初使用 `mode=ro` 打开 WAL 数据库，SQLite 在该目录下创建了 0 字节 `oma.db-wal` 和 32 KB `oma.db-shm`。数据库文件本身的大小与 mtime 未变，但该行为不符合“无副作用”要求。已采取以下修正：
+
+- 删除该次检查产生的 0 字节 `-wal` 和 `-shm`；删除前确认没有 OMA 进程持有数据库。
+- 后续检查改用 `file:...?mode=ro&immutable=1`，验证不会创建边车文件。
+- 若检测到非空 `-wal`，脚本直接 fail closed，不打开数据库。
+- 修正后再次运行 `plan`，`oma.db` 大小仍为 466,944 字节，mtime 仍为 `2026-12-01 03:17:34`，目录下无 `-wal`/`-shm`。
+
+## 6. 迁移后仍未闭合的阻断
 
 全局活动策略现在是唯一的 V4.2 数据配置，但 Runtime 执行层没有修改：
 

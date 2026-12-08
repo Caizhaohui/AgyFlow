@@ -103,7 +103,13 @@ db = root / "state/oma.db"
 if not db.exists():
     print("DB_MISSING 0 0")
     raise SystemExit(0)
-con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+wal = db.with_name(db.name + "-wal")
+if wal.exists() and wal.stat().st_size > 0:
+    # A non-empty WAL means an active writer or unapplied frames. Do not open
+    # the database read-only in that state; fail closed instead.
+    print("WAL_ACTIVE 0 0")
+    raise SystemExit(0)
+con = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True, timeout=5)
 con.execute("PRAGMA query_only=ON")
 leases = con.execute(
     "select count(*) from leases where active=1 and (released_at is null or released_at='')"
@@ -136,8 +142,9 @@ plan() {
     a_validation="$(printf '%s' "$active" | json_field validation)"
     a_fingerprint="$(printf '%s' "$active" | json_field fingerprint)"
 
-    local activity leases tasks runtime_proc
+    local activity leases tasks runtime_proc activity_state
     activity="$(runtime_activity)"
+    activity_state="$(printf '%s' "$activity" | awk '{print $1}')"
     leases="$(printf '%s' "$activity" | awk '{print $2}')"
     tasks="$(printf '%s' "$activity" | awk '{print $3}')"
     if pgrep -f 'oma_runtime\.py' >/dev/null 2>&1; then
@@ -157,11 +164,11 @@ plan() {
         say "file             : $file active=$(sha "$CONFIG_DIR/$file") candidate=$(sha "$CANDIDATE/$file")"
     done
 
-    if [ "$leases" != "0" ] || [ "$tasks" != "0" ] || [ "$runtime_proc" = "RUNNING" ]; then
-        say "gate             : BLOCKED (active Runtime lease, task, or runtime process)"
+    if [ "$activity_state" = "WAL_ACTIVE" ] || [ "$leases" != "0" ] || [ "$tasks" != "0" ] || [ "$runtime_proc" = "RUNNING" ]; then
+        say "gate             : BLOCKED (active Runtime lease, task, WAL writer, or runtime process)"
         return 2
     fi
-    say "gate             : PASS (no active Runtime lease, task, or runtime process)"
+    say "gate             : PASS (no active Runtime lease, task, WAL writer, or runtime process)"
     return 0
 }
 
