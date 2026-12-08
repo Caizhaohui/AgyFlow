@@ -1,6 +1,6 @@
 # 安装与回退
 
-源码构建最低经验证工具链为 Rust 1.89，当前验证范围为 Linux 与 Git。HPC 使用已授权 Slurm 计算节点。直接试用仓库的 `target/release/agyflow`，或从计算节点安装到单独目录。
+源码构建最低经验证工具链为 Rust 1.89，当前实测平台为 Linux x86_64 与 Git。HPC 构建、测试和 Clippy 在已授权 Slurm 计算节点执行。Windows、macOS、其他架构和非本机文件系统尚未验证。文件身份依赖规范路径与 Git common directory，移动仓库或在不同挂载路径访问可能产生不同项目 ID；跨主机 ID 映射未实现。目录描述符、symlink 拒绝、原子发布和锁语义也需在目标文件系统单独验证。直接试用仓库的 `target/release/agyflow`，或从计算节点安装到单独目录。
 
 ```bash
 cargo build --release --locked

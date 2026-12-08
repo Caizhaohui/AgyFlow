@@ -58,8 +58,10 @@ Only Git worktree/branch administration was added to the common repository.
 - Git worktree common directory and project-ID preservation: **PASS**.
 - External Runtime binding file and its three required resources: **PASS**.
 - Slurm job `3504609`, Rust `1.89.0`: `cargo fmt --all --check`, locked Clippy,
-  tests, release build, metadata initialization, and `status --json` all
-  **PASS**. Results: 10 unit tests and 18 CLI tests passed.
+  tests, release build, metadata check, and `status --json` all **PASS**.
+  Results: 10 unit tests and 18 CLI tests passed. The log records parent HEAD
+  `2d3adc4` and a dirty working tree containing the rename and exit-code fix,
+  so this run is provisional rather than clean-commit evidence.
 - The migrated status reports policy `4.2`, validation `PASS`, fingerprint
   `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`, Runtime
   binding `PASS`, and the expected external Runtime root. Runtime conformance,
@@ -74,3 +76,7 @@ Only Git worktree/branch administration was added to the common repository.
   exit 2; the correction is isolated in commit `b87f984` and covered by the
   final passing test run.
 - Native plugin JSON and migration/Slurm script syntax checks: **PASS**.
+
+Final clean-commit validation is recorded in [VALIDATION_EVIDENCE.md](VALIDATION_EVIDENCE.md)
+after the rename and CLI fix were committed. The current branch has not received
+an independent review yet; see [R1 review](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md).

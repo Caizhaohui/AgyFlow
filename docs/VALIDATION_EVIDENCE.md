@@ -17,6 +17,7 @@
 | qfree / vnode2 | 3504296 | 第七轮独立审查修正，revision `43528d621e40fee1a260e80aee3d406a39490aa1`，Slurm COMPLETED / 0:0 |
 | qfree / vnode1 | 3504309 | 第八轮独立审查修正，revision `7f6cebd5d5c968af22a2a1196e0ec32d5da3732c`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504329 | 第九轮独立审查修正，精确源码 revision `e28733a128385e4b453a122de8af45baf6a70225`，Slurm COMPLETED / 0:0 |
+| qfree / vnode2 | 3504609 | AgyFlow rename 初验，HEAD `2d3adc4` 且工作树 dirty；10 单元 + 18 CLI 测试、release 和只读状态检查通过。作为 provisional evidence，不能证明某个干净提交 |
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
