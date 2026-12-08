@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
     binding = binding_path.read_text()
     binding, count = re.subn(
         r"(?m)^deployed_runtime_path:.*$",
-        lambda _: f"deployed_runtime_path: {json.dumps(str(runtime))}",
+        lambda _: f"deployed_runtime_path: {json.dumps(str(runtime), ensure_ascii=False)}",
         binding,
     )
     check(count == 1, "candidate binding must contain one Runtime path")
