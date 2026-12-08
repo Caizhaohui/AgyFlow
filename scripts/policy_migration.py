@@ -436,20 +436,24 @@ def make_stage(stage_dir: pathlib.Path, before_version: str) -> dict[str, str]:
     for name in FILES:
         data = read_from_dir(CANDIDATE, name)
         if name == "RUNTIME_BINDING.yaml":
+
+            def key(line: str) -> str:
+                return line.split(":", 1)[0].strip() if ":" in line else ""
+
             lines = [
                 line
                 for line in data.decode("utf-8").splitlines()
-                if not line.startswith("migrated_from:")
+                if key(line) != "migrated_from"
             ]
             now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
             output: list[str] = []
             inserted = False
             for line in lines:
-                if line.startswith("activated_at_local:"):
+                if key(line) == "activated_at_local":
                     output.append(f'activated_at_local: "{now}"')
                 else:
                     output.append(line)
-                if line.startswith("policy_document_version:") and not inserted:
+                if key(line) == "policy_document_version" and not inserted:
                     output.append(f'migrated_from: "V{before_version}"')
                     inserted = True
             data = ("\n".join(output) + "\n").encode("utf-8")
