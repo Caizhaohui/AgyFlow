@@ -8,6 +8,7 @@ agy-collab doctor --json
 agy-collab init
 agy-collab status --json
 agy-collab policy --json
+agy-collab policy --policy-dir ~/Desktop/03_Tool_Development/AgyCollab/policy/v4.2-candidate --json
 agy-collab start --dry-run
 agy-collab resume --dry-run
 ```
@@ -16,6 +17,8 @@ agy-collab resume --dry-run
 
 全局配置采用绝对 `$XDG_CONFIG_HOME/agy-collab/config.toml`，或 `~/.config/agy-collab/config.toml`。默认读取本机发现的 `~/.config/ai-collaboration-v4`。CLI 默认查找常见用户与系统安装目录。其他安装目录可通过全局配置的绝对可执行路径显式绑定。项目元数据仅支持身份和局部测试/HPC 声明。参见 [配置示例](config/agycollab.example.toml)。
 
+`--policy-dir` 是只读覆盖，用于在不改动全局权威配置的情况下校验候选策略包。`policy/v4.2-candidate/` 已通过结构校验（`validation = PASS`），但状态为 `STRUCTURALLY_VALIDATED_NOT_DEPLOYED`。未指定该参数时仍读取现行 V4.0 全局配置并返回 `FAIL`。部署与回滚步骤见 [V4.2 策略对齐包](docs/V4.2_POLICY_ALIGNMENT.md)。
+
 `status` 的正常输出返回 0，启动就绪度由摘要字段表示。策略或诊断有已确认失败时返回 2。当前 `start` 和 `resume`（含 dry-run）返回 2。dry-run 的 `verified_launch_arguments` 是空列表，Runtime 尚无已验证的原子会话绑定与所有权接口。只读状态接口未验证的字段显示 `UNVERIFIED`。
 
-[R0 审计与架构](docs/R0_AUDIT_AND_ARCHITECTURE.md) · [R1 实现](docs/AGYCOLLAB_R1_IMPLEMENTATION_REPORT.md) · [R1 验证](docs/AGYCOLLAB_R1_VALIDATION_REPORT.md) · [安装与回退](docs/INSTALLATION_AND_ROLLBACK.md)
+[R0 审计与架构](docs/R0_AUDIT_AND_ARCHITECTURE.md) · [V4.2 策略对齐](docs/V4.2_POLICY_ALIGNMENT.md) · [Runtime 执行层差异](docs/V4.2_RUNTIME_CONFORMANCE_GAP.md) · [R1 实现](docs/AGYCOLLAB_R1_IMPLEMENTATION_REPORT.md) · [R1 验证](docs/AGYCOLLAB_R1_VALIDATION_REPORT.md) · [安装与回退](docs/INSTALLATION_AND_ROLLBACK.md)

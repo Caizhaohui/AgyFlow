@@ -1,0 +1,267 @@
+schema: v4.model-registry
+version: 2
+candidate_for: "V4.2"
+candidate_status: "STRUCTURALLY_VALIDATED_NOT_DEPLOYED"
+derived_from_sha256: "14a18881fda48f995e991e88b3d99b74c2aac29464da5adcb71e85eb21fcce95"
+derived_from: "~/.config/ai-collaboration-v4/MODEL_REGISTRY.yaml"
+verified_at_utc: "2026-12-08T05:30:00Z"
+verification_sources:
+  - "2026-12-08 read-only: agy models lists gemini-4-hydrogen-medium and gemini-4-neon-high"
+  - "2026-12-08 read-only: opencode models lists zhipuai-coding-plan/glm-5.4, zhipuai-coding-plan/glm-5.3-flash, google/gemini-4-hydrogen, deepseek/deepseek-flash"
+  - "2026-12-08 read-only: codex debug models --bundled lists gpt-6.2-sol and gpt-6.2-astra with high effort"
+  - "Authentication and quota state inherited from the V4.0 registry; not re-verified by this candidate"
+models:
+  agy_gemini_hydrogen_high:
+    logical_name: "Gemini 4 Hydrogen High (Antigravity Subscription Fallback)"
+    cli: "agy"
+    provider: "antigravity"
+    model_id: "gemini-4-hydrogen-high"
+    supported_efforts: ["low", "medium", "high", "xhigh"]
+    default_effort: "high"
+    auth_status: "AUTHENTICATED"
+    subscription_source: "Google AI Pro (Antigravity)"
+    quota_pool: "antigravity-gemini"
+    pool_sharing_status: "ANTIGRAVITY_SUBSCRIPTION_ACTIVE"
+    authorization_scope: []
+    fallback_eligible: false
+    last_smoke_test: "2026-12-07T07:07Z (agy --model gemini-4-hydrogen-high --print PASS -> OK)"
+    enabled: false
+
+  agy_gemini_hydrogen_medium:
+    logical_name: "Gemini 4 Hydrogen Medium"
+    cli: "agy"
+    provider: "antigravity"
+    model_id: "gemini-4-hydrogen-medium"
+    supported_efforts: ["low", "medium", "high", "xhigh"]
+    default_effort: "medium"
+    auth_status: "AUTHENTICATED"
+    subscription_source: "Google AI Pro (Antigravity)"
+    quota_pool: "antigravity-gemini"
+    pool_sharing_status: "SHARED_WITH_OPENCODE_ANTIGRAVITY_AUTH"
+    authorization_scope: ["R0_CONTROLLER"]
+    fallback_eligible: false
+    last_smoke_test: "2026-11-26T06:08:00Z (gemini-4-hydrogen-low PASS)"
+    enabled: true
+
+  agy_gemini_neon_high:
+    logical_name: "Gemini 4 Neon High"
+    cli: "agy"
+    provider: "antigravity"
+    model_id: "gemini-4-neon-high"
+    supported_efforts: ["low", "medium", "high", "xhigh"]
+    default_effort: "high"
+    auth_status: "AUTHENTICATED"
+    subscription_source: "Google AI Pro (Antigravity)"
+    quota_pool: "antigravity-gemini"
+    pool_sharing_status: "SHARED_WITH_OPENCODE_ANTIGRAVITY_AUTH"
+    authorization_scope: ["R7_SCIENTIFIC_ANALYST", "R8_INDEPENDENT_REVIEWER_FALLBACK"]
+    fallback_eligible: true
+    last_smoke_test: "LISTED_IN_AGY_MODELS"
+    enabled: true
+
+  agy_claude_sonnet_high:
+    logical_name: "Claude Sonnet 5.5 High"
+    cli: "agy"
+    provider: "antigravity"
+    model_id: "claude-sonnet-5-5-high"
+    supported_efforts: ["low", "medium", "high"]
+    default_effort: "high"
+    auth_status: "AUTHENTICATED_VIA_AGY"
+    subscription_source: "Antigravity (OmniaKey relay separately BUDGET_PAUSED at $0.1146 < $10 reserve)"
+    quota_pool: "antigravity-claude"
+    pool_sharing_status: "UNKNOWN_WITH_GEMINI"
+    authorization_scope: []
+    fallback_eligible: false
+    last_smoke_test: "2026-11-26T10:20:27Z (agy --print claude-sonnet-5-5-high PASS)"
+    enabled: false
+
+  agy_claude_opus_high:
+    logical_name: "Claude Opus 5.5 High"
+    cli: "agy"
+    provider: "antigravity"
+    model_id: "claude-opus-5-5-high"
+    supported_efforts: ["low", "medium", "high"]
+    default_effort: "high"
+    auth_status: "AUTHENTICATED_VIA_AGY"
+    subscription_source: "Antigravity (OmniaKey relay separately BUDGET_PAUSED)"
+    quota_pool: "antigravity-claude"
+    pool_sharing_status: "UNKNOWN_WITH_GEMINI"
+    authorization_scope: []
+    fallback_eligible: false
+    last_smoke_test: "2026-11-26T10:20:42Z (agy --print claude-opus-5-5-high PASS)"
+    enabled: false
+
+  opencode_glm_5_4:
+    logical_name: "GLM-5.4 (Primary & Repair Developer)"
+    cli: "opencode"
+    provider: "zhipuai-coding-plan"
+    model_id: "zhipuai-coding-plan/glm-5.4"
+    supported_efforts: []
+    default_effort: "EFFORT_UNVERIFIED"
+    auth_status: "STORED"
+    subscription_source: "Zhipu AI Coding Plan"
+    quota_pool: "bigmodel-coding-plan"
+    pool_sharing_status: "SHARED_WITH_GLM_5_3_AND_FLASH"
+    authorization_scope: ["R3_PRIMARY_DEVELOPER"]
+    fallback_eligible: false
+    last_smoke_test: "2026-12-03T00:27:35Z (opencode run zhipuai-coding-plan/glm-5.4 --format json read+write PASS, cost=0, OK_GLM54_M2)"
+    enabled: true
+
+  opencode_glm_5_3:
+    logical_name: "GLM-5.3 (Compatibility Fallback Only)"
+    cli: "opencode"
+    provider: "zhipuai-coding-plan"
+    model_id: "zhipuai-coding-plan/glm-5.3"
+    supported_efforts: []
+    default_effort: "EFFORT_UNVERIFIED"
+    auth_status: "STORED"
+    subscription_source: "Zhipu AI Coding Plan"
+    quota_pool: "bigmodel-coding-plan"
+    pool_sharing_status: "SHARED_WITH_GLM_5_4_AND_FLASH"
+    authorization_scope: []
+    fallback_eligible: false
+    last_smoke_test: "VERIFIED_IN_OMA_M2 (disp-3834eac67304)"
+    enabled: false
+
+  opencode_glm_5_3_flash:
+    logical_name: "GLM-5.3 Flash"
+    cli: "opencode"
+    provider: "zhipuai-coding-plan"
+    model_id: "zhipuai-coding-plan/glm-5.3-flash"
+    supported_efforts: []
+    default_effort: "EFFORT_UNVERIFIED"
+    auth_status: "STORED"
+    subscription_source: "Zhipu AI Coding Plan"
+    quota_pool: "bigmodel-coding-plan"
+    pool_sharing_status: "SHARED_WITH_GLM_5_4_AND_5_3"
+    authorization_scope: ["R4_SECONDARY_DEVELOPER"]
+    fallback_eligible: false
+    last_smoke_test: "LISTED_IN_OPENCODE_MODELS"
+    enabled: true
+
+  opencode_gemini_4_hydrogen:
+    logical_name: "OpenCode Gemini 4 Hydrogen (Fallback 1 on GLM Quota Exhaustion)"
+    cli: "opencode"
+    provider: "google"
+    auth_plugin: "opencode-antigravity-auth@2.1.2 (user reports API setup; auth.json currently stores zhipuai/openai/xai while antigravity-accounts.json stores Google OAuth)"
+    model_id: "google/gemini-4-hydrogen"
+    supported_efforts: []
+    default_effort: "EFFORT_UNVERIFIED"
+    auth_status: "STORED"
+    subscription_source: "OpenCode Google provider"
+    quota_pool: "opencode-google-gemini"
+    pool_sharing_status: "OBSERVED_ANTIGRAVITY_AUTH_PLUGIN_ACTIVE"
+    authorization_scope: ["R3_QUOTA_FALLBACK", "R4_QUOTA_FALLBACK"]
+    fallback_eligible: true
+    last_smoke_test: "2026-12-02T10:30:03Z (opencode run google/gemini-4-hydrogen --format json read+write PASS)"
+    enabled: true
+
+  opencode_gemini_3_1_pro:
+    logical_name: "OpenCode Gemini 3.1 Pro Preview (Quota-Exhaustion Pro Fallback)"
+    cli: "opencode"
+    provider: "google"
+    auth_plugin: "opencode-antigravity-auth@2.1.2"
+    model_id: "google/gemini-3.1-pro-preview"
+    supported_efforts: []
+    default_effort: "EFFORT_UNVERIFIED"
+    auth_status: "AUTHENTICATED_OAUTH"
+    subscription_source: "Antigravity OAuth (opencode-antigravity-auth@2.1.2, subscription-backed)"
+    quota_pool: "antigravity-gemini"
+    pool_sharing_status: "SHARED_WITH_AGY_GEMINI"
+    authorization_scope: []
+    fallback_eligible: false
+    last_smoke_test: "2026-12-02T10:16:48Z (opencode run google/gemini-3.1-pro-preview --format json read+write PASS)"
+    enabled: false
+
+  opencode_gemini_3_8_flash:
+    logical_name: "OpenCode Gemini 3.8 Flash (Quota-Exhaustion Flash Fallback)"
+    cli: "opencode"
+    provider: "google"
+    auth_plugin: "opencode-antigravity-auth@2.1.2"
+    model_id: "google/gemini-3.8-flash"
+    supported_efforts: []
+    default_effort: "EFFORT_UNVERIFIED"
+    auth_status: "AUTHENTICATED_OAUTH"
+    subscription_source: "Antigravity OAuth (opencode-antigravity-auth@2.1.2, subscription-backed)"
+    quota_pool: "antigravity-gemini"
+    pool_sharing_status: "SHARED_WITH_AGY_GEMINI"
+    authorization_scope: []
+    fallback_eligible: false
+    last_smoke_test: "2026-12-02T10:16:24Z (opencode run google/gemini-3.8-flash --format json read+write PASS)"
+    enabled: false
+
+  codex_gpt_6_2_sol:
+    logical_name: "GPT-6.2 Sol"
+    cli: "codex"
+    provider: "chatgpt-plus"
+    model_id: "gpt-6.2-sol"
+    supported_efforts: ["low", "medium", "high", "xhigh", "max", "ultra"]
+    default_effort: "high"
+    auth_status: "STORED"
+    subscription_source: "ChatGPT Plus OAuth (Codex CLI)"
+    quota_pool: "chatgpt-plus"
+    pool_sharing_status: "SHARED_WITH_GPT_6_2_ASTRA"
+    authorization_scope: ["R8_INDEPENDENT_REVIEWER"]
+    fallback_eligible: false
+    last_smoke_test: "VERIFIED_IN_M1RF (task-1775)"
+    enabled: true
+
+  codex_gpt_6_2_astra:
+    logical_name: "GPT-6.2 Astra"
+    cli: "codex"
+    provider: "chatgpt-plus"
+    model_id: "gpt-6.2-astra"
+    supported_efforts: ["low", "medium", "high", "xhigh", "max", "ultra"]
+    default_effort: "xhigh"
+    auth_status: "STORED"
+    subscription_source: "ChatGPT Plus OAuth (Codex CLI)"
+    quota_pool: "chatgpt-plus"
+    pool_sharing_status: "SHARED_WITH_GPT_6_2_SOL"
+    authorization_scope: ["R2_ARCHITECT"]
+    fallback_eligible: false
+    last_smoke_test: "2026-11-26T10:21:20Z (codex exec gpt-6.2-astra low PASS)"
+    enabled: true
+
+  opencode_deepseek_flash:
+    logical_name: "DeepSeek V4.1 Flash (Fallback 2 After OpenCode Gemini Exhaustion)"
+    cli: "opencode"
+    provider: "deepseek"
+    model_id: "deepseek/deepseek-flash"
+    supported_efforts: []
+    default_effort: "EFFORT_UNVERIFIED"
+    auth_status: "STORED"
+    subscription_source: "DeepSeek API (Pay-per-token, bounded pilot budget)"
+    quota_pool: "deepseek-api"
+    pool_sharing_status: "INDEPENDENT_DEEPSEEK_API_POOL"
+    authorization_scope: ["R3_SECONDARY_QUOTA_FALLBACK", "R4_SECONDARY_QUOTA_FALLBACK"]
+    fallback_eligible: true
+    status: "AUTHORIZED_FALLBACK_2_AFTER_GEMINI"
+    last_smoke_test: "2026-12-01T06:04:45Z (preserved historical verification)"
+    enabled: true
+
+  opencode_deepseek_v4_pro:
+    logical_name: "DeepSeek V4 Pro (DISABLED_BY_USER_TEMPORARILY)"
+    cli: "opencode"
+    provider: "deepseek"
+    model_id: "deepseek/deepseek-v4-pro"
+    supported_efforts: []
+    default_effort: "EFFORT_UNVERIFIED"
+    auth_status: "STORED"
+    subscription_source: "DeepSeek API (Pay-per-token, bounded pilot budget)"
+    quota_pool: "deepseek-api"
+    pool_sharing_status: "INDEPENDENT_DEEPSEEK_API_POOL"
+    authorization_scope: []
+    fallback_eligible: false
+    status: "DISABLED_BY_USER_TEMPORARILY"
+    last_smoke_test: "LISTED_IN_OPENCODE_MODELS_UNVERIFIED_ON_DEMAND (2026-12-01)"
+    enabled: false
+
+excluded_providers:
+  - provider: "cursor-pro / cursor-acp / grok"
+    reason: "Excluded by V4.2 §5"
+  - provider: "opencode/*-free / opencode-go / opencode/deepseek-v4.1-flash-free"
+    reason: "Excluded by V4.2 §5"
+  - provider: "deepseek/deepseek-v4-pro / deepseek/deepseek-v4.1-flash-free"
+    reason: "Not authorized by V4.2. Only deepseek/deepseek-flash is authorized as developer fallback 2."
+  - provider: "omo / pi"
+    reason: "Excluded as alternate Controllers by V4.2 §1"

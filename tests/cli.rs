@@ -490,6 +490,57 @@ fn status_cannot_execute_git_from_project_path_or_external_symlink()
 }
 
 #[test]
+fn v42_candidate_package_validates_with_explicit_policy_dir()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("policy/v4.2-candidate");
+    let candidate = f.temp.path().join("candidate");
+    fs::create_dir_all(&candidate)?;
+    for name in [
+        "POLICY_V4.md",
+        "ROUTING.yaml",
+        "MODEL_REGISTRY.yaml",
+        "RUNTIME_BINDING.yaml",
+    ] {
+        fs::copy(source.join(name), candidate.join(name))?;
+    }
+    let binding = fs::read_to_string(candidate.join("RUNTIME_BINDING.yaml"))?;
+    let binding = binding
+        .lines()
+        .map(|line| {
+            if line.starts_with("deployed_runtime_path:") {
+                format!("deployed_runtime_path: {}", f.runtime.display())
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    fs::write(candidate.join("RUNTIME_BINDING.yaml"), binding)?;
+
+    let dir = candidate.to_str().ok_or("candidate path")?;
+    let output = f.run(&["--policy-dir", dir, "policy", "--json"])?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["version"], "4.2");
+    assert_eq!(value["validation"], "PASS");
+    assert_eq!(value["controller_model"], "gemini-4-hydrogen-medium");
+    assert_eq!(value["controller_reasoning"], "medium");
+    assert_eq!(value["runtime"]["binding"], "PASS");
+
+    let output = f.run(&["--policy-dir", "relative", "policy", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    Ok(())
+}
+
+#[test]
 fn doctor_contains_probe_writes_and_reaps_its_process_group()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;

@@ -16,6 +16,9 @@ use crate::{
 #[derive(Parser)]
 #[command(version, about)]
 pub struct Args {
+    /// Read policy documents from this absolute directory
+    #[arg(long, global = true, value_name = "DIR")]
+    policy_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -130,7 +133,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         })?;
         return Ok(0);
     }
-    let config = Config::load()?;
+    let config = Config::load(args.policy_dir.as_deref())?;
     let policy = Policy::inspect(&config);
     let blocked_reason = if policy.validation != "PASS" {
         "Authoritative V4.2 policy validation failed"

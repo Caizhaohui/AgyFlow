@@ -14,6 +14,8 @@ pub enum Error {
     Read,
     #[error("global configuration has an invalid schema or path")]
     Schema,
+    #[error("policy directory override must be an absolute path")]
+    PolicyDir,
 }
 
 #[derive(Default, Deserialize)]
@@ -44,7 +46,7 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn load() -> Result<Self, Error> {
+    pub fn load(policy_override: Option<&Path>) -> Result<Self, Error> {
         let home = env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute() && path.is_dir())
@@ -94,8 +96,13 @@ impl Config {
         if schema != 1 || !valid_paths || !valid_fingerprint {
             return Err(Error::Schema);
         }
+        let policy_dir = match policy_override {
+            Some(path) if path.is_absolute() => path.to_path_buf(),
+            Some(_) => return Err(Error::PolicyDir),
+            None => policy_dir.unwrap_or_else(|| home.join(".config/ai-collaboration-v4")),
+        };
         Ok(Self {
-            policy_dir: policy_dir.unwrap_or_else(|| home.join(".config/ai-collaboration-v4")),
+            policy_dir,
             home,
             cli,
             runtime_dir,

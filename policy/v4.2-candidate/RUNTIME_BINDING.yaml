@@ -1,0 +1,30 @@
+schema: v4.runtime-binding
+version: 1
+candidate_for: "V4.2"
+candidate_status: "STRUCTURALLY_VALIDATED_NOT_DEPLOYED"
+policy_document_version: "4.2"
+activated_at_local: "2026-11-27T09:27:00+08:00"
+framework_id: "ANTIGRAVITY_MULTI_AGENT_V4"
+controller_policy: "STRICT_ANTIGRAVITY_CONTROLLER"
+active_controller: "Antigravity CLI (gemini-4-hydrogen-medium)"
+deployed_runtime_path: "/hpcfs/fhome/caizhh/.local/share/ai-routing/oma-v4-runtime"
+release_branch: "feature/v4-framework"
+release_revision: "ed805827c724970ebcbe987ca653609979ca7c95"
+audited_code_revision: "5492a60ca691b39a474afd36d743f21c65b5225b"
+immutable_staged_release: "/hpcfs/fhome/caizhh/.local/share/ai-routing/v4-staged-release"
+v33_policy_backup: "/hpcfs/fhome/caizhh/.config/ai-collaboration/POLICY.md.backup-v33-pre-v4-20261127T092600"
+monitoring:
+  controller_schedule_cron: "*/10 * * * *"
+  controller_schedule_s: 600
+  controller_schedule_state: "DORMANT_NO_ACTIVE_MILESTONE"
+  worker_process_poll_s: 30
+  task_state_poll_s: 30
+  controller_heartbeat_s: 30
+  slurm_poll_s: 120
+  idle_backoff_s: 1200
+operational_limitations:
+  - "candidate binding; deployment requires separate authorization"
+  - "live_slurm deselected; Slurm recovery verified via mocks only; do not auto-retry ambiguous real Slurm submissions"
+  - "glm-5.4 model availability checked read-only on 2026-12-08; effort remains EFFORT_UNVERIFIED"
+  - "native Antigravity /goal and /schedule are session-scoped; oma_runtime.py provides durable loop"
+  - "worker_started() records controller PID; filesystem containment is check-then-open realpath without O_NOFOLLOW"

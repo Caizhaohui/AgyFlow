@@ -1,0 +1,31 @@
+schema: v4.routing
+version: 2
+
+# V4.2 candidate. Exactly six authorized roles. Two-level developer fallback.
+roles:
+  R0_CONTROLLER:
+    primary: "agy_gemini_hydrogen_medium"
+    controller_exclusivity: "STRICT_ANTIGRAVITY_CONTROLLER"
+  R2_ARCHITECT:
+    primary: "codex_gpt_6_2_astra"
+  R3_PRIMARY_DEVELOPER:
+    primary: "opencode_glm_5_4"
+    quota_fallback: "opencode_gemini_4_hydrogen"
+    secondary_quota_fallback: "opencode_deepseek_flash"
+  R4_SECONDARY_DEVELOPER:
+    primary: "opencode_glm_5_3_flash"
+    quota_fallback: "opencode_gemini_4_hydrogen"
+    secondary_quota_fallback: "opencode_deepseek_flash"
+  R7_SCIENTIFIC_ANALYST:
+    primary: "agy_gemini_neon_high"
+  R8_INDEPENDENT_REVIEWER:
+    primary: "codex_gpt_6_2_sol"
+    routine_effort: "high"
+    critical_effort: "high"
+    independent_non_gpt_fallback: "agy_gemini_neon_high"
+
+complexity_levels:
+  L2_ROUTINE_ENGINEERING: "R4_SECONDARY_DEVELOPER"
+  L3_COMPLEX_ENGINEERING: "R3_PRIMARY_DEVELOPER"
+  L4_SCIENTIFIC_REASONING: "R7_SCIENTIFIC_ANALYST"
+  L5_ARCHITECTURAL_ARBITRATION: "R2_ARCHITECT"
