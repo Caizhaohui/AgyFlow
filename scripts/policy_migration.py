@@ -438,7 +438,9 @@ def make_stage(stage_dir: pathlib.Path, before_version: str) -> dict[str, str]:
         if name == "RUNTIME_BINDING.yaml":
 
             def key(line: str) -> str:
-                return line.split(":", 1)[0].strip() if ":" in line else ""
+                if not line or line[0].isspace() or ":" not in line:
+                    return ""
+                return line.split(":", 1)[0].strip()
 
             lines = [
                 line
