@@ -419,3 +419,42 @@ The staged binding check and rollback sequence are in place. The validation evid
 
 **UNVERIFIED:** independent Slurm accounting, live Runtime quiescence, concurrent OMA writes, recovery under interruption or corruption, and historical preservation of external OMA state.
 ```
+
+## 第八轮流
+
+| 项目 | 值 |
+|---|---|
+| 第八轮审查 docs revision | `1069a478fa696a1e740e34e13cb2590b0ebcfcc2` |
+| 第八轮审查 code/candidate revision | `43528d621e40fee1a260e80aee3d406a39490aa1` |
+| 第八轮结论 | `AMEND_REQUIRED`（仅 Low） |
+| 第八轮原始输出 SHA-256 | `a1dd9b50bdc3ba3a7c46475b8957993f70a13799702fc35c907aca6005783d67` |
+
+第八轮确认 read-only state 处理、gate/contract/mock/launcher 回归、Slurm 证据为 `PASS`。剩余两个 Low：
+
+- `migrated_from :`（冒号前有空格）被 validator 接受，但 staging 的 `startswith("migrated_from:")` 过滤没有删除，导致重复键。
+- `VALIDATION_EVIDENCE.md` 表头 3 列、分隔符 4 列。
+
+修正：
+
+- staging 过滤改为按冒号前 key（去空白）比较，删除所有 `migrated_from` 变体后插入唯一一行；已验证带空格键的候选可以 apply。
+- 表格分隔符改为 3 列。
+
+## 第八轮审查器原始输出
+
+```text
+## Verdict — AMEND_REQUIRED
+
+Two Low issues remain. The validation evidence table still has a four-cell separator, and staging can still reject a reused binding that passes the input validator.
+
+### Verification results
+
+1. PASS — Read-only state-directory handling.
+2. FAIL — Reused deployment binding. `migrated_from :` with a space is accepted by the validator but not removed by the staging filter.
+3. FAIL — Validation evidence table. Header/rows have three cells; separator has four.
+4. PASS — Gate, contract, mock, and launcher regression checks.
+5. PASS — Recorded Slurm evidence. Job 3504296 records revision, 10 unit + 16 integration, release, matching hash.
+
+### Limitations
+
+**UNVERIFIED:** OMA-writer TOCTOU protection, live Runtime quiescence, and independent scheduler accounting.
+```
