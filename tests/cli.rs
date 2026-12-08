@@ -129,9 +129,14 @@ impl Fixture {
     }
 
     fn init_git(&self) -> io::Result<()> {
+        let template = self.temp.path().join("git-template");
+        fs::create_dir_all(&template)?;
         let output = Command::new("git")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TEMPLATE_DIR", template)
             .current_dir(&self.project)
             .args(["init", "--quiet"])
             .output()?;

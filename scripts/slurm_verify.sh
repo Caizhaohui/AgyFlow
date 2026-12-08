@@ -10,6 +10,12 @@ set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 export PATH="$HOME/.cargo/bin:$PATH"
 
+python3 - <<'PY'
+import sys
+if sys.version_info < (3, 11):
+    raise SystemExit("Slurm verification requires Python 3.11+ (tomllib)")
+PY
+
 hostname
 git rev-parse HEAD
 git status --porcelain
@@ -43,6 +49,8 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
     xdg = fixture / "xdg"
     policy = fixture / "policy"
     runtime = fixture / "runtime"
+    git_template = fixture / "git-template"
+    git_hooks = fixture / "git-hooks"
     directories = (
         project,
         home,
@@ -50,6 +58,8 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         policy,
         runtime / "scripts",
         runtime / "src/oma",
+        git_template,
+        git_hooks,
     )
     for directory in directories:
         directory.mkdir(parents=True)
@@ -73,6 +83,12 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         "XDG_CONFIG_HOME": str(xdg),
         "PATH": "/usr/bin:/bin",
         "LC_ALL": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TEMPLATE_DIR": str(git_template),
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.hooksPath",
+        "GIT_CONFIG_VALUE_0": str(git_hooks),
     }
     subprocess.run(
         ["git", "init", "--quiet"],
