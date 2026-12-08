@@ -458,3 +458,45 @@ Two Low issues remain. The validation evidence table still has a four-cell separ
 
 **UNVERIFIED:** OMA-writer TOCTOU protection, live Runtime quiescence, and independent scheduler accounting.
 ```
+
+## 第九轮流
+
+| 项目 | 值 |
+|---|---|
+| 第九轮审查 docs revision | `dd12a3a3308a75221a2c6d0aa54b0ddf05114096` |
+| 第九轮审查 code/candidate revision | `7f6cebd5d5c968af22a2a1196e0ec32d5da3732c` |
+| 第九轮结论 | `AMEND_REQUIRED`（仅一个 Low） |
+| 第九轮原始输出 SHA-256 | `aa131893efacc482ca86aa42384dfc6222ea420688f6bb69b88aa76ceaf05a28` |
+
+第九轮确认 reused `migrated_from`（顶层）、验证表格、Rust/CLI 回归、Slurm 证据为 `PASS`。新增 Low：
+
+- staging 的 key 匹配会去掉缩进，把 `monitoring` 下的嵌套 `activated_at_local` 误当成顶层键重写，可能产生重复顶层键。
+
+修正：
+
+- staging 的 `key()` 只匹配不带前导空白的顶层行；嵌套键保持不变。已验证带嵌套 `activated_at_local` 的候选可以 apply，顶层与嵌套各保留一行。
+
+## 第九轮审查器原始输出
+
+```text
+## Verdict — AMEND_REQUIRED
+
+Both eighth-pass fixes work for the reported cases. The staging change introduces one new Low regression for bindings with nested metadata.
+
+### New finding
+
+**Low — Staging can turn a valid reused binding into one with duplicate top-level keys.** The validator skips indented lines, but the new staging helper strips indentation when matching keys. A reused binding with the usual top-level `activated_at_local` and another `activated_at_local` as the last key under `monitoring` can pass input validation. Staging rewrites the nested key at the top level, producing two `activated_at_local` keys.
+
+### Verification
+
+| Item | Result |
+|---|---|
+| Reused `migrated_from` | PASS for top-level forms; FAIL for nested-key case. |
+| Validation evidence table | PASS (3 cells, note after rows). |
+| Rust and CLI regression | PASS; gate DENY with four blockers, contract v1 UNIMPLEMENTED, launcher BLOCKED. |
+| Slurm evidence | PASS for local record; open limits UNVERIFIED. |
+
+### Review limits
+
+**UNVERIFIED:** OMA-writer TOCTOU, live Runtime quiescence, independent scheduler accounting.
+```
