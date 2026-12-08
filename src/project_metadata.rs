@@ -17,7 +17,7 @@ use crate::{
     project::{Error, Project},
 };
 
-const DIRECTORY: &str = ".agycollab";
+const DIRECTORY: &str = ".agyflow";
 const CONFIG: &str = "project.toml";
 const DIR_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)

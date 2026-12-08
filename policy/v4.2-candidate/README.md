@@ -11,8 +11,8 @@ The repository copy remains the reviewable candidate source.
 Validate without changing the active configuration:
 
 ```bash
-agy-collab policy \
-  --policy-dir "$HOME/Desktop/03_Tool_Development/AgyCollab/policy/v4.2-candidate" \
+agyflow policy \
+  --policy-dir "$HOME/Desktop/03_Tool_Development/06_agyflow/policy/v4.2-candidate" \
   --json
 ```
 
@@ -21,7 +21,7 @@ controller `gemini-4-hydrogen-medium` / `medium`.
 
 Deploying these files does not authorize the Runtime to dispatch. The deployed
 Runtime still uses `src/oma/routes.py`, `registry/models.json`, and a lease model
-label that do not match this package, so `agy-collab gate` returns `DENY`. See:
+label that do not match this package, so `agyflow gate` returns `DENY`. See:
 
 - [`docs/R2A_GLOBAL_POLICY_MIGRATION.md`](../../docs/R2A_GLOBAL_POLICY_MIGRATION.md)
 - [`docs/R2_POLICY_ENFORCEMENT.md`](../../docs/R2_POLICY_ENFORCEMENT.md)

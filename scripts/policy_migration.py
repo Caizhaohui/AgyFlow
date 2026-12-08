@@ -31,9 +31,18 @@ CONFIG_DIR = pathlib.Path(
     os.environ.get("AI_COLLAB_POLICY_DIR", pathlib.Path.home() / ".config/ai-collaboration-v4")
 )
 CANDIDATE = pathlib.Path(
-    os.environ.get("AGYCOLLAB_CANDIDATE_DIR", REPO / "policy/v4.2-candidate")
+    os.environ.get(
+        "AGYFLOW_CANDIDATE_DIR",
+        os.environ.get("AGYCOLLAB_CANDIDATE_DIR", REPO / "policy/v4.2-candidate"),
+    )
 )
-BIN = pathlib.Path(os.environ.get("AGYCOLLAB_BIN", REPO / "target/release/agy-collab"))
+BIN = pathlib.Path(
+    os.environ.get(
+        "AGYFLOW_BIN",
+        os.environ.get("AGYCOLLAB_BIN", REPO / "target/release/agyflow"),
+    )
+)
+# Keep the original state root so prior migration locks and recovery markers remain visible.
 STATE_DIR = pathlib.Path(
     os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")
 ) / "agy-collab"

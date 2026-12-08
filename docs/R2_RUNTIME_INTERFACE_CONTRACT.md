@@ -1,11 +1,11 @@
 # R2 Runtime 接口契约
 
-版本：`agy-collab.runtime-contract` v1。状态：`UNIMPLEMENTED`。本契约描述 OMA Runtime 在 `adapter_and_contract_only` 范围内需要提供的最小接口。AgyCollab 不修改 OMA 源码；在接口实现之前，真实适配器返回 `UNVERIFIED`，派发门禁 fail closed。
+版本：`agy-collab.runtime-contract` v1。状态：`UNIMPLEMENTED`。本契约描述 OMA Runtime 在 `adapter_and_contract_only` 范围内需要提供的最小接口。AgyFlow 不修改 OMA 源码；在接口实现之前，真实适配器返回 `UNVERIFIED`，派发门禁 fail closed。
 
 机器可读版本：
 
 ```bash
-agy-collab contract --json
+agyflow contract --json
 ```
 
 ## 1. 能力
@@ -42,7 +42,7 @@ project_id
 | `session_bind` | `worktree`、`revision`、`policy_fingerprint`、`session_ref`、`fencing_token` |
 | `conformance_report` | `policy_fingerprint` |
 
-`project_id` 是 AgyCollab 的项目身份，来自 Git common dir 的规范路径；`root` 与 `worktree` 是规范化绝对路径；`revision` 是 40 或 64 位十六进制 Git revision；`policy_fingerprint` 是四份策略文档的长度定界 SHA-256。
+`project_id` 是 AgyFlow 的项目身份，来自 Git common dir 的规范路径；`root` 与 `worktree` 是规范化绝对路径；`revision` 是 40 或 64 位十六进制 Git revision；`policy_fingerprint` 是四份策略文档的长度定界 SHA-256。
 
 ## 3. 响应字段
 
@@ -72,7 +72,7 @@ oma-runtime contract session-bind --project-id <id> --worktree <path> --revision
 oma-runtime contract conformance --policy-fingerprint <fp> --json
 ```
 
-如果 OMA 选择 JSON-RPC 或 Python API，字段语义保持不变。AgyCollab 只依赖稳定的结构化结果，不解析自由文本。
+如果 OMA 选择 JSON-RPC 或 Python API，字段语义保持不变。AgyFlow 只依赖稳定的结构化结果，不解析自由文本。
 
 ## 5. 状态
 
@@ -112,7 +112,7 @@ CONFORMANCE_DRIFT
 UNSUPPORTED
 ```
 
-## 8. AgyCollab 侧适配
+## 8. AgyFlow 侧适配
 
 `src/runtime_adapter.rs` 定义 `RuntimeAdapter` trait：
 
@@ -130,7 +130,7 @@ pub trait RuntimeAdapter {
 
 ## 9. 门禁映射
 
-`agy-collab gate` 将适配器状态映射为稳定阻断码：
+`agyflow gate` 将适配器状态映射为稳定阻断码：
 
 | 条件 | 阻断码 |
 |---|---|

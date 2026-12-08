@@ -4,7 +4,7 @@
 
 ## 1. 目标与边界
 
-R2 将 AgyCollab 从只读诊断推进到确定性策略执行层：
+R2 将 AgyFlow 从只读诊断推进到确定性策略执行层：
 
 - 读取活动权威策略，校验版本、结构、指纹与角色集合。
 - 提供 `gate` 命令，在任何真实派发之前给出 `ALLOW` / `DENY` 与稳定阻断码。
@@ -12,15 +12,15 @@ R2 将 AgyCollab 从只读诊断推进到确定性策略执行层：
 - 为缺失的项目级只读状态、原子所有权和会话绑定提供 Mock 适配层，证明门禁的正向路径。
 - 不修改 OMA 源码，不打开 Runtime 数据库，不启动 Controller、Worker 或模型调用。
 
-Antigravity 仍是唯一智能 Controller。AgyCollab 只做确定性校验与门禁，不制定开发计划，不选择模型，不编辑代码。
+Antigravity 仍是唯一智能 Controller。AgyFlow 只做确定性校验与门禁，不制定开发计划，不选择模型，不编辑代码。
 
 ## 2. 新增命令
 
 ```bash
-agy-collab gate --json
-agy-collab gate --role developer --json
-agy-collab gate --role reviewer --revision <git-revision> --json
-agy-collab contract --json
+agyflow gate --json
+agyflow gate --role developer --json
+agyflow gate --role reviewer --revision <git-revision> --json
+agyflow contract --json
 ```
 
 角色别名：
@@ -44,7 +44,7 @@ agy-collab contract --json
 2. Runtime 绑定为 `PASS`。
 3. 项目元数据已初始化，Git revision 可用且为 40/64 位十六进制，并与当前 HEAD 一致。
 4. 请求角色在活动 `ROUTING.yaml` 的六个授权角色内。
-5. Runtime 项目状态为 `AVAILABLE`，`project_id` 与 AgyCollab 项目身份一致，`root` 与当前工作树一致。
+5. Runtime 项目状态为 `AVAILABLE`，`project_id` 与 AgyFlow 项目身份一致，`root` 与当前工作树一致。
 6. Controller 所有权为 `HELD`，项目匹配，worktree 匹配，Controller CLI 为 `agy`，fencing token 与 lease ID 非空，心跳不超过 180 秒。
 7. 会话为 `BOUND`，项目、worktree、revision、策略指纹均匹配，且 session 引用与 lease ID 非空。
 8. 所有权 session 引用与会话 session 引用一致，所有权 lease ID 与会话 lease ID 一致。
@@ -69,7 +69,7 @@ blockers = RUNTIME_PROJECT_UNVERIFIED
 
 原因：
 
-- Runtime 没有项目级、无副作用的只读状态接口。`oma_cli.py status` 使用可写连接，不能作为 AgyCollab 的数据源。
+- Runtime 没有项目级、无副作用的只读状态接口。`oma_cli.py status` 使用可写连接，不能作为 AgyFlow 的数据源。
 - `ControllerLease` 没有 `project_id`，不能安全绑定 Antigravity 原生会话。
 - Runtime `routes.py` 仍使用 V4.0 路由，`registry/models.json` 仍是 2026-11-22 旧语义，`oma_runtime.py` 租约标签仍写 `glm-5.3`。conformance 未实现，因此不能报告 `CONFORMANT`。
 - 专用 Antigravity Agent 与权限链仍未验证。
@@ -131,7 +131,7 @@ gate     : DENY (4 个 Runtime 契约阻断)
 contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 ```
 
-`init` 已为当前仓库创建本地 `.agycollab/project.toml`（gitignored），因此 `gate` 不再报告 `PROJECT_NOT_INITIALIZED`。
+`init` 已为当前仓库创建本地 `.agyflow/project.toml`（gitignored），因此 `gate` 不再报告 `PROJECT_NOT_INITIALIZED`。
 
 ## 7. 剩余工作
 

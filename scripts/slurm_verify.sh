@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=agy-collab-verify
+#SBATCH --job-name=agyflow-verify
 #SBATCH --partition=qfree
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=8G
@@ -18,4 +18,8 @@ cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo build --release --locked
-sha256sum target/release/agy-collab
+target/release/agyflow init
+grep -F "worktree = \"$(pwd)\"" .agyflow/project.toml
+target/release/agyflow status --json
+target/release/agyflow --version
+sha256sum target/release/agyflow

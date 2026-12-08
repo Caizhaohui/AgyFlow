@@ -1,0 +1,76 @@
+# AgyFlow Rename and Worktree Migration
+
+Date: 2026-12-08
+
+## Migration
+
+The requested source `/hpcfs/fhome/caizhh/Desktop/03_Tool_Development/06_AgyCollab`
+was empty. The existing Git checkout was
+`/hpcfs/fhome/caizhh/Desktop/03_Tool_Development/AgyCollab`; with user
+confirmation, it was added as a linked worktree at the current project directory,
+`/hpcfs/fhome/caizhh/Desktop/03_Tool_Development/06_agyflow`.
+
+The new worktree is on `feature/agyflow-rename`, based on source revision
+`2d3adc4bcd0263998c0fe1c2338bc892961c7a7a`. The original checkout and branch
+remain in place. Both worktrees share the original Git common directory so the
+canonical Git-derived project ID remains
+`92d25b2dcf77184f495c6a89f0838cf389f04fb9d7ba4e5bbbf6c2d1af3f316e`.
+Only Git worktree/branch administration was added to the common repository.
+
+## Rename mapping
+
+- Canonical Rust package and executable: `agyflow`.
+- Project-local metadata: `.agyflow/project.toml`; legacy `.agycollab` remains
+  ignored for compatibility.
+- New XDG configuration: `agyflow/config.toml`. If it is absent, the CLI reads
+  the former `agy-collab/config.toml` without writing or moving it. The new path
+  takes precedence.
+- Example configuration and installation instructions use AgyFlow paths.
+- Native plugin manifest identity is now `agyflow-r1-audit`; the artifact
+  remains static-only and outside Antigravity discovery/install locations.
+- The policy-migration script defaults to the new binary and accepts new
+  `AGYFLOW_*` environment variables while retaining legacy variable aliases.
+  Its historical state directory remains `~/.local/state/agy-collab` so any
+  existing migration lock or recovery marker remains discoverable.
+
+## Preserved compatibility and policy
+
+- The V4.2 policy files, active-policy fingerprint
+  `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`, and
+  external `~/.config/ai-collaboration-v4` policy directory are unchanged.
+- The external `v4.runtime-binding` schema and deployed Runtime path are
+  unchanged. The binding file and required `oma_cli.py`, `oma_runtime.py`, and
+  `src/oma/lease.py` resources were found at the bound Runtime path.
+- The `agy-collab.*` JSON schema IDs and project/policy digest domains remain
+  stable compatibility identifiers. The rename does not change the policy
+  fingerprint or project ID.
+- OMA Runtime source/data, leases, tasks, dispatch, global policy, production
+  plugins, and model-launch behavior were not modified. `start` and `resume`
+  remain blocked; the R2 Runtime implementation milestone remains subject to
+  its existing separate authorization requirement.
+- Historical reports and validation records retain their original filenames
+  and recorded command names. Their referenced source checkout remains present.
+  Prior Slurm logs and the old release binary were copied into the new worktree
+  as historical validation artifacts.
+
+## Validation
+
+- Git worktree common directory and project-ID preservation: **PASS**.
+- External Runtime binding file and its three required resources: **PASS**.
+- Slurm job `3504609`, Rust `1.89.0`: `cargo fmt --all --check`, locked Clippy,
+  tests, release build, metadata initialization, and `status --json` all
+  **PASS**. Results: 10 unit tests and 18 CLI tests passed.
+- The migrated status reports policy `4.2`, validation `PASS`, fingerprint
+  `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`, Runtime
+  binding `PASS`, and the expected external Runtime root. Runtime conformance,
+  ownership, sessions, active-task state, and worker state remain
+  `UNVERIFIED`; dispatch remains denied.
+- `target/release/agyflow --version` prints `agyflow 0.1.0` and exits
+  successfully. Binary size: 2,856,392 bytes. SHA-256:
+  `57ddf0deef94a0a4fabf349393eecf875d43dfe24cc821db36b939e667cba29e`.
+- The first rename-validation job exposed the pre-existing nonzero exit status
+  for Clap's normal `--version` response. That R1 CLI exit handling now treats
+  normal help/version output as success while keeping JSON parse errors at
+  exit 2; the correction is isolated in commit `b87f984` and covered by the
+  final passing test run.
+- Native plugin JSON and migration/Slurm script syntax checks: **PASS**.

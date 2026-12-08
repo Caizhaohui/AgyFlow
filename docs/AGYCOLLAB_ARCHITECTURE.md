@@ -2,10 +2,10 @@
 
 ```mermaid
 flowchart LR
-    User[User] --> AgyCollab[Rust CLI]
-    AgyCollab --> Config[Authoritative policy and registry]
-    AgyCollab --> Identity[Local project identity]
-    AgyCollab -. gated attachment .-> Antigravity[Official Antigravity Controller]
+    User[User] --> AgyFlow[Rust CLI]
+    AgyFlow --> Config[Authoritative policy and registry]
+    AgyFlow --> Identity[Local project identity]
+    AgyFlow -. gated attachment .-> Antigravity[Official Antigravity Controller]
     Antigravity -. existing authority .-> OMA[OMA Runtime]
     OMA --> Workers[Workers and review evidence]
 ```

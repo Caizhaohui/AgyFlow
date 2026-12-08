@@ -55,7 +55,19 @@ impl Config {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .unwrap_or_else(|| home.join(".config"));
-        let path = xdg.join("agy-collab/config.toml");
+        let path = xdg.join("agyflow/config.toml");
+        let legacy_path = xdg.join("agy-collab/config.toml");
+        let path = match fs::symlink_metadata(&path) {
+            Ok(_) => path,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                match fs::symlink_metadata(&legacy_path) {
+                    Ok(_) => legacy_path,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => path,
+                    Err(_) => return Err(Error::Read),
+                }
+            }
+            Err(_) => return Err(Error::Read),
+        };
         let global = match fs::symlink_metadata(&path) {
             Ok(_) => {
                 let data = read_text(&path).map_err(|_| Error::Read)?;

@@ -61,7 +61,7 @@ impl Fixture {
             &policies,
             &runtime.join("scripts"),
             &runtime.join("src/oma"),
-            &xdg.join("agy-collab"),
+            &xdg.join("agyflow"),
         ] {
             fs::create_dir_all(dir)?;
         }
@@ -125,11 +125,11 @@ impl Fixture {
     }
 
     fn global(&self, text: &str) -> io::Result<()> {
-        fs::write(self.xdg.join("agy-collab/config.toml"), text)
+        fs::write(self.xdg.join("agyflow/config.toml"), text)
     }
 
     fn cli(&self, cwd: &Path, args: &[&str]) -> io::Result<Output> {
-        Command::new(env!("CARGO_BIN_EXE_agy-collab"))
+        Command::new(env!("CARGO_BIN_EXE_agyflow"))
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.temp.path().join("home"))
@@ -255,6 +255,20 @@ fn global_xdg_config_wins_and_unknown_values_are_not_echoed()
 }
 
 #[test]
+fn legacy_xdg_config_is_read_only_fallback() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let legacy = f.xdg.join("agy-collab");
+    fs::create_dir_all(&legacy)?;
+    fs::write(legacy.join("config.toml"), "schema = 1")?;
+    assert!(f.policy()?.0.status.success());
+    assert!(!f.xdg.join("agyflow/config.toml").exists());
+
+    f.global("schema = 999")?;
+    assert_eq!(f.run(&["status", "--json"])?.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
 fn status_keeps_missing_or_unqueryable_runtime_unknown() -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
     fs::create_dir(f.runtime.join("state"))?;
@@ -293,15 +307,15 @@ fn blocked_launch_does_not_execute_configured_path_or_touch_state()
     fs::write(&exe, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
     f.global(&format!("schema = 1\n[cli]\nagy = '{}'\n", exe.display()))?;
-    let before = fs::read(f.xdg.join("agy-collab/config.toml"))?;
+    let before = fs::read(f.xdg.join("agyflow/config.toml"))?;
     let output = f.run(&["start", "--dry-run"])?;
     assert_eq!(output.status.code(), Some(2));
     let text = String::from_utf8(output.stdout)?;
     assert!(text.contains("verified_launch_arguments = []"));
     assert!(text.contains("fixture-hydrogen"));
     assert!(!marker.exists());
-    assert!(!f.project.join(".agycollab").exists());
-    assert_eq!(before, fs::read(f.xdg.join("agy-collab/config.toml"))?);
+    assert!(!f.project.join(".agyflow").exists());
+    assert_eq!(before, fs::read(f.xdg.join("agyflow/config.toml"))?);
     Ok(())
 }
 
@@ -340,7 +354,7 @@ fn init_is_idempotent_and_project_configuration_cannot_override_policy()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
     assert!(f.run(&["init"])?.status.success());
-    let config = f.project.join(".agycollab/project.toml");
+    let config = f.project.join(".agyflow/project.toml");
     let before = fs::read_to_string(&config)?;
     assert!(f.run(&["init"])?.status.success());
     assert_eq!(fs::read_to_string(&config)?, before);
@@ -371,7 +385,7 @@ fn non_git_identity_uses_canonical_path_and_rejects_symlink_metadata()
     };
     assert_eq!(identity(&f.project)?, identity(&alias)?);
     assert_ne!(identity(&f.project)?, identity(&other)?);
-    symlink(&other, f.project.join(".agycollab"))?;
+    symlink(&other, f.project.join(".agyflow"))?;
     assert_eq!(f.run(&["init"])?.status.code(), Some(2));
     assert!(!other.join("project.toml").exists());
     Ok(())
@@ -426,8 +440,8 @@ fn linked_worktrees_share_project_id_but_metadata_stays_local()
     );
     assert_ne!(primary["project"]["root"], linked["project"]["root"]);
     fs::copy(
-        f.project.join(".agycollab/project.toml"),
-        worktree.join(".agycollab/project.toml"),
+        f.project.join(".agyflow/project.toml"),
+        worktree.join(".agyflow/project.toml"),
     )?;
     assert_eq!(
         f.cli(&worktree, &["status", "--json"])?.status.code(),
@@ -472,7 +486,7 @@ fn status_cannot_execute_git_from_project_path_or_external_symlink()
     fs::set_permissions(&rogue, fs::Permissions::from_mode(0o700))?;
     symlink(&rogue, alias.join("git"))?;
     for path in [&f.project, &alias] {
-        let output = Command::new(env!("CARGO_BIN_EXE_agy-collab"))
+        let output = Command::new(env!("CARGO_BIN_EXE_agyflow"))
             .env_clear()
             .env("HOME", f.temp.path().join("home"))
             .env("XDG_CONFIG_HOME", &f.xdg)

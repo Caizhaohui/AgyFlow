@@ -11,7 +11,7 @@
 | Production Activation | NOT_AUTHORIZED |
 | Next Phase | R2 Runtime 接口实现（需要 `allow_oma_patch` 或独立 OMA 分支） |
 
-已完成 R0 审计、R1 Rust CLI、V4.2 候选包与全局迁移、R2 确定性派发门禁和 Runtime 接口契约。全局活动策略现在是唯一的 V4.2 数据配置，`agy-collab policy` 返回 `PASS`。`gate` 在真实环境返回 `DENY`，因为 Runtime 仍未提供项目级只读状态、原子所有权、会话绑定和 conformance 报告。
+已完成 R0 审计、R1 Rust CLI、V4.2 候选包与全局迁移、R2 确定性派发门禁和 Runtime 接口契约。全局活动策略现在是唯一的 V4.2 数据配置，`agyflow policy` 返回 `PASS`。`gate` 在真实环境返回 `DENY`，因为 Runtime 仍未提供项目级只读状态、原子所有权、会话绑定和 conformance 报告。
 
 剩余工作是 OMA Runtime 按 [接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md) 实现只读项目状态与原子交接，并对齐 `routes.py`、`registry/models.json` 和租约标签。专用 Antigravity Agent 与权限链仍需验证。
 

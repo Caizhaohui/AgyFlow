@@ -1,5 +1,5 @@
 schema = 1
-# Optional overrides. Set absolute paths in the user's XDG config folder.
+# Optional overrides. Install as $XDG_CONFIG_HOME/agyflow/config.toml.
 # policy_dir = "/absolute/path/to/ai-collaboration-v4"
 # runtime_dir = "/absolute/path/to/the/authoritative/runtime"
 # Expected digest provisioned independently for deployment compatibility.

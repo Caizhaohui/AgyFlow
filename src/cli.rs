@@ -168,7 +168,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         next: args
             .command
             .is_none()
-            .then_some("agy-collab start --dry-run or agy-collab doctor"),
+            .then_some("agyflow start --dry-run or agyflow doctor"),
     };
     match args.command {
         None | Some(Command::Status { json: false }) => report(&status, false, 0),

@@ -1,4 +1,4 @@
-# AgyCollab
+# AgyFlow
 
 Work within the authorized R0–R1 scope. Antigravity is the only intelligent Controller. The existing Runtime owns tasks, quotas, budgets, dispatch, evidence and leases. Read the audit before editing its integration points.
 
