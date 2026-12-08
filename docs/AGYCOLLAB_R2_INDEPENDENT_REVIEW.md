@@ -169,3 +169,77 @@ I inspected the first-pass report, the committed migration and gate sources, the
 - Policy and scope: both policy commands returned `4.2 / PASS` with binding `PASS`; per-file hashes and fingerprints matched all manifests; `contract --json` returned v1 `UNIMPLEMENTED`; R1 isolation unchanged; launch blocked.
 - **UNVERIFIED:** original migration script bytes, rollback rehearsal under interruption/corruption, historical byte-for-byte preservation of OMA state.
 ```
+
+## 第三轮流
+
+| 项目 | 值 |
+|---|---|
+| 第三轮审查 docs revision | `97f615b01985d9d1de5839ca92f2c2a0da94e7ea` |
+| 第三轮审查 code/candidate revision | `211bda6e2f8922bb612d6ff62e0905e3fddc995e` |
+| 第三轮结论 | `AMEND_REQUIRED` |
+| 第三轮原始输出 SHA-256 | `ab8ea345e7db121d748693f541b74e0d6f2926f31ec70ca8f516f46d0ca3854d` |
+
+第三轮确认 `Medium 5`（契约字段）、`Medium 6`（CLI 路径与输入安全）、`Low 7`（历史与元数据）为 `PASS`。仍失败的点：
+
+- `runtime_root()` 未检查 binding 路径是否 canonical，line parser 可接受重复键。
+- 显式 rollback 在拒绝外来 recovery marker 前可能已修改活动文件；无 marker 时不写回滚记录。
+- `atomic_write()` 在 `os.replace()` 之后才检查目录描述符；`require_canonical_dir()` 接受相对路径。
+- `HELD` 但缺少 ownership session 引用时可 `ALLOW`；ownership 缺少 revision 与策略指纹检查。
+- Mock 未覆盖 session worktree 不一致，尽管文档声称覆盖。
+- apply 未要求候选/staged/活动的 `runtime.binding = PASS`，也未检查目标 Runtime root 与活动 root 一致。
+- backup 读回校验被移除。
+- `session-bind` 建议命令缺少 `--worktree` 与 `--fencing-token`。
+
+针对第三轮的修正：
+
+- `runtime_root()` 要求 binding 路径绝对且 canonical，拒绝重复键；`plan` 要求活动与候选 `runtime.binding = PASS` 且 Runtime root 一致。
+- `atomic_write()` 先打开目录描述符，再通过 `dir_fd` 创建临时文件、`os.replace` 与 `fsync`；`require_canonical_dir()` 拒绝相对路径。
+- apply 在最终活动检查后才写 recovery marker；若检查失败，manifest 标记 `ABORTED` 且不写 marker。
+- rollback 先校验备份哈希，再写 `ROLLBACK_IN_PROGRESS` marker，最后安装；marker 必须指向同一备份。
+- 恢复备份文件读回校验。
+- 门禁要求 ownership 的 `session_ref`、`revision`、`policy_fingerprint`，并新增 `RUNTIME_OWNERSHIP_SESSION_REFERENCE_MISSING`、`RUNTIME_OWNERSHIP_REVISION_MISMATCH`、`RUNTIME_OWNERSHIP_POLICY_MISMATCH`。
+- 新增 Mock `session_worktree_mismatch` 与 `RUNTIME_SESSION_WORKTREE_MISMATCH` 测试。
+- 契约建议命令补齐 `--worktree` 与 `--fencing-token`。
+
+## 第三轮审查器原始输出
+
+```text
+# Verdict — AMEND_REQUIRED
+
+Migration and recovery still have fail-closed gaps. The gate can reach `ALLOW` with incomplete ownership evidence when given a future adapter. The reviewed release binary returned `DENY` with all four documented Runtime blockers, and the launcher remains blocked in source.
+
+## Reviewed revisions and evidence
+
+| Item | Exact revision or fingerprint |
+|---|---|
+| Documentation | `97f615b01985d9d1de5839ca92f2c2a0da94e7ea` |
+| Code and candidate policy | `211bda6e2f8922bb612d6ff62e0905e3fddc995e` |
+| R1 baseline | `63335c121822d5e0df423358cd57498487a26250` |
+| Active policy, recomputed | `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2` |
+| Candidate policy, recomputed | `12196272d529fe76d80ca0169493706747abede253f2ead7338bd8a2c7080ce0` |
+| Release binary, recomputed SHA-256 | `605a6604efa96f2b8e8456dbde1da84e14dba53743a5efe9d88a71f7b1f85dfa` |
+
+## Second-pass findings
+
+1. **High 1 — FAIL.** `runtime_root()` checks the four identity fields and the three entry files. It resolves the absolute path but never checks whether the supplied path is canonical, so a symlink alias can pass. The line-based parser also accepts duplicate keys and can extract the expected fields from malformed YAML.
+2. **High 2 — FAIL.** Apply writes `IN_PROGRESS` before replacement and creates the recovery marker after the final check. Automatic rollback inherits the lock and performs no fresh activity check. Marker deletion requires a matching backup, but that check comes after rollback changes the live files and selected manifest.
+3. **High 3 — FAIL.** `atomic_write()` checks the directory descriptor after `os.replace()`. `require_canonical_dir()` compares against `abspath(path)`, so a relative input can pass.
+4. **Medium 4 — FAIL.** `HELD` with no ownership `session_ref` and an otherwise valid `BOUND` response can reach `ALLOW`. The adapter response types omit the ownership revision and policy fingerprint declared by the contract.
+5. **Medium 5 — PASS.** `contract --json` contains `ownership_status`, `session_verify`, `session_bind`, `worktree`, `lease_id`, raw `session_ref`, and `fencing_token` in `session_bind`.
+6. **Medium 6 — PASS.** The release binary rejected symlinked, `/./`, and trailing-slash policy paths; non-UTF-8 arguments returned JSON; unknown roles and invalid revisions were allowlisted; fence/session references were redacted.
+7. **Low 7 — PASS.** First deployment fingerprint, active policy status, `migrated_from`, activation time, and test counts match the artifacts.
+8. **Low 8 — FAIL.** The enforcement doc claims mock coverage of `RUNTIME_SESSION_WORKTREE_MISMATCH`, but the mock always returns the current worktree in `session_status()`.
+
+## New findings
+
+- **High — Apply can install a policy whose Runtime binding fails validation.** Quiescence is sampled using the active binding; candidate, staged, and post-install checks omit `runtime.binding`.
+- **High — Explicit rollback can change live policy before rejecting a foreign recovery marker.**
+- **Medium — Apply dropped backup read-back verification.**
+- **Medium — The proposed `session-bind` command omits the fence.**
+
+## Checks performed and limitations
+
+- Job `3504188` records revision `211bda6`, 10 unit and 16 integration tests, release completion, and the matching binary hash. Scheduler accounting is **UNVERIFIED** independently.
+- Both policy calls returned `4.2 / PASS` with binding `PASS`; default gate returned `DENY` with exactly the four Runtime blockers; contract returned v1 `UNIMPLEMENTED`; R1 isolation unchanged; launch blocked.
+- **UNVERIFIED:** migration and rollback under interruption, corruption, or concurrent OMA writes; original first-deployment script bytes; historical byte-for-byte preservation of external OMA state.
+```

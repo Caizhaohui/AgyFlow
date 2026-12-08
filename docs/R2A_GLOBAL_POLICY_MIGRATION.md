@@ -44,19 +44,19 @@
 4. 使用 `mkdtemp` 创建独占备份与 staging 目录，权限 0700。
 5. 通过 `O_NOFOLLOW` 目录文件描述符复制现行四文件到备份，逐文件校验 SHA-256。
 6. 通过 `O_NOFOLLOW` 读取候选文件，在 staging 中更新 `activated_at_local`、加入 `migrated_from`，再校验 staging 的 `4.2 / PASS`。
-7. 在第一次替换前写入 `MANIFEST.json`（`state = IN_PROGRESS`）与 recovery marker；清单包含 before/target 文件哈希、脚本 SHA-256、revision 和回滚命令。
-8. 安装前再次检查 Runtime 活动；非 `OK 0 0` 或进程非 `NOT_RUNNING` 时，不替换任何活动文件。
+7. 在第一次替换前写入 `MANIFEST.json`（`state = IN_PROGRESS`）；在最终活动检查通过后、第一次替换前写入 `IN_PROGRESS` recovery marker。清单包含 before/target 文件哈希、binding 状态、脚本 SHA-256、revision 和回滚命令。
+8. 安装前再次检查 Runtime 活动；非 `OK 0 0` 或进程非 `NOT_RUNNING` 时，不替换任何活动文件，并把清单标记为 `ABORTED`。该检查是只读快照加进程名检查，无法与 OMA 写入者形成互斥锁；从最后检查到四次 rename 之间仍存在写入者启动的窗口，标记为 `UNVERIFIED` 限制。
 9. 使用 `O_DIRECTORY|O_NOFOLLOW` 打开活动目录，通过 `O_EXCL|O_NOFOLLOW` 临时文件和同目录 `rename` 原子替换四个文件。
-10. 安装后校验活动策略 `4.2 / PASS` 与目标指纹；任一步失败自动从备份回滚。
+10. 安装后校验活动策略 `4.2 / PASS`、`runtime.binding = PASS` 与目标指纹；任一步失败尝试自动从备份回滚。
 11. 成功后把清单更新为 `state = COMPLETE`，删除 recovery marker。
 
 `rollback --backup DIR` 门禁：
 
 1. 获取同一把迁移锁。
 2. 必须提供 `MANIFEST.json`。
-3. **在覆盖任何活动文件之前**，逐文件比较备份内容与 `before.files` 中的 SHA-256；任一不匹配立即失败。
-4. 通过同样的文件描述符方式恢复四文件，恢复后校验 `before.version`、`before.validation`、`before.fingerprint`。
-5. 成功后把清单标记为 `ROLLED_BACK` 并清理 recovery marker。
+3. **在覆盖任何活动文件之前**，检查 recovery marker 是否属于所选备份；若不存在则写入 `ROLLBACK_IN_PROGRESS` marker。逐文件比较备份内容与 `before.files` 中的 SHA-256；任一不匹配立即失败。
+4. 通过同样的文件描述符方式恢复四文件，恢复后校验 `before.version`、`before.validation`、`before.fingerprint`、`before.binding`。
+5. 成功后把清单标记为 `ROLLED_BACK`，仅当 marker 指向同一备份时清理。
 
 脚本不提供 `--force` 覆盖安全门禁。
 

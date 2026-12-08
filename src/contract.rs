@@ -266,7 +266,7 @@ pub fn document() -> Contract {
             "oma-runtime contract ownership-acquire --project-id <id> --revision <rev> --policy-fingerprint <fp> --json",
             "oma-runtime contract ownership-release --fencing-token <token> --json",
             "oma-runtime contract session-verify --project-id <id> --revision <rev> --policy-fingerprint <fp> --json",
-            "oma-runtime contract session-bind --project-id <id> --revision <rev> --policy-fingerprint <fp> --session-ref <ref> --json",
+            "oma-runtime contract session-bind --project-id <id> --worktree <path> --revision <rev> --policy-fingerprint <fp> --session-ref <ref> --fencing-token <token> --json",
             "oma-runtime contract conformance --policy-fingerprint <fp> --json",
         ],
     }

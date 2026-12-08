@@ -24,6 +24,8 @@ pub struct OwnershipStatus {
     pub lease_id: Option<String>,
     pub fencing_token: Option<String>,
     pub heartbeat_age_s: Option<u64>,
+    pub revision: Option<String>,
+    pub policy_fingerprint: Option<String>,
     pub reason: &'static str,
 }
 
@@ -50,7 +52,11 @@ pub struct ConformanceStatus {
 
 pub trait RuntimeAdapter {
     fn project_status(&self, project: &Project) -> ProjectStatus;
-    fn ownership_status(&self, project: &Project) -> OwnershipStatus;
+    fn ownership_status(
+        &self,
+        project: &Project,
+        policy_fingerprint: Option<&str>,
+    ) -> OwnershipStatus;
     fn session_status(&self, project: &Project, policy_fingerprint: Option<&str>) -> SessionStatus;
     fn conformance_status(&self, policy_fingerprint: Option<&str>) -> ConformanceStatus;
 }
@@ -72,7 +78,11 @@ impl RuntimeAdapter for UnavailableRuntime {
         }
     }
 
-    fn ownership_status(&self, _project: &Project) -> OwnershipStatus {
+    fn ownership_status(
+        &self,
+        _project: &Project,
+        _policy_fingerprint: Option<&str>,
+    ) -> OwnershipStatus {
         OwnershipStatus {
             state: "UNVERIFIED",
             project_id: None,
@@ -82,6 +92,8 @@ impl RuntimeAdapter for UnavailableRuntime {
             lease_id: None,
             fencing_token: None,
             heartbeat_age_s: None,
+            revision: None,
+            policy_fingerprint: None,
             reason: "PROJECT_SCOPED_OWNERSHIP_CONTRACT_MISSING",
         }
     }
@@ -124,6 +136,7 @@ pub struct MockRuntime {
     ownership_lease_id: &'static str,
     session_lease_id: &'static str,
     worktree_mismatch: bool,
+    session_worktree_mismatch: bool,
     session_revision: Option<String>,
     heartbeat_age_s: Option<u64>,
     fencing_token: Option<&'static str>,
@@ -143,6 +156,7 @@ impl MockRuntime {
             ownership_lease_id: "mock-lease",
             session_lease_id: "mock-lease",
             worktree_mismatch: false,
+            session_worktree_mismatch: false,
             session_revision: None,
             heartbeat_age_s: Some(5),
             fencing_token: Some("mock-fence"),
@@ -221,6 +235,13 @@ impl MockRuntime {
         }
     }
 
+    pub fn session_worktree_mismatch() -> Self {
+        Self {
+            session_worktree_mismatch: true,
+            ..Self::available()
+        }
+    }
+
     pub fn conformance_fingerprint_mismatch() -> Self {
         Self {
             conformance_policy_mismatch: true,
@@ -253,7 +274,11 @@ impl RuntimeAdapter for MockRuntime {
         }
     }
 
-    fn ownership_status(&self, project: &Project) -> OwnershipStatus {
+    fn ownership_status(
+        &self,
+        project: &Project,
+        policy_fingerprint: Option<&str>,
+    ) -> OwnershipStatus {
         if self.ownership_held {
             OwnershipStatus {
                 state: "HELD",
@@ -268,6 +293,8 @@ impl RuntimeAdapter for MockRuntime {
                 lease_id: Some(self.ownership_lease_id.to_owned()),
                 fencing_token: self.fencing_token.map(str::to_owned),
                 heartbeat_age_s: self.heartbeat_age_s,
+                revision: project.revision.clone(),
+                policy_fingerprint: policy_fingerprint.map(str::to_owned),
                 reason: "MOCK_HELD",
             }
         } else {
@@ -280,6 +307,8 @@ impl RuntimeAdapter for MockRuntime {
                 lease_id: None,
                 fencing_token: None,
                 heartbeat_age_s: None,
+                revision: None,
+                policy_fingerprint: None,
                 reason: "MOCK_NOT_HELD",
             }
         }
@@ -294,7 +323,11 @@ impl RuntimeAdapter for MockRuntime {
         SessionStatus {
             state: if bound { "BOUND" } else { "REVISION_MISMATCH" },
             project_id: Some(project.id.clone()),
-            worktree: Some(project.root.clone()),
+            worktree: Some(if self.session_worktree_mismatch {
+                PathBuf::from("/other-worktree")
+            } else {
+                project.root.clone()
+            }),
             session_ref: Some(self.session_ref.to_owned()),
             lease_id: Some(self.session_lease_id.to_owned()),
             revision,

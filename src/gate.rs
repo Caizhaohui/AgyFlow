@@ -158,7 +158,7 @@ pub fn evaluate(
         _ => add(&mut blockers, "RUNTIME_PROJECT_UNVERIFIED"),
     }
 
-    let ownership = adapter.ownership_status(project);
+    let ownership = adapter.ownership_status(project, policy.fingerprint.as_deref());
     match ownership.state {
         "HELD" => {
             if ownership.project_id.as_deref() != Some(project.id.as_str()) {
@@ -169,6 +169,15 @@ pub fn evaluate(
             }
             if ownership.fencing_token.as_deref().is_none_or(str::is_empty) {
                 add(&mut blockers, "RUNTIME_OWNERSHIP_FENCE_MISSING");
+            }
+            if ownership.session_ref.as_deref().is_none_or(str::is_empty) {
+                add(&mut blockers, "RUNTIME_OWNERSHIP_SESSION_REFERENCE_MISSING");
+            }
+            if ownership.revision.as_deref() != Some(revision) {
+                add(&mut blockers, "RUNTIME_OWNERSHIP_REVISION_MISMATCH");
+            }
+            if ownership.policy_fingerprint.as_deref() != policy.fingerprint.as_deref() {
+                add(&mut blockers, "RUNTIME_OWNERSHIP_POLICY_MISMATCH");
             }
             if ownership.worktree.as_ref() != Some(&project.root) {
                 add(&mut blockers, "RUNTIME_OWNERSHIP_WORKTREE_MISMATCH");
@@ -490,6 +499,10 @@ mod tests {
             (
                 MockRuntime::worktree_mismatch(),
                 "RUNTIME_OWNERSHIP_WORKTREE_MISMATCH",
+            ),
+            (
+                MockRuntime::session_worktree_mismatch(),
+                "RUNTIME_SESSION_WORKTREE_MISMATCH",
             ),
             (
                 MockRuntime::conformance_fingerprint_mismatch(),

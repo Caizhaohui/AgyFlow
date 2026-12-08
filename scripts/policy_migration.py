@@ -272,12 +272,19 @@ def runtime_quiescent() -> tuple[bool, str, int, int]:
     return (ok, state, leases, tasks)
 
 
+def binding_state(state: dict) -> str | None:
+    runtime = state.get("runtime")
+    return runtime.get("binding") if isinstance(runtime, dict) else None
+
+
 def candidate_state() -> dict:
     state = run_policy(CANDIDATE)
     if state.get("version") != "4.2":
         fail(f"candidate version is not 4.2: {state.get('version')}")
     if state.get("validation") != "PASS":
         fail(f"candidate validation is not PASS: {state.get('validation')}")
+    if binding_state(state) != "PASS":
+        fail("candidate runtime binding is not PASS")
     if len(str(state.get("fingerprint") or "")) != 64:
         fail("candidate fingerprint is invalid")
     return state
@@ -299,6 +306,12 @@ def plan() -> bool:
     validate_inputs()
     candidate = candidate_state()
     active = active_state()
+    if binding_state(active) != "PASS":
+        fail("active runtime binding is not PASS")
+    candidate_root = (candidate.get("runtime") or {}).get("root")
+    active_root = (active.get("runtime") or {}).get("root")
+    if candidate_root != active_root:
+        fail("candidate Runtime binding root differs from the active Runtime")
     ok, activity_state, leases, tasks = runtime_quiescent()
     print(f"policy directory : {CONFIG_DIR}")
     print(f"candidate        : {CANDIDATE}")
@@ -447,10 +460,14 @@ def install_files(files: dict[str, bytes]) -> None:
 
 def verify_state(expected: dict) -> tuple[bool, dict]:
     state = active_state()
+    expected_binding = expected.get("binding")
+    if expected_binding is None:
+        expected_binding = binding_state(expected)
     ok = (
         state.get("version") == expected.get("version")
         and state.get("validation") == expected.get("validation")
         and state.get("fingerprint") == expected.get("fingerprint")
+        and binding_state(state) == expected_binding
     )
     return (ok, state)
 
@@ -499,12 +516,14 @@ def write_manifest(
             "version": before.get("version"),
             "validation": before.get("validation"),
             "fingerprint": before.get("fingerprint"),
+            "binding": binding_state(before),
             "files": before_files,
         },
         "target": {
             "version": target.get("version"),
             "validation": target.get("validation"),
             "fingerprint": target.get("fingerprint"),
+            "binding": binding_state(target),
             "files": target_files,
         },
         "rollback_command": f"{REPO / 'scripts/migrate_policy_v42.sh'} rollback --backup {backup_dir}",
@@ -514,6 +533,7 @@ def write_manifest(
             "version": target.get("version"),
             "validation": target.get("validation"),
             "fingerprint": target.get("fingerprint"),
+            "binding": binding_state(target),
             "files": target_files,
         }
     atomic_write(
@@ -523,14 +543,16 @@ def write_manifest(
     )
 
 
-def write_recovery(backup_dir: pathlib.Path, fingerprint: str) -> None:
+def write_recovery(
+    backup_dir: pathlib.Path, fingerprint: str, state: str = "IN_PROGRESS"
+) -> None:
     atomic_write(
         RECOVERY,
         json.dumps(
             {
                 "schema": "agy-collab.policy-migration-recovery",
                 "version": 1,
-                "state": "IN_PROGRESS",
+                "state": state,
                 "backup_dir": str(backup_dir),
                 "target_fingerprint": fingerprint,
                 "timestamp_utc": utc_iso(),
@@ -568,6 +590,12 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
     expected_files = before.get("files")
     if not isinstance(expected_files, dict):
         fail("rollback manifest has no before file digests")
+    marker = read_recovery()
+    if marker is not None and marker.get("backup_dir") != str(backup_dir):
+        fail(
+            "recovery marker belongs to another backup: "
+            f"{marker.get('backup_dir')} != {backup_dir}"
+        )
     backup_data: dict[str, bytes] = {}
     for name in FILES:
         expected = expected_files.get(name)
@@ -578,6 +606,7 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
         if actual != expected:
             fail(f"rollback backup is corrupt: {name} expected {expected} got {actual}")
         backup_data[name] = data
+    write_recovery(backup_dir, str(before.get("fingerprint") or ""), "ROLLBACK_IN_PROGRESS")
     install_files(backup_data)
     ok, state = verify_state(before)
     if not ok:
@@ -606,6 +635,7 @@ def apply(confirm: bool) -> None:
             fail("migration gate is blocked")
         before = active_state()
         before_version = str(before.get("version") or "unknown")
+        active_root = (before.get("runtime") or {}).get("root")
         backup_dir = pathlib.Path(
             tempfile.mkdtemp(
                 prefix=f"backup-v{before_version.replace('.', '')}-", dir=CONFIG_DIR
@@ -619,6 +649,10 @@ def apply(confirm: bool) -> None:
         target = run_policy(stage_dir)
         if target.get("version") != "4.2" or target.get("validation") != "PASS":
             fail("staged policy is not V4.2 PASS")
+        if binding_state(target) != "PASS":
+            fail("staged runtime binding is not PASS")
+        if (target.get("runtime") or {}).get("root") != active_root:
+            fail("staged Runtime binding root differs from the active Runtime")
         if len(str(target.get("fingerprint") or "")) != 64:
             fail("staged fingerprint is invalid")
         write_manifest(

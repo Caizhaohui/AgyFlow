@@ -68,7 +68,7 @@ oma-runtime contract ownership-status --project-id <id> --revision <rev> --polic
 oma-runtime contract ownership-acquire --project-id <id> --revision <rev> --policy-fingerprint <fp> --json
 oma-runtime contract ownership-release --fencing-token <token> --json
 oma-runtime contract session-verify --project-id <id> --revision <rev> --policy-fingerprint <fp> --json
-oma-runtime contract session-bind --project-id <id> --revision <rev> --policy-fingerprint <fp> --session-ref <ref> --json
+oma-runtime contract session-bind --project-id <id> --worktree <path> --revision <rev> --policy-fingerprint <fp> --session-ref <ref> --fencing-token <token> --json
 oma-runtime contract conformance --policy-fingerprint <fp> --json
 ```
 
@@ -147,6 +147,9 @@ pub trait RuntimeAdapter {
 | 所有权未验证/未持有/陈旧/不匹配 | `RUNTIME_OWNERSHIP_UNVERIFIED`、`RUNTIME_OWNERSHIP_NOT_HELD`、`RUNTIME_OWNERSHIP_STALE`、`RUNTIME_OWNERSHIP_MISMATCH` |
 | Controller 不是 Antigravity | `CONTROLLER_NOT_ANTIGRAVITY` |
 | fencing token 缺失 | `RUNTIME_OWNERSHIP_FENCE_MISSING` |
+| 所有权缺少 session 引用 | `RUNTIME_OWNERSHIP_SESSION_REFERENCE_MISSING` |
+| 所有权 revision 与当前 revision 不一致 | `RUNTIME_OWNERSHIP_REVISION_MISMATCH` |
+| 所有权策略指纹不匹配 | `RUNTIME_OWNERSHIP_POLICY_MISMATCH` |
 | 心跳缺失或超过 180 秒 | `RUNTIME_OWNERSHIP_HEARTBEAT_STALE` |
 | 所有权 worktree 与当前工作树不一致 | `RUNTIME_OWNERSHIP_WORKTREE_MISMATCH` |
 | 所有权 lease ID 缺失 | `RUNTIME_OWNERSHIP_LEASE_MISSING` |
