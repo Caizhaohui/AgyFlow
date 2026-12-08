@@ -259,12 +259,17 @@ fn legacy_xdg_config_is_read_only_fallback() -> Result<(), Box<dyn std::error::E
     let f = Fixture::new()?;
     let legacy = f.xdg.join("agy-collab");
     fs::create_dir_all(&legacy)?;
-    fs::write(legacy.join("config.toml"), "schema = 1")?;
-    assert!(f.policy()?.0.status.success());
+    let legacy_config = legacy.join("config.toml");
+    fs::write(&legacy_config, "schema = 999")?;
+    let original = fs::read(&legacy_config)?;
+    let (legacy_output, legacy_status) = f.policy()?;
+    assert_eq!(legacy_output.status.code(), Some(2));
+    assert_eq!(legacy_status["state"], "FAIL");
     assert!(!f.xdg.join("agyflow/config.toml").exists());
+    assert_eq!(original, fs::read(&legacy_config)?);
 
-    f.global("schema = 999")?;
-    assert_eq!(f.run(&["status", "--json"])?.status.code(), Some(2));
+    f.global("schema = 1")?;
+    assert!(f.policy()?.0.status.success());
     Ok(())
 }
 
@@ -368,6 +373,55 @@ fn init_is_idempotent_and_project_configuration_cannot_override_policy()
         assert_eq!(f.run(args)?.status.code(), Some(2));
     }
     assert_eq!(fs::read_to_string(config)?, unauthorized);
+    Ok(())
+}
+
+#[test]
+fn legacy_project_metadata_is_read_and_migrated_with_validation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    assert!(f.run(&["init"])?.status.success());
+    let current = f.project.join(".agyflow");
+    let legacy = f.project.join(".agycollab");
+    fs::rename(&current, &legacy)?;
+    let config = legacy.join("project.toml");
+    let original = fs::read_to_string(&config)?;
+    fs::write(
+        &config,
+        format!(
+            "{original}\n[validation]\ntest_commands = [[\"cargo\", \"test\"]]\nrequires_hpc = true\n"
+        ),
+    )?;
+
+    let status = f.run(&["status", "--json"])?;
+    assert!(status.status.success());
+    let status: Value = serde_json::from_slice(&status.stdout)?;
+    assert_eq!(status["initialized"], true);
+    assert!(!current.exists());
+
+    let gate = f.run(&["gate", "--json"])?;
+    assert_eq!(gate.status.code(), Some(2));
+    let gate: Value = serde_json::from_slice(&gate.stdout)?;
+    assert_eq!(gate["project"]["initialized"], true);
+    assert!(!gate["blockers"]
+        .as_array()
+        .expect("blockers are an array")
+        .iter()
+        .any(|blocker| blocker == "PROJECT_NOT_INITIALIZED"));
+
+    assert!(f.run(&["init"])?.status.success());
+    let migrated: toml::Value = toml::from_str(&fs::read_to_string(
+        current.join("project.toml"),
+    )?)?;
+    assert_eq!(
+        migrated["validation"]["test_commands"][0][0].as_str(),
+        Some("cargo")
+    );
+    assert_eq!(
+        migrated["validation"]["requires_hpc"].as_bool(),
+        Some(true)
+    );
+    assert!(legacy.join("project.toml").exists());
     Ok(())
 }
 

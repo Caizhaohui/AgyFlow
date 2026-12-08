@@ -18,6 +18,7 @@ use crate::{
 };
 
 const DIRECTORY: &str = ".agyflow";
+const LEGACY_DIRECTORY: &str = ".agycollab";
 const CONFIG: &str = "project.toml";
 const DIR_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -46,10 +47,15 @@ struct Validation {
 impl Project {
     pub fn configured(&self) -> Result<bool, Error> {
         let root = open(&self.root, DIR_FLAGS, Mode::empty()).map_err(|_| Error::Path)?;
-        match metadata_dir(&root)? {
-            Some(dir) => self.check_metadata(&dir),
-            None => Ok(false),
+        if let Some(dir) = metadata_dir(&root, DIRECTORY)?
+            && self.read_metadata(&dir)?.is_some()
+        {
+            return Ok(true);
         }
+        let Some(legacy_dir) = metadata_dir(&root, LEGACY_DIRECTORY)? else {
+            return Ok(false);
+        };
+        Ok(self.read_metadata(&legacy_dir)?.is_some())
     }
 
     pub fn init(&self) -> Result<bool, Error> {
@@ -59,33 +65,37 @@ impl Project {
         {
             return Err(Error::Write);
         }
-        let dir = metadata_dir(&root)?.ok_or(Error::Path)?;
-        if self.check_metadata(&dir)? {
+        let dir = metadata_dir(&root, DIRECTORY)?.ok_or(Error::Path)?;
+        if self.read_metadata(&dir)?.is_some() {
             return Ok(false);
         }
-        let data = toml::to_string(&Metadata {
+        let legacy = match metadata_dir(&root, LEGACY_DIRECTORY)? {
+            Some(legacy_dir) => self.read_metadata(&legacy_dir)?,
+            None => None,
+        };
+        let metadata = legacy.unwrap_or(Metadata {
             schema: 1,
             project_id: self.id.clone(),
             worktree: self.root.clone(),
             validation: None,
-        })
-        .map_err(|_| Error::Config)?;
+        });
+        let data = toml::to_string(&metadata).map_err(|_| Error::Config)?;
         if publish(&dir, data.as_bytes())? {
             fsync(&root).map_err(|_| Error::Write)?;
             return Ok(true);
         }
-        if self.check_metadata(&dir)? {
+        if self.read_metadata(&dir)?.is_some() {
             Ok(false)
         } else {
             Err(Error::Write)
         }
     }
 
-    fn check_metadata(&self, dir: &OwnedFd) -> Result<bool, Error> {
+    fn read_metadata(&self, dir: &OwnedFd) -> Result<Option<Metadata>, Error> {
         let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let file = match openat(dir, CONFIG, flags, Mode::empty()) {
             Ok(fd) => File::from(fd),
-            Err(Errno::NOENT) => return Ok(false),
+            Err(Errno::NOENT) => return Ok(None),
             Err(_) => return Err(Error::Path),
         };
         let data = read_file(file).map_err(|_| Error::Config)?;
@@ -93,12 +103,12 @@ impl Project {
         if stored.schema != 1 || stored.project_id != self.id || stored.worktree != self.root {
             return Err(Error::Config);
         }
-        Ok(true)
+        Ok(Some(stored))
     }
 }
 
-fn metadata_dir(root: &OwnedFd) -> Result<Option<OwnedFd>, Error> {
-    match openat(root, DIRECTORY, DIR_FLAGS, Mode::empty()) {
+fn metadata_dir(root: &OwnedFd, name: &str) -> Result<Option<OwnedFd>, Error> {
+    match openat(root, name, DIR_FLAGS, Mode::empty()) {
         Ok(fd) => Ok(Some(fd)),
         Err(Errno::NOENT) => Ok(None),
         Err(_) => Err(Error::Path),
