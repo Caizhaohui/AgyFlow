@@ -1,0 +1,436 @@
+#![cfg(unix)]
+
+use std::{
+    fs, io,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+use serde_json::Value;
+use tempfile::TempDir;
+
+const POLICY: &str = "# Collaboration Policy (V4.2)\n\n## Independent Review\n\n- Reviewers must use an independent session.\n- Reviewers must not have participated in implementation.\n- Review evidence must bind to the Git revision.\n- Material changes require review of the new Git revision.\n";
+const ROUTES: &str = r#"
+schema: v4.routing
+version: 2
+roles:
+  R0_CONTROLLER:
+    primary: agy_gemini_hydrogen_medium
+    controller_exclusivity: STRICT_ANTIGRAVITY_CONTROLLER
+  R2_ARCHITECT:
+    primary: codex_gpt_6_2_astra
+  R3_PRIMARY_DEVELOPER:
+    primary: opencode_glm_5_4
+    quota_fallback: opencode_gemini_4_hydrogen
+    secondary_quota_fallback: opencode_deepseek_flash
+  R4_SECONDARY_DEVELOPER:
+    primary: opencode_glm_5_3_flash
+    quota_fallback: opencode_gemini_4_hydrogen
+    secondary_quota_fallback: opencode_deepseek_flash
+  R7_SCIENTIFIC_ANALYST:
+    primary: agy_gemini_neon_high
+  R8_INDEPENDENT_REVIEWER:
+    primary: codex_gpt_6_2_sol
+    routine_effort: high
+    critical_effort: high
+    independent_non_gpt_fallback: agy_gemini_neon_high
+complexity_levels:
+  L2_ROUTINE_ENGINEERING: R4_SECONDARY_DEVELOPER
+  L3_COMPLEX_ENGINEERING: R3_PRIMARY_DEVELOPER
+"#;
+
+struct Fixture {
+    temp: TempDir,
+    project: PathBuf,
+    xdg: PathBuf,
+    policies: PathBuf,
+    runtime: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> io::Result<Self> {
+        let temp = tempfile::tempdir()?;
+        let project = temp.path().join("project");
+        let xdg = temp.path().join("xdg");
+        let home = temp.path().join("home");
+        let policies = home.join(".config/ai-collaboration-v4");
+        let runtime = temp.path().join("runtime");
+        for dir in [
+            &project,
+            &policies,
+            &runtime.join("scripts"),
+            &runtime.join("src/oma"),
+            &xdg.join("agy-collab"),
+        ] {
+            fs::create_dir_all(dir)?;
+        }
+        for file in [
+            "scripts/oma_cli.py",
+            "scripts/oma_runtime.py",
+            "src/oma/lease.py",
+        ] {
+            fs::write(runtime.join(file), "this fixture must never be executed")?;
+        }
+        fs::write(
+            policies.join("RUNTIME_BINDING.yaml"),
+            format!(
+                "schema: v4.runtime-binding\nversion: 1\nframework_id: ANTIGRAVITY_MULTI_AGENT_V4\ncontroller_policy: STRICT_ANTIGRAVITY_CONTROLLER\ndeployed_runtime_path: {}\n",
+                runtime.display()
+            ),
+        )?;
+        fs::write(policies.join("POLICY_V4.md"), POLICY)?;
+        fs::write(policies.join("ROUTING.yaml"), ROUTES)?;
+        let mut registry = "schema: v4.model-registry\nversion: 2\nmodels:\n".to_owned();
+        for (key, cli, model, effort) in [
+            (
+                "agy_gemini_hydrogen_medium",
+                "agy",
+                "fixture-hydrogen",
+                "medium",
+            ),
+            ("agy_gemini_neon_high", "agy", "fixture-neon", "high"),
+            ("opencode_glm_5_4", "opencode", "fixture/glm", "none"),
+            (
+                "opencode_glm_5_3_flash",
+                "opencode",
+                "fixture/flash",
+                "none",
+            ),
+            (
+                "opencode_gemini_4_hydrogen",
+                "opencode",
+                "fixture/hydrogen",
+                "none",
+            ),
+            (
+                "opencode_deepseek_flash",
+                "opencode",
+                "fixture/deepseek",
+                "none",
+            ),
+            ("codex_gpt_6_2_astra", "codex", "fixture-astra", "high"),
+            ("codex_gpt_6_2_sol", "codex", "fixture-sol", "high"),
+        ] {
+            registry.push_str(&format!("  {key}:\n    cli: {cli}\n    model_id: {model}\n    default_effort: {effort}\n    supported_efforts: [{effort}]\n    enabled: true\n    fallback_eligible: true\n"));
+        }
+        fs::write(policies.join("MODEL_REGISTRY.yaml"), registry)?;
+        Ok(Self {
+            temp,
+            project,
+            xdg,
+            policies,
+            runtime,
+        })
+    }
+
+    fn global(&self, text: &str) -> io::Result<()> {
+        fs::write(self.xdg.join("agy-collab/config.toml"), text)
+    }
+
+    fn cli(&self, cwd: &Path, args: &[&str]) -> io::Result<Output> {
+        Command::new(env!("CARGO_BIN_EXE_agy-collab"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.temp.path().join("home"))
+            .env("XDG_CONFIG_HOME", &self.xdg)
+            .current_dir(cwd)
+            .args(args)
+            .output()
+    }
+
+    fn run(&self, args: &[&str]) -> io::Result<Output> {
+        self.cli(&self.project, args)
+    }
+
+    fn policy(&self) -> Result<(Output, Value), Box<dyn std::error::Error>> {
+        let output = self.run(&["policy", "--json"])?;
+        let value = serde_json::from_slice(&output.stdout)?;
+        Ok((output, value))
+    }
+}
+
+#[test]
+fn policy_accepts_structure_and_fingerprints_inputs() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let (output, before) = f.policy()?;
+    assert!(output.status.success());
+    assert_eq!(before["validation"], "PASS");
+    assert_eq!(before["controller_model"], "fixture-hydrogen");
+    assert_eq!(before["runtime"]["binding"], "PASS");
+    let doc = f.policies.join("POLICY_V4.md");
+    fs::write(&doc, format!("{POLICY}\n# Additional notes\n"))?;
+    let (_, after) = f.policy()?;
+    assert_ne!(before["fingerprint"], after["fingerprint"]);
+    f.global(&format!(
+        "schema = 1\nexpected_policy_fingerprint = {}\n",
+        before["fingerprint"]
+    ))?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
+fn rejects_unauthorized_route_shapes() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    for invalid in [
+        ROUTES.replace("primary: agy_gemini_hydrogen_medium", "primary: agy_gemini_neon_high"),
+        ROUTES.replace("primary: opencode_glm_5_4", "primary: codex_gpt_6_2_sol"),
+        ROUTES.replace("primary: opencode_glm_5_3_flash", "primary: opencode_glm_5_4"),
+        ROUTES.replace("version: 2", "version: 2\nversion: 2"),
+        ROUTES.replace("quota_fallback: opencode_gemini_4_hydrogen", "quota_fallback: opencode_deepseek_flash"),
+        ROUTES.replace("secondary_quota_fallback: opencode_deepseek_flash", "secondary_quota_fallback: opencode_gemini_4_hydrogen"),
+        ROUTES.replace("secondary_quota_fallback: opencode_deepseek_flash", "secondary_quota_fallback: opencode_deepseek_flash\n    tertiary_fallback: codex_gpt_6_2_sol"),
+        ROUTES.replace("routine_effort: high", "routine_effort: medium"),
+        ROUTES.replace("independent_non_gpt_fallback: agy_gemini_neon_high", "independent_non_gpt_fallback: agy_gemini_hydrogen_medium"),
+    ] {
+        fs::write(f.policies.join("ROUTING.yaml"), invalid)?;
+        let (output, value) = f.policy()?;
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(value["validation"], "FAIL");
+    }
+    Ok(())
+}
+
+#[test]
+fn registry_effort_policy_version_and_independence_are_required()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let registry = f.policies.join("MODEL_REGISTRY.yaml");
+    let source = fs::read_to_string(&registry)?;
+    fs::write(
+        &registry,
+        source.replace("default_effort: medium", "default_effort: high"),
+    )?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    fs::write(
+        &registry,
+        source.replace("fixture/deepseek", "fixture/hydrogen"),
+    )?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    fs::write(
+        &registry,
+        format!("{source}excluded_providers:\n  - provider: 'fixture/*'\n"),
+    )?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    fs::write(&registry, &source)?;
+    let policy = f.policies.join("POLICY_V4.md");
+    for wrong in [
+        POLICY.replace("V4.2", "V4.1"),
+        POLICY.replace("independent session", "shared session"),
+    ] {
+        fs::write(&policy, wrong)?;
+        assert_eq!(f.policy()?.0.status.code(), Some(2));
+    }
+    fs::write(&policy, POLICY)?;
+    fs::remove_file(registry)?;
+    assert_eq!(f.policy()?.1["registry"], "FAIL");
+    Ok(())
+}
+
+#[test]
+fn global_xdg_config_wins_and_unknown_values_are_not_echoed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let home_config = f.temp.path().join("home/.config/agy-collab");
+    fs::create_dir_all(&home_config)?;
+    fs::write(home_config.join("config.toml"), "schema = 999")?;
+    f.global("schema = 1")?;
+    assert!(f.policy()?.0.status.success());
+    for invalid in [
+        "schema = 999",
+        "schema = 1\npolicy_dir = 'relative'",
+        "schema = 1\nsecret = 'DO_NOT_PRINT'",
+    ] {
+        f.global(invalid)?;
+        let output = f.run(&["status", "--json"])?;
+        assert_eq!(output.status.code(), Some(2));
+        assert!(!String::from_utf8(output.stderr)?.contains("DO_NOT_PRINT"));
+        let body: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(body["state"], "FAIL");
+        assert!(!String::from_utf8(output.stdout)?.contains("DO_NOT_PRINT"));
+    }
+    Ok(())
+}
+
+#[test]
+fn status_keeps_missing_or_unqueryable_runtime_unknown() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    fs::create_dir(f.runtime.join("state"))?;
+    let state = f.runtime.join("state/controller.lockfile");
+    fs::write(&state, b"active holder marker")?;
+    let valid = f.run(&["status", "--json"])?;
+    let status: Value = serde_json::from_slice(&valid.stdout)?;
+    assert_eq!(status["policy"]["runtime"]["ownership"], "UNVERIFIED");
+    for args in [
+        vec![],
+        vec!["start"],
+        vec!["resume"],
+        vec!["resume", "--dry-run"],
+    ] {
+        assert_eq!(
+            f.run(&args)?.status.code(),
+            Some(if args.is_empty() { 0 } else { 2 })
+        );
+    }
+    assert_eq!(fs::read(&state)?, b"active holder marker");
+    fs::remove_file(f.runtime.join("scripts/oma_cli.py"))?;
+    let status: Value = serde_json::from_slice(&f.run(&["status", "--json"])?.stdout)?;
+    assert_eq!(status["policy"]["runtime"]["binding"], "FAIL");
+    assert_eq!(status["policy"]["runtime"]["active_task"], "UNVERIFIED");
+    fs::write(f.policies.join("RUNTIME_BINDING.yaml"), "version: [broken")?;
+    assert_eq!(f.policy()?.1["runtime"]["binding"], "FAIL");
+    Ok(())
+}
+
+#[test]
+fn blocked_launch_does_not_execute_configured_path_or_touch_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let marker = f.temp.path().join("started");
+    let exe = f.temp.path().join("agy; unexpected argument");
+    fs::write(&exe, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))?;
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
+    f.global(&format!("schema = 1\n[cli]\nagy = '{}'\n", exe.display()))?;
+    let before = fs::read(f.xdg.join("agy-collab/config.toml"))?;
+    let output = f.run(&["start", "--dry-run"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8(output.stdout)?;
+    assert!(text.contains("verified_launch_arguments = []"));
+    assert!(text.contains("fixture-hydrogen"));
+    assert!(!marker.exists());
+    assert!(!f.project.join(".agycollab").exists());
+    assert_eq!(before, fs::read(f.xdg.join("agy-collab/config.toml"))?);
+    Ok(())
+}
+
+#[test]
+fn doctor_uses_literal_probe_arguments_and_sanitizes_failed_output()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let exe = f.temp.path().join("opencode; echo unexpected");
+    f.global(&format!(
+        "schema = 1\n[cli]\nopencode = '{}'\n",
+        exe.display()
+    ))?;
+    for (response, expected) in [
+        ("printf 'opencode v2.4.4\\n'", "PASS"),
+        ("printf 'opencode v999.1.2\\n'", "UNVERIFIED"),
+        ("printf 'DO_NOT_PRINT\\n'", "FAIL"),
+        ("printf 'DO_NOT_PRINT\\n' >&2; exit 5", "FAIL"),
+    ] {
+        let script = format!(
+            "#!/bin/sh\n[ $# = 1 ] || exit 10\ncase \"$1\" in\n --help) echo '--version models session run';;\n --version) {response};;\n *) exit 11;;\nesac\n"
+        );
+        fs::write(&exe, script)?;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
+        let output = f.run(&["doctor", "--json"])?;
+        let data: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(data["cli"][0]["state"], "FAIL");
+        assert_eq!(data["cli"][1]["state"], expected);
+        assert!(!String::from_utf8(output.stdout)?.contains("DO_NOT_PRINT"));
+        assert!(!String::from_utf8(output.stderr)?.contains("DO_NOT_PRINT"));
+    }
+    Ok(())
+}
+
+#[test]
+fn init_is_idempotent_and_project_configuration_cannot_override_policy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    assert!(f.run(&["init"])?.status.success());
+    let config = f.project.join(".agycollab/project.toml");
+    let before = fs::read_to_string(&config)?;
+    assert!(f.run(&["init"])?.status.success());
+    assert_eq!(fs::read_to_string(&config)?, before);
+    let unauthorized = format!("{before}\n[cli]\nagy = '/bin/false'\n");
+    fs::write(&config, &unauthorized)?;
+    for args in [
+        &["init"][..],
+        &["status", "--json"],
+        &["start", "--dry-run"],
+    ] {
+        assert_eq!(f.run(args)?.status.code(), Some(2));
+    }
+    assert_eq!(fs::read_to_string(config)?, unauthorized);
+    Ok(())
+}
+
+#[test]
+fn non_git_identity_uses_canonical_path_and_rejects_symlink_metadata()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let alias = f.temp.path().join("alias");
+    symlink(&f.project, &alias)?;
+    let other = f.temp.path().join("another/project");
+    fs::create_dir_all(&other)?;
+    let identity = |cwd: &Path| -> Result<Value, Box<dyn std::error::Error>> {
+        let value: Value = serde_json::from_slice(&f.cli(cwd, &["status", "--json"])?.stdout)?;
+        Ok(value["project"]["id"].clone())
+    };
+    assert_eq!(identity(&f.project)?, identity(&alias)?);
+    assert_ne!(identity(&f.project)?, identity(&other)?);
+    symlink(&other, f.project.join(".agycollab"))?;
+    assert_eq!(f.run(&["init"])?.status.code(), Some(2));
+    assert!(!other.join("project.toml").exists());
+    Ok(())
+}
+
+#[test]
+fn linked_worktrees_share_project_id_but_metadata_stays_local()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let worktree = f.temp.path().join("worktree");
+    let git = |args: &[&str]| -> io::Result<Output> {
+        Command::new("git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(&f.project)
+            .args(args)
+            .output()
+    };
+    assert!(git(&["init", "-b", "main"])?.status.success());
+    assert!(
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@localhost",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture"
+        ])?
+        .status
+        .success()
+    );
+    assert!(
+        git(&[
+            "worktree",
+            "add",
+            "--detach",
+            worktree.to_str().ok_or("fixture path")?
+        ])?
+        .status
+        .success()
+    );
+    assert!(f.run(&["init"])?.status.success());
+    assert!(f.cli(&worktree, &["init"])?.status.success());
+    let primary: Value = serde_json::from_slice(&f.run(&["status", "--json"])?.stdout)?;
+    let linked: Value = serde_json::from_slice(&f.cli(&worktree, &["status", "--json"])?.stdout)?;
+    assert_eq!(primary["project"]["id"], linked["project"]["id"]);
+    assert_eq!(
+        primary["project"]["revision"],
+        linked["project"]["revision"]
+    );
+    assert_ne!(primary["project"]["root"], linked["project"]["root"]);
+    fs::copy(
+        f.project.join(".agycollab/project.toml"),
+        worktree.join(".agycollab/project.toml"),
+    )?;
+    assert_eq!(
+        f.cli(&worktree, &["status", "--json"])?.status.code(),
+        Some(2)
+    );
+    Ok(())
+}

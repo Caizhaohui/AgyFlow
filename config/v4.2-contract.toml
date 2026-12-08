@@ -1,0 +1,41 @@
+# Role acceptance criteria. Model IDs come exclusively from MODEL_REGISTRY.yaml.
+[controller]
+registry_key = "agy_gemini_hydrogen_medium"
+cli = "agy"
+effort = "medium"
+
+[complex_developer]
+registry_key = "opencode_glm_5_4"
+cli = "opencode"
+
+[routine_developer]
+registry_key = "opencode_glm_5_3_flash"
+cli = "opencode"
+
+[[developer_fallbacks]]
+registry_key = "opencode_gemini_4_hydrogen"
+cli = "opencode"
+
+[[developer_fallbacks]]
+registry_key = "opencode_deepseek_flash"
+cli = "opencode"
+
+[architect]
+registry_key = "codex_gpt_6_2_astra"
+cli = "codex"
+effort = "high"
+
+[reviewer]
+registry_key = "codex_gpt_6_2_sol"
+cli = "codex"
+effort = "high"
+
+[reviewer_fallback]
+registry_key = "agy_gemini_neon_high"
+cli = "agy"
+effort = "high"
+
+[scientific_analyst]
+registry_key = "agy_gemini_neon_high"
+cli = "agy"
+effort = "high"

@@ -1,0 +1,10 @@
+schema = 1
+# Optional overrides. Set absolute paths in the user's XDG config folder.
+# policy_dir = "/absolute/path/to/ai-collaboration-v4"
+# runtime_dir = "/absolute/path/to/the/authoritative/runtime"
+# Expected digest provisioned independently for deployment compatibility.
+# expected_policy_fingerprint = "64 lowercase hexadecimal digits"
+[cli]
+# agy = "/absolute/path/to/agy"
+# opencode = "/absolute/path/to/opencode"
+# codex = "/absolute/path/to/codex"

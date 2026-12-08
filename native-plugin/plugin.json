@@ -1,0 +1,7 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agycollab-r1-audit",
+  "displayName": "AgyCollab R1 Audit",
+  "version": "0.1.0",
+  "description": "Manifest-only artifact for local Antigravity plugin validation."
+}
