@@ -4,7 +4,7 @@
 |---|---|
 | R0 | PARTIALLY_VALIDATED |
 | R1 | HOST_VALIDATED（只读能力），MOCK_VALIDATED（策略正例与隔离），真实启动 BLOCKED |
-| R2-A 全局策略 | V4.2 已激活，指纹 `7c11d3dfc0a47a83c98ebbdad0f8be4c90919bb346b992cf6a74731999c11b41`，备份与回滚已验证 |
+| R2-A 全局策略 | V4.2 已激活，指纹 `5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`，备份与回滚已验证 |
 | R2-B 策略执行 | HOST_VALIDATED（`gate` / `contract` / Mock 适配层），真实派发 DENY |
 | 实现及验证 Git revision | `01445a0c62163b5bcbcdbbfb525c206234fe5f5f` |
 | Independent Review | R1 见 [独立审查记录](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md)；R2 待审查 |

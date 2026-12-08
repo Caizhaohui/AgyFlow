@@ -21,7 +21,7 @@ monitoring:
   slurm_poll_s: 120
   idle_backoff_s: 1200
 operational_limitations:
-  - "candidate binding; deployment requires separate authorization"
+  - "V4.2 policy deployed 2026-12-08; Runtime execution layer remains V4.0 and must not be started until conformance is verified"
   - "live_slurm deselected; Slurm recovery verified via mocks only; do not auto-retry ambiguous real Slurm submissions"
   - "glm-5.4 model availability checked read-only on 2026-12-08; effort remains EFFORT_UNVERIFIED"
   - "native Antigravity /goal and /schedule are session-scoped; oma_runtime.py provides durable loop"

@@ -13,7 +13,7 @@
 | 候选包 | `policy/v4.2-candidate/` |
 | 候选版本 | `4.2` |
 | 候选校验 | `PASS` |
-| 候选指纹 | `f20f8487b78498ad244cf5ba9d01715b4beecf873483287043f21f9c2bec67e7` |
+| 首次迁移时候选指纹 | `f20f8487b78498ad244cf5ba9d01715b4beecf873483287043f21f9c2bec67e7` |
 | Runtime 活动租约 | `0` |
 | Runtime 非终态任务 | `0` |
 | `oma_runtime.py` 进程 | 未运行 |
@@ -35,57 +35,74 @@
 
 1. 重新执行 `plan` 全部门禁。
 2. 使用 `flock` 防止并发迁移。
-3. 将现行四个文件复制到 `backup-v40-<UTC>/`，逐文件校验 SHA-256。
+3. 将现行四个文件复制到 `backup-v<before-version>-<UTC>/`，逐文件校验 SHA-256。
 4. 将候选文件复制到 `~/.local/state/agy-collab/deploy-v42-<UTC>/`，并在 staging 中更新 `activated_at_local`、加入 `migrated_from: "V4.0"`。
 5. 对 staging 运行 `agy-collab policy --policy-dir <stage> --json`，要求 `4.2 / PASS`。
 6. 每个文件写入同目录临时文件，`chmod 0644` 后 `rename` 原子替换。
 7. 迁移后再次校验 `version = 4.2`、`validation = PASS`、指纹等于 staging 指纹。
 8. 任一步失败自动从备份回滚。
 
-## 3. 迁移结果
+## 3. 迁移执行
+
+### 3.1 第一次迁移：V4.0 → V4.2
+
+- 时间：`2026-12-08T05:56:01Z`。
+- 备份：`~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z/`。
+- 清单：`backup-v40-20261208T055601Z/MANIFEST.json`。
+- AgyCollab revision：`242f16c267005a75c0be4b61c40033eeb00f8d64`。
+- 迁移后指纹：`5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。
+
+### 3.2 修正性重迁移：V4.2 → V4.2
+
+第一次迁移后发现 `RUNTIME_BINDING.yaml` 的 `operational_limitations` 仍写着 “candidate binding; deployment requires separate authorization”，在已部署状态下是错误陈述。修正候选绑定后重新执行迁移：
+
+- 时间：`2026-12-08T06:01:11Z`。
+- 备份：`~/.config/ai-collaboration-v4/backup-v42-20261208T060111Z/`。
+- 清单：`backup-v42-20261208T060111Z/MANIFEST.json`。
+- AgyCollab revision：`2ec33b514b13dc2cfd2e38eff071eb0227e41bbb`。
+- 最终活动指纹：`5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。
+- 运维限制改为：`V4.2 policy deployed 2026-12-08; Runtime execution layer remains V4.0 and must not be started until conformance is verified`。
+
+## 4. 最终活动状态
 
 | 项目 | 值 |
 |---|---|
-| 备份目录 | `~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z/` |
-| 迁移清单 | `backup-v40-20261208T055601Z/MANIFEST.json` |
-| Staging 目录 | `~/.local/state/agy-collab/deploy-v42-20261208T055601Z/` |
 | 活动版本 | `4.2` |
 | 活动校验 | `PASS` |
-| 活动指纹 | `7c11d3dfc0a47a83c98ebbdad0f8be4c90919bb346b992cf6a74731999c11b41` |
+| 活动指纹 | `5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99` |
 | Runtime 绑定 | `PASS` |
-| AgyCollab revision | `242f16c267005a75c0be4b61c40033eeb00f8d64` |
+| 当前候选指纹 | `4a4aaea35f6f7bab4c278c26977178954cafad71bc2bcb54500e7b038caeef35` |
 
-已部署文件哈希：
+最终活动文件哈希：
 
 | 文件 | SHA-256 |
 |---|---|
 | `POLICY_V4.md` | `f4f64562caf7ccace550a89359d64b024ed518e2f11e90dad64285a4dd93af10` |
 | `ROUTING.yaml` | `604334c9fb7b342b4d2ed86d3ca7ac1c2dce4ea1284d6e1df827787fd57490c8` |
 | `MODEL_REGISTRY.yaml` | `5ab003bb279165107bc08659f7b7298f9bce17f6a7db6f7fde8ca8c38641bc53` |
-| `RUNTIME_BINDING.yaml` | `10e23e92c9aa20b724f9509ed98ad00a436556bc969fabe50ca17c31cda5a39d` |
+| `RUNTIME_BINDING.yaml` | `8c7d4c5ff5b892b89918844bb3c9c0634b573c6cf0032dccaead9188256c771f` |
 
-`RUNTIME_BINDING.yaml` 与候选文件的差异仅在于迁移元数据：`activated_at_local` 更新为 `2026-12-08T13:56:01+08:00`，并加入 `migrated_from: "V4.0"`。因此部署指纹 `7c11d3...` 与候选指纹 `f20f84...` 不同。
+`RUNTIME_BINDING.yaml` 与候选文件的差异：`activated_at_local` 更新为 `2026-12-08T14:01:11+08:00`，加入 `migrated_from: "V4.0"`。因此部署指纹 `5c7ec2...` 与候选指纹 `4a4aae...` 不同。
 
-## 4. 回滚验证
+## 5. 回滚
 
-在临时副本上执行了完整 `apply -> rollback`：
-
-1. 将备份中的 V4.0 四文件复制到 `/tmp/opencode/policy-migration-test/`。
-2. `AI_COLLAB_POLICY_DIR=<temp> scripts/migrate_policy_v42.sh apply --confirm` 成功迁移到 V4.2。
-3. `rollback` 成功恢复 V4.0，校验结果：
-   - `version = 4.0`
-   - `validation = FAIL`
-   - `fingerprint = 9fe98b972cafd45abf0c4ef6fffd2257814dbc293736bdd5a048a7455c85e251`
-   - `runtime.binding = PASS`
-
-生产回滚命令：
+回滚到最初 V4.0：
 
 ```bash
 scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z
 ```
 
-## 5. 只读检查的副作用控制
+回滚到修正前的 V4.2 变体：
+
+```bash
+scripts/migrate_policy_v42.sh rollback \
+  --backup ~/.config/ai-collaboration-v4/backup-v42-20261208T060111Z
+```
+
+在临时副本上执行了完整 `V4.0 -> V4.2 -> rollback`，回滚后 `version = 4.0`、`validation = FAIL`、指纹恢复为 `9fe98b...`、`runtime.binding = PASS`。
+
+## 6. 只读检查的副作用控制
 
 迁移前的 Runtime 活动检查最初使用 `mode=ro` 打开 WAL 数据库，SQLite 在该目录下创建了 0 字节 `oma.db-wal` 和 32 KB `oma.db-shm`。数据库文件本身的大小与 mtime 未变，但该行为不符合“无副作用”要求。已采取以下修正：
 
@@ -94,7 +111,7 @@ scripts/migrate_policy_v42.sh rollback \
 - 若检测到非空 `-wal`，脚本直接 fail closed，不打开数据库。
 - 修正后再次运行 `plan`，`oma.db` 大小仍为 466,944 字节，mtime 仍为 `2026-12-01 03:17:34`，目录下无 `-wal`/`-shm`。
 
-## 6. 迁移后仍未闭合的阻断
+## 7. 迁移后仍未闭合的阻断
 
 全局活动策略现在是唯一的 V4.2 数据配置，但 Runtime 执行层没有修改：
 

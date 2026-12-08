@@ -241,9 +241,12 @@ apply() {
 
     local stamp backup stage before_json after_json
     stamp="$(now_utc)"
-    backup="$CONFIG_DIR/backup-v40-$stamp"
     stage="$STATE_DIR/deploy-v42-$stamp"
     before_json="$(active_state)"
+    local before_version
+    before_version="$(printf '%s' "$before_json" | json_field version)"
+    [ -n "$before_version" ] || before_version="unknown"
+    backup="$CONFIG_DIR/backup-v${before_version//./}-$stamp"
 
     backup_current "$backup"
     make_stage "$stage"

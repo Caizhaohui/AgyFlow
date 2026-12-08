@@ -15,9 +15,9 @@
 
 ## V4.2 候选包与全局迁移
 
-候选包通过 `agy-collab policy --policy-dir <绝对路径> --json` 返回 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，候选指纹为 `f20f8487b78498ad244cf5ba9d01715b4beecf873483287043f21f9c2bec67e7`。相对 `--policy-dir` 被拒绝并返回结构化 JSON 错误。
+候选包通过 `agy-collab policy --policy-dir <绝对路径> --json` 返回 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，候选指纹为 `4a4aaea35f6f7bab4c278c26977178954cafad71bc2bcb54500e7b038caeef35`。相对 `--policy-dir` 被拒绝并返回结构化 JSON 错误。
 
-2026-12-08 执行全局迁移。迁移前 Runtime 活动租约 0、非终态任务 0、`oma_runtime.py` 未运行。只读检查使用 `mode=ro&immutable=1`；早期检查产生的 0 字节 `-wal`/`-shm` 已清理，`oma.db` 大小与 mtime 未变。备份位于 `~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z/`，清单为同目录下 `MANIFEST.json`。迁移后活动策略为 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，活动指纹为 `7c11d3dfc0a47a83c98ebbdad0f8be4c90919bb346b992cf6a74731999c11b41`。临时副本上的 `apply -> rollback` 已验证可恢复 V4.0 指纹 `9fe98b...`。
+2026-12-08 执行全局迁移。迁移前 Runtime 活动租约 0、非终态任务 0、`oma_runtime.py` 未运行。只读检查使用 `mode=ro&immutable=1`；早期检查产生的 0 字节 `-wal`/`-shm` 已清理，`oma.db` 大小与 mtime 未变。备份位于 `~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z/`，清单为同目录下 `MANIFEST.json`。迁移后活动策略为 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，活动指纹为 `5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。临时副本上的 `apply -> rollback` 已验证可恢复 V4.0 指纹 `9fe98b...`。
 
 ## R2 门禁与契约（迁移后主机只读验证）
 

@@ -19,7 +19,7 @@ agy-collab resume --dry-run
 
 全局配置采用绝对 `$XDG_CONFIG_HOME/agy-collab/config.toml`，或 `~/.config/agy-collab/config.toml`。默认读取本机发现的 `~/.config/ai-collaboration-v4`。CLI 默认查找常见用户与系统安装目录。其他安装目录可通过全局配置的绝对可执行路径显式绑定。项目元数据仅支持身份和局部测试/HPC 声明。参见 [配置示例](config/agycollab.example.toml)。
 
-`--policy-dir` 是只读覆盖，用于在不改动全局权威配置的情况下校验候选策略包。`policy/v4.2-candidate/` 已于 2026-12-08 安全迁移为全局活动策略（活动指纹 `7c11d3dfc0a47a83c98ebbdad0f8be4c90919bb346b992cf6a74731999c11b41`），迁移、备份与回滚见 [R2-A 全局策略迁移](docs/R2A_GLOBAL_POLICY_MIGRATION.md)。
+`--policy-dir` 是只读覆盖，用于在不改动全局权威配置的情况下校验候选策略包。`policy/v4.2-candidate/` 已于 2026-12-08 安全迁移为全局活动策略（活动指纹 `5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`），迁移、备份与回滚见 [R2-A 全局策略迁移](docs/R2A_GLOBAL_POLICY_MIGRATION.md)。
 
 `gate` 是确定性派发门禁，输出 `ALLOW` / `DENY` 与稳定阻断码；`contract` 输出 OMA Runtime 需要实现的最小只读状态、原子所有权和会话绑定接口。当前真实 Runtime 尚未实现这些接口，因此 `gate` 返回 `DENY`，`start` / `resume` 继续返回 `BLOCKED`。参见 [R2 策略执行](docs/R2_POLICY_ENFORCEMENT.md) 与 [Runtime 接口契约](docs/R2_RUNTIME_INTERFACE_CONTRACT.md)。
 

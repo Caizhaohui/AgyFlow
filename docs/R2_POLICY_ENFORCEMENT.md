@@ -52,7 +52,7 @@ agy-collab contract --json
 
 ## 4. 当前真实环境结果
 
-全局策略已于 2026-12-08 迁移到 V4.2，活动指纹 `7c11d3dfc0a47a83c98ebbdad0f8be4c90919bb346b992cf6a74731999c11b41`。`policy` 返回 `PASS`，`runtime.binding` 返回 `PASS`。迁移记录见 [R2-A 全局策略迁移](R2A_GLOBAL_POLICY_MIGRATION.md)。
+全局策略已于 2026-12-08 迁移到 V4.2，活动指纹 `5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。`policy` 返回 `PASS`，`runtime.binding` 返回 `PASS`。迁移记录见 [R2-A 全局策略迁移](R2A_GLOBAL_POLICY_MIGRATION.md)。
 
 真实 `gate` 结果：
 
@@ -111,7 +111,7 @@ Slurm `qfree` 作业 `3503931` 在 revision `01445a0c62163b5bcbcdbbfb525c206234f
 主机只读验证：
 
 ```text
-policy   : version=4.2 validation=PASS fingerprint=7c11d3... binding=PASS
+policy   : version=4.2 validation=PASS fingerprint=5c7ec2... binding=PASS
 gate     : DENY (4 个 Runtime 契约阻断)
 contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 ```
