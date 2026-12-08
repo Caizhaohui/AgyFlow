@@ -9,6 +9,7 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="$PWD/target/slurm-verify"
 
 python3 - <<'PY'
 import sys
@@ -26,6 +27,7 @@ cargo test --locked
 cargo build --release --locked
 PYTHONOPTIMIZE=1 python3 - <<'PY'
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -35,7 +37,7 @@ import tempfile
 import tomllib
 
 repo = pathlib.Path.cwd()
-binary = (repo / "target/release/agyflow").resolve()
+binary = (pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / "release/agyflow").resolve()
 source_policy = repo / "policy/v4.2-candidate"
 
 def check(condition, message):
@@ -182,4 +184,4 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
 
     run("--version")
 PY
-sha256sum target/release/agyflow
+sha256sum "$CARGO_TARGET_DIR/release/agyflow"

@@ -6,6 +6,22 @@ fn binary() -> &'static str {
         .expect("Cargo must provide the package binary path")
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn help_and_version_output_fail_when_stdout_cannot_be_written()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::{fs::File, process::Stdio};
+
+    let output = File::open("/dev/full")?;
+    let status = Command::new(binary())
+        .arg("--version")
+        .stdout(Stdio::from(output))
+        .stderr(Stdio::null())
+        .status()?;
+    assert_eq!(status.code(), Some(2));
+    Ok(())
+}
+
 #[test]
 fn help_and_version_are_successful_and_json_parse_errors_remain_failures()
 -> Result<(), Box<dyn std::error::Error>> {

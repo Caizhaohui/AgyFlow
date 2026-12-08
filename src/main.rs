@@ -37,7 +37,9 @@ fn main() -> ExitCode {
                 });
                 println!("{value}");
             } else {
-                let _ = error.print();
+                if error.print().is_err() {
+                    return ExitCode::from(2);
+                }
             }
             return ExitCode::from(exit_code);
         }
