@@ -18,8 +18,10 @@ pub struct ProjectStatus {
 pub struct OwnershipStatus {
     pub state: &'static str,
     pub project_id: Option<String>,
+    pub worktree: Option<PathBuf>,
     pub controller_cli: Option<String>,
     pub session_ref: Option<String>,
+    pub lease_id: Option<String>,
     pub fencing_token: Option<String>,
     pub heartbeat_age_s: Option<u64>,
     pub reason: &'static str,
@@ -29,7 +31,9 @@ pub struct OwnershipStatus {
 pub struct SessionStatus {
     pub state: &'static str,
     pub project_id: Option<String>,
+    pub worktree: Option<PathBuf>,
     pub session_ref: Option<String>,
+    pub lease_id: Option<String>,
     pub revision: Option<String>,
     pub policy_fingerprint: Option<String>,
     pub reason: &'static str,
@@ -72,8 +76,10 @@ impl RuntimeAdapter for UnavailableRuntime {
         OwnershipStatus {
             state: "UNVERIFIED",
             project_id: None,
+            worktree: None,
             controller_cli: None,
             session_ref: None,
+            lease_id: None,
             fencing_token: None,
             heartbeat_age_s: None,
             reason: "PROJECT_SCOPED_OWNERSHIP_CONTRACT_MISSING",
@@ -88,7 +94,9 @@ impl RuntimeAdapter for UnavailableRuntime {
         SessionStatus {
             state: "UNVERIFIED",
             project_id: None,
+            worktree: None,
             session_ref: None,
+            lease_id: None,
             revision: None,
             policy_fingerprint: None,
             reason: "SESSION_BINDING_CONTRACT_MISSING",
@@ -113,6 +121,9 @@ pub struct MockRuntime {
     controller_cli: &'static str,
     session_ref: &'static str,
     ownership_session_ref: &'static str,
+    ownership_lease_id: &'static str,
+    session_lease_id: &'static str,
+    worktree_mismatch: bool,
     session_revision: Option<String>,
     heartbeat_age_s: Option<u64>,
     fencing_token: Option<&'static str>,
@@ -129,6 +140,9 @@ impl MockRuntime {
             controller_cli: "agy",
             session_ref: "mock-session",
             ownership_session_ref: "mock-session",
+            ownership_lease_id: "mock-lease",
+            session_lease_id: "mock-lease",
+            worktree_mismatch: false,
             session_revision: None,
             heartbeat_age_s: Some(5),
             fencing_token: Some("mock-fence"),
@@ -193,6 +207,20 @@ impl MockRuntime {
         }
     }
 
+    pub fn lease_mismatch() -> Self {
+        Self {
+            ownership_lease_id: "other-lease",
+            ..Self::available()
+        }
+    }
+
+    pub fn worktree_mismatch() -> Self {
+        Self {
+            worktree_mismatch: true,
+            ..Self::available()
+        }
+    }
+
     pub fn conformance_fingerprint_mismatch() -> Self {
         Self {
             conformance_policy_mismatch: true,
@@ -230,8 +258,14 @@ impl RuntimeAdapter for MockRuntime {
             OwnershipStatus {
                 state: "HELD",
                 project_id: Some(project.id.clone()),
+                worktree: Some(if self.worktree_mismatch {
+                    PathBuf::from("/other-worktree")
+                } else {
+                    project.root.clone()
+                }),
                 controller_cli: Some(self.controller_cli.to_owned()),
                 session_ref: Some(self.ownership_session_ref.to_owned()),
+                lease_id: Some(self.ownership_lease_id.to_owned()),
                 fencing_token: self.fencing_token.map(str::to_owned),
                 heartbeat_age_s: self.heartbeat_age_s,
                 reason: "MOCK_HELD",
@@ -240,8 +274,10 @@ impl RuntimeAdapter for MockRuntime {
             OwnershipStatus {
                 state: "NOT_HELD",
                 project_id: None,
+                worktree: None,
                 controller_cli: None,
                 session_ref: None,
+                lease_id: None,
                 fencing_token: None,
                 heartbeat_age_s: None,
                 reason: "MOCK_NOT_HELD",
@@ -258,7 +294,9 @@ impl RuntimeAdapter for MockRuntime {
         SessionStatus {
             state: if bound { "BOUND" } else { "REVISION_MISMATCH" },
             project_id: Some(project.id.clone()),
+            worktree: Some(project.root.clone()),
             session_ref: Some(self.session_ref.to_owned()),
+            lease_id: Some(self.session_lease_id.to_owned()),
             revision,
             policy_fingerprint: policy_fingerprint.map(str::to_owned),
             reason: if bound {
@@ -277,7 +315,7 @@ impl RuntimeAdapter for MockRuntime {
         };
         ConformanceStatus {
             state: self.conformance,
-            runtime_revision: Some("mock-runtime".to_owned()),
+            runtime_revision: Some("b".repeat(40)),
             policy_fingerprint: fingerprint,
             issues: if self.conformance == "DRIFT" {
                 vec!["MOCK_ROUTE_DRIFT".to_owned()]

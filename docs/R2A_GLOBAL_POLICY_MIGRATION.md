@@ -112,7 +112,7 @@
 | `MODEL_REGISTRY.yaml` | `5ab003bb279165107bc08659f7b7298f9bce17f6a7db6f7fde8ca8c38641bc53` |
 | `RUNTIME_BINDING.yaml` | `52e13f1e1ad1416b1677b14ec3e8ad6fa79f94c445567c8f8aec947681e536db` |
 
-`RUNTIME_BINDING.yaml` 与候选文件的差异：`activated_at_local` 更新为 `2026-12-08T14:29:44+08:00`，加入 `migrated_from: "V4.0"`。因此部署指纹 `16b73f3e...` 与候选指纹 `12196272...` 不同。
+`RUNTIME_BINDING.yaml` 与候选文件的差异：`activated_at_local` 更新为 `2026-12-08T14:29:43+08:00`，加入 `migrated_from: "V4.2"`。因此部署指纹 `16b73f3e...` 与候选指纹 `12196272...` 不同。
 
 ## 5. 回滚
 

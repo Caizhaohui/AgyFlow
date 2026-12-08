@@ -9,13 +9,15 @@ mod project_metadata;
 mod runtime;
 mod runtime_adapter;
 
-use std::process::ExitCode;
+use std::{ffi::OsStr, process::ExitCode};
 
 use clap::Parser;
 
 fn main() -> ExitCode {
-    let raw: Vec<String> = std::env::args().collect();
-    let json_requested = raw.iter().any(|arg| arg == "--json");
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let json_requested = raw
+        .iter()
+        .any(|arg| arg.as_os_str() == OsStr::new("--json"));
     let args = match cli::Args::try_parse_from(raw.clone()) {
         Ok(args) => args,
         Err(error) => {

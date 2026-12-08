@@ -90,3 +90,82 @@ The migration record explicitly reports creation and removal of a zero-byte WAL 
 2. Require one coherent project, worktree, Git revision, policy, Runtime deployment, fresh fenced lease and native session before `ALLOW`. Align the wire contract with those checks. Reject symlinked policy-directory components and emit stable, allowlisted diagnostics. Keep the production adapter unavailable and the launcher blocked within the existing OMA scope.
 3. Correct the migration timeline, deployment metadata and coverage claims. Record the exact applied script and input digests, and attach raw read-only host and isolated rollback evidence for the amended revision.
 ```
+
+## 第二轮流
+
+| 项目 | 值 |
+|---|---|
+| 第二轮审查 docs revision | `412db8f0af82f8fa47b79a04d68525e7fe6b5243` |
+| 第二轮审查 code/candidate revision | `a173be08eea54cb7f4814756a432d9b4cacda6e5` |
+| 第二轮结论 | `AMEND_REQUIRED` |
+| 第二轮原始输出 SHA-256 | `37c3edf538b6826ef37c2b08d74777d7540e7a4d179b48739586a1ad6c551bc9` |
+
+第二轮确认：
+
+- Low 7（迁移历史首个指纹、活动策略状态行）与 Low 8（Mock 覆盖、阻断码映射）为 `PASS`。
+- High 1-3、Medium 4-6 仍为 `FAIL`，但失败范围已缩小到 binding schema 校验、rollback 静默校验、recovery marker 归属、worktree/lease 一致性、契约字段、`/./` 路径与非 UTF-8 参数等边界。
+- 新增 High：显式 rollback 未做 Runtime 静默检查，且可能清除另一个迁移的 recovery marker。
+- 新增 Low：默认适配器同时缺少两个 session 引用时错误报告 `RUNTIME_OWNERSHIP_SESSION_MISMATCH`，导致真实阻断数为 5 而文档写 4。
+- 新增 Low：迁移指南的 `migrated_from`/时间戳、`3503931` 单元测试数量、契约 Mock 覆盖描述与产物不一致。
+
+针对第二轮的修正：
+
+- `runtime_root()` 现在校验 `schema`、`version`、`framework_id`、`controller_policy`、绝对规范路径和三个 Runtime 入口文件；malformed binding 返回 `BINDING_INVALID`。
+- apply 与 rollback 都在获取锁之前执行输入校验；显式 rollback 增加 Runtime 静默检查。
+- recovery marker 在最终活动检查之后写入；若最终检查失败，manifest 标记为 `ABORTED` 且不写 marker。
+- rollback 只清除指向同一备份的 recovery marker；备份哈希校验与安装使用同一份内存字节，避免校验后重读。
+- 新增 `worktree`、`lease_id` 与 session 引用一致性检查；conformance runtime revision 必须是 40/64 位十六进制。
+- 默认适配器在所有权和会话引用都缺失时不再错误报告 session mismatch；真实阻断恢复为 4 个。
+- 契约增加 `worktree`、`lease_id`、原始 `session_ref` 与 `session_bind` 的 `fencing_token` 请求字段。
+- `--policy-dir` 使用 `OsStr` 字节比较拒绝 `/./` 与尾斜杠；`main` 改用 `args_os()`，非 UTF-8 参数返回 JSON 错误而不是 panic。
+- 修正迁移指南的 `migrated_from: "V4.2"`、激活时间、`3503931` 单元测试数量与契约 Mock 描述。
+
+## 第二轮审查器原始输出
+
+```text
+## Verdict — AMEND_REQUIRED
+
+Migration can still proceed without establishing quiescence for the bound Runtime, and some post-install verification failures bypass automatic rollback. The future gate can still return `ALLOW` without proving that the lease, session, worktree, and Runtime deployment agree. The reviewed production binary returned `DENY`, and the launcher remains blocked in source.
+
+## Reviewed revisions and evidence
+
+| Evidence | Revision or fingerprint |
+|---|---|
+| Documentation | `412db8f0af82f8fa47b79a04d68525e7fe6b5243` |
+| Code and candidate policy | `a173be08eea54cb7f4814756a432d9b4cacda6e5` |
+| R1 baseline | `63335c121822d5e0df423358cd57498487a26250` |
+| Active policy, independently recomputed | `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2` |
+| Committed candidate, independently recomputed | `12196272d529fe76d80ca0169493706747abede253f2ead7338bd8a2c7080ce0` |
+
+I inspected the first-pass report, the committed migration and gate sources, the contract and tests, Slurm job `3504113`’s local log and release binary, and the three deployment manifests and preserved policy snapshots. The final backup, `~/.config/ai-collaboration-v4/backup-v42-akg0agwv/`, records `COMPLETE` at `aa02d02e039700e99571917c4203960860c62f7b`. Its recorded script hash matches that commit. The migration script change in `a173be0` only updates the printed rollback command.
+
+## First-pass findings
+
+1. **High 1 — FAIL.** Both apply checks require `OK`, zero leases and tasks, and `pgrep` reporting no matching process. The first check runs under the migration lock and the second just before installation. The named failure states block apply, `--force` is gone, and the URI uses `Path.as_uri()` with `mode=ro&immutable=1`. However, `runtime_root()` extracts a path from a line of text without validating the binding schema or identity. A malformed binding with an existing path can reach `OK`. The migration lock also cannot prevent an OMA writer from starting after the final check.
+
+2. **High 2 — FAIL.** Apply writes the `IN_PROGRESS` manifest and recovery marker before replacement. It attempts rollback when installation raises or verification returns a mismatch. An exception or `SystemExit` from `verify_state()` bypasses that handler. Explicit rollback shares the lock, requires a manifest, checks all four hashes before installation, and compares the restored fingerprint. It reopens the backup files for installation after checking them, so the bytes checked and restored can differ.
+
+3. **High 3 — FAIL.** Live installation uses `O_NOFOLLOW` directory descriptors, exclusive temp files, and same-directory rename. Backup and staging use `mkdtemp`, and the lock uses `mkdir`. Apply acquires the lock and writes its owner before validating the state directory. Rollback validates only the backup directory. The installer’s absolute-path `O_NOFOLLOW` opens protect the final component, leaving parent components exposed to replacement after validation.
+
+4. **Medium 4 — FAIL.** The gate checks the binding, project root, fence presence, heartbeat age, matching session references, and conformance fingerprint. It accepts any nonempty Runtime revision and skips the requested-versus-current comparison when local HEAD is unavailable. Ownership and session responses carry no worktree or shared lease identity, so matching project IDs and session references leave cross-worktree or stale-lease agreement unproven.
+
+5. **Medium 5 — FAIL.** The three requested capabilities and per-capability field maps are present, including `fencing_token` for release. The status responses expose session-reference presence booleans, which cannot establish the reference equality the gate requires. `session_bind` also has no fencing token or equivalent lease identifier in its request.
+
+6. **Medium 6 — FAIL.** The release CLI rejected a symlinked ancestor and a `..` path, but accepted an explicit `/./` component with a trailing slash. Unknown role and invalid revision placeholders produced `UNKNOWN` and `INVALID`. Source and recorded mock assertions confirm fence and session-reference redaction. Ordinary syntax errors returned JSON with exit `2`, but a non-UTF-8 argument caused `std::env::args()` to panic before parsing.
+
+7. **Low 7 — PASS.** The guide records `7c11d3dfc0a47a83c98ebbdad0f8be4c90919bb346b992cf6a74731999c11b41` for the first deployment. It matches the manifest and recomputed snapshot fingerprint. Active `POLICY_V4.md` omits `CANDIDATE_NOT_DEPLOYED`, and the active binding specifies V4.2 policy with V4.0 execution.
+
+8. **Low 8 — PASS.** The mock tests assert denials for all eight requested cases. The Slurm log records both test functions passing. A static comparison found that the mapping lists all 32 distinct blocker codes emitted by the evaluator.
+
+## New findings
+
+- **High — Explicit rollback bypasses quiescence and can clear another migration’s recovery marker.**
+- **Low — Production denial reports a session mismatch when both references are absent.**
+- **Low — Three recorded details disagree with the artifacts:** `migrated_from`/activation time, `3503931` unit-test count, and the `STALE` mock description.
+
+## Checks and limitations
+
+- Job `3504113` records revision `a173be0`, 10 unit and 16 integration tests passed, and release completion. Binary SHA-256 matches the log.
+- Policy and scope: both policy commands returned `4.2 / PASS` with binding `PASS`; per-file hashes and fingerprints matched all manifests; `contract --json` returned v1 `UNIMPLEMENTED`; R1 isolation unchanged; launch blocked.
+- **UNVERIFIED:** original migration script bytes, rollback rehearsal under interruption/corruption, historical byte-for-byte preservation of OMA state.
+```

@@ -112,7 +112,7 @@ pub fn evaluate(
     if !initialized {
         add(&mut blockers, "PROJECT_NOT_INITIALIZED");
     }
-    if revision.is_empty() {
+    if revision.is_empty() || project.revision.is_none() {
         add(&mut blockers, "PROJECT_REVISION_UNAVAILABLE");
     }
     let mut revision_out = revision.to_owned();
@@ -120,8 +120,8 @@ pub fn evaluate(
         add(&mut blockers, "REVISION_INVALID");
         revision_out = "INVALID".to_owned();
     }
-    if !revision.is_empty()
-        && let Some(local) = project.revision.as_deref()
+    if let Some(local) = project.revision.as_deref()
+        && !revision.is_empty()
         && revision != local
     {
         add(&mut blockers, "REVISION_NOT_CURRENT");
@@ -170,6 +170,12 @@ pub fn evaluate(
             if ownership.fencing_token.as_deref().is_none_or(str::is_empty) {
                 add(&mut blockers, "RUNTIME_OWNERSHIP_FENCE_MISSING");
             }
+            if ownership.worktree.as_ref() != Some(&project.root) {
+                add(&mut blockers, "RUNTIME_OWNERSHIP_WORKTREE_MISMATCH");
+            }
+            if ownership.lease_id.as_deref().is_none_or(str::is_empty) {
+                add(&mut blockers, "RUNTIME_OWNERSHIP_LEASE_MISSING");
+            }
             match ownership.heartbeat_age_s {
                 Some(age) if age <= 180 => {}
                 _ => add(&mut blockers, "RUNTIME_OWNERSHIP_HEARTBEAT_STALE"),
@@ -190,6 +196,12 @@ pub fn evaluate(
             if session.session_ref.as_deref().is_none_or(str::is_empty) {
                 add(&mut blockers, "RUNTIME_SESSION_REFERENCE_MISSING");
             }
+            if session.worktree.as_ref() != Some(&project.root) {
+                add(&mut blockers, "RUNTIME_SESSION_WORKTREE_MISMATCH");
+            }
+            if session.lease_id.as_deref().is_none_or(str::is_empty) {
+                add(&mut blockers, "RUNTIME_SESSION_LEASE_MISSING");
+            }
             if !revision.is_empty() && session.revision.as_deref() != Some(revision) {
                 add(&mut blockers, "RUNTIME_SESSION_REVISION_MISMATCH");
             }
@@ -203,7 +215,13 @@ pub fn evaluate(
     }
     match (&ownership.session_ref, &session.session_ref) {
         (Some(left), Some(right)) if left == right => {}
-        _ => add(&mut blockers, "RUNTIME_OWNERSHIP_SESSION_MISMATCH"),
+        (Some(_), Some(_)) => add(&mut blockers, "RUNTIME_OWNERSHIP_SESSION_MISMATCH"),
+        _ => {}
+    }
+    match (&ownership.lease_id, &session.lease_id) {
+        (Some(left), Some(right)) if left == right => {}
+        (Some(_), Some(_)) => add(&mut blockers, "RUNTIME_OWNERSHIP_LEASE_MISMATCH"),
+        _ => {}
     }
 
     let conformance = adapter.conformance_status(policy.fingerprint.as_deref());
@@ -215,7 +233,7 @@ pub fn evaluate(
             if conformance
                 .runtime_revision
                 .as_deref()
-                .is_none_or(str::is_empty)
+                .is_none_or(|revision| !revision_valid(revision))
             {
                 add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE");
             }
@@ -464,6 +482,14 @@ mod tests {
             (
                 MockRuntime::session_mismatch(),
                 "RUNTIME_OWNERSHIP_SESSION_MISMATCH",
+            ),
+            (
+                MockRuntime::lease_mismatch(),
+                "RUNTIME_OWNERSHIP_LEASE_MISMATCH",
+            ),
+            (
+                MockRuntime::worktree_mismatch(),
+                "RUNTIME_OWNERSHIP_WORKTREE_MISMATCH",
             ),
             (
                 MockRuntime::conformance_fingerprint_mismatch(),

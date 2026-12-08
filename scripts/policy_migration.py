@@ -7,7 +7,7 @@ Runtime source, databases, leases, workers, Slurm jobs, or credentials.
 Usage:
     scripts/migrate_policy_v42.sh plan
     scripts/migrate_policy_v42.sh apply --confirm
-    scripts/migrate_policy_v42.sh rollback [--backup DIR]
+    scripts/migrate_policy_v42.sh rollback --backup DIR
     scripts/migrate_policy_v42.sh verify
 """
 
@@ -40,6 +40,7 @@ STATE_DIR = pathlib.Path(
 LOCK_DIR = STATE_DIR / "policy-migration.lock.d"
 RECOVERY = STATE_DIR / "policy-migration-recovery.json"
 FILES = ("POLICY_V4.md", "ROUTING.yaml", "MODEL_REGISTRY.yaml", "RUNTIME_BINDING.yaml")
+RUNTIME_FILES = ("scripts/oma_cli.py", "scripts/oma_runtime.py", "src/oma/lease.py")
 
 
 def fail(message: str) -> None:
@@ -55,10 +56,34 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_nofollow(path: pathlib.Path) -> bytes:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    with os.fdopen(fd, "rb") as handle:
-        return handle.read()
+def open_dir_nofollow(path: pathlib.Path) -> int:
+    absolute = pathlib.Path(os.path.abspath(path))
+    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in absolute.parts[1:]:
+            next_fd = os.open(
+                part,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=fd,
+            )
+            os.close(fd)
+            fd = next_fd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_from_dir(directory: pathlib.Path, name: str) -> bytes:
+    directory_fd = open_dir_nofollow(directory)
+    try:
+        file_fd = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory_fd
+        )
+        with os.fdopen(file_fd, "rb") as handle:
+            return handle.read()
+    finally:
+        os.close(directory_fd)
 
 
 def write_exclusive(path: pathlib.Path, data: bytes, mode: int = 0o644) -> None:
@@ -87,9 +112,7 @@ def atomic_write(path: pathlib.Path, data: bytes, mode: int = 0o644) -> None:
     try:
         write_exclusive(temp, data, mode)
         os.replace(temp, path)
-        directory_fd = os.open(
-            directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-        )
+        directory_fd = open_dir_nofollow(directory)
         try:
             os.fsync(directory_fd)
         finally:
@@ -128,9 +151,10 @@ def validate_inputs() -> None:
     require_executable(BIN)
     for base, label in ((CONFIG_DIR, "active"), (CANDIDATE, "candidate")):
         for name in FILES:
-            path = base / name
-            if path.is_symlink() or not path.is_file():
-                fail(f"{label} policy file is missing, a symlink, or not regular: {path}")
+            try:
+                read_from_dir(base, name)
+            except OSError:
+                fail(f"{label} policy file is missing, a symlink, or not regular: {base / name}")
     try:
         STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError:
@@ -152,25 +176,49 @@ def run_policy(policy_dir: pathlib.Path | None = None) -> dict:
         fail(f"policy command produced invalid JSON for {policy_dir or 'active policy'}")
 
 
-def runtime_root() -> pathlib.Path | None:
+def binding_fields() -> dict[str, str] | None:
     try:
-        text = read_nofollow(CONFIG_DIR / "RUNTIME_BINDING.yaml").decode("utf-8")
+        text = read_from_dir(CONFIG_DIR, "RUNTIME_BINDING.yaml").decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    fields: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line or line.startswith(" ") or line.startswith("#") or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        fields[key.strip()] = value.strip().strip("\"'")
+    return fields
+
+
+def runtime_root() -> pathlib.Path | None:
+    fields = binding_fields()
+    if fields is None:
+        return None
+    if fields.get("schema") != "v4.runtime-binding":
+        return None
+    if fields.get("version") != "1":
+        return None
+    if fields.get("framework_id") != "ANTIGRAVITY_MULTI_AGENT_V4":
+        return None
+    if fields.get("controller_policy") != "STRICT_ANTIGRAVITY_CONTROLLER":
+        return None
+    value = fields.get("deployed_runtime_path")
+    if not value:
+        return None
+    path = pathlib.Path(value)
+    if not path.is_absolute():
+        return None
+    try:
+        resolved = path.resolve(strict=True)
     except OSError:
         return None
-    for line in text.splitlines():
-        if line.startswith("deployed_runtime_path:"):
-            value = line.split(":", 1)[1].strip().strip("\"'")
-            if not value:
-                return None
-            path = pathlib.Path(value)
-            if not path.is_absolute():
-                return None
-            try:
-                resolved = path.resolve(strict=True)
-            except OSError:
-                return None
-            return resolved if resolved.is_dir() else None
-    return None
+    if not resolved.is_dir():
+        return None
+    for name in RUNTIME_FILES:
+        entry = resolved / name
+        if entry.is_symlink() or not entry.is_file():
+            return None
+    return resolved
 
 
 def runtime_activity(root: pathlib.Path | None) -> tuple[str, int, int]:
@@ -217,6 +265,13 @@ def runtime_process() -> str:
     return "UNKNOWN"
 
 
+def runtime_quiescent() -> tuple[bool, str, int, int]:
+    state, leases, tasks = runtime_activity(runtime_root())
+    process = runtime_process()
+    ok = state == "OK" and leases == 0 and tasks == 0 and process == "NOT_RUNNING"
+    return (ok, state, leases, tasks)
+
+
 def candidate_state() -> dict:
     state = run_policy(CANDIDATE)
     if state.get("version") != "4.2":
@@ -244,28 +299,25 @@ def plan() -> bool:
     validate_inputs()
     candidate = candidate_state()
     active = active_state()
-    root = runtime_root()
-    activity_state, leases, tasks = runtime_activity(root)
-    process = runtime_process()
-
+    ok, activity_state, leases, tasks = runtime_quiescent()
     print(f"policy directory : {CONFIG_DIR}")
     print(f"candidate        : {CANDIDATE}")
     print_state("candidate state", candidate)
     print_state("active state", active)
     print(f"runtime activity : {activity_state} {leases} {tasks}")
-    print(f"oma_runtime.py   : {process}")
+    print(f"oma_runtime.py   : {runtime_process()}")
     for name in FILES:
-        print(
-            f"file             : {name} "
-            f"active={sha256_bytes(read_nofollow(CONFIG_DIR / name))} "
-            f"candidate={sha256_bytes(read_nofollow(CANDIDATE / name))}"
-        )
-    gate_ok = activity_state == "OK" and leases == 0 and tasks == 0 and process == "NOT_RUNNING"
-    if gate_ok:
+        try:
+            active_hash = sha256_bytes(read_from_dir(CONFIG_DIR, name))
+            candidate_hash = sha256_bytes(read_from_dir(CANDIDATE, name))
+        except OSError:
+            fail(f"policy file became unreadable during plan: {name}")
+        print(f"file             : {name} active={active_hash} candidate={candidate_hash}")
+    if ok:
         print("gate             : PASS (no active lease, task, WAL writer, or runtime process)")
     else:
         print("gate             : BLOCKED (activity, WAL writer, or runtime process is uncertain)")
-    return gate_ok
+    return ok
 
 
 def acquire_lock() -> None:
@@ -302,15 +354,21 @@ def release_lock() -> None:
         pass
 
 
-def check_recovery() -> None:
+def read_recovery() -> dict | None:
     if not RECOVERY.exists():
-        return
+        return None
     try:
-        data = json.loads(read_nofollow(RECOVERY).decode("utf-8"))
+        return json.loads(read_from_dir(STATE_DIR, RECOVERY.name).decode("utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         fail(f"unreadable recovery marker: {RECOVERY}")
-    if data.get("state") == "IN_PROGRESS":
-        backup = data.get("backup_dir")
+
+
+def check_recovery() -> None:
+    marker = read_recovery()
+    if marker is None:
+        return
+    if marker.get("state") == "IN_PROGRESS":
+        backup = marker.get("backup_dir")
         fail(f"unfinished migration; run rollback --backup {backup}")
     RECOVERY.unlink(missing_ok=True)
 
@@ -318,10 +376,8 @@ def check_recovery() -> None:
 def backup_current(backup_dir: pathlib.Path) -> dict[str, str]:
     digests: dict[str, str] = {}
     for name in FILES:
-        data = read_nofollow(CONFIG_DIR / name)
+        data = read_from_dir(CONFIG_DIR, name)
         write_exclusive(backup_dir / name, data)
-        if sha256_bytes(data) != sha256_bytes(read_nofollow(backup_dir / name)):
-            fail(f"backup verification failed for {name}")
         digests[name] = sha256_bytes(data)
     return digests
 
@@ -329,7 +385,7 @@ def backup_current(backup_dir: pathlib.Path) -> dict[str, str]:
 def make_stage(stage_dir: pathlib.Path, before_version: str) -> dict[str, str]:
     digests: dict[str, str] = {}
     for name in FILES:
-        data = read_nofollow(CANDIDATE / name)
+        data = read_from_dir(CANDIDATE, name)
         if name == "RUNTIME_BINDING.yaml":
             lines = data.decode("utf-8").splitlines()
             now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -349,51 +405,42 @@ def make_stage(stage_dir: pathlib.Path, before_version: str) -> dict[str, str]:
     return digests
 
 
-def install_from_dir(source_dir: pathlib.Path) -> None:
-    config_fd = os.open(
-        CONFIG_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-    )
+def install_files(files: dict[str, bytes]) -> None:
+    for name in FILES:
+        if name not in files:
+            fail(f"install set is missing {name}")
+    config_fd = open_dir_nofollow(CONFIG_DIR)
     try:
-        source_fd = os.open(
-            source_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-        )
-        try:
-            for name in FILES:
-                source = os.open(
-                    name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=source_fd
-                )
-                with os.fdopen(source, "rb") as handle:
-                    data = handle.read()
-                temp_name = f".{name}.tmp-{secrets.token_hex(8)}"
-                target = os.open(
-                    temp_name,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                    0o600,
-                    dir_fd=config_fd,
-                )
+        for name in FILES:
+            data = files[name]
+            temp_name = f".{name}.tmp-{secrets.token_hex(8)}"
+            target = os.open(
+                temp_name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600,
+                dir_fd=config_fd,
+            )
+            try:
+                with os.fdopen(target, "wb") as handle:
+                    handle.write(data)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except BaseException:
                 try:
-                    with os.fdopen(target, "wb") as handle:
-                        handle.write(data)
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                except BaseException:
-                    try:
-                        os.unlink(temp_name, dir_fd=config_fd)
-                    except FileNotFoundError:
-                        pass
-                    raise
+                    os.unlink(temp_name, dir_fd=config_fd)
+                except FileNotFoundError:
+                    pass
+                raise
+            try:
+                os.chmod(temp_name, 0o644, dir_fd=config_fd, follow_symlinks=False)
+                os.rename(temp_name, name, src_dir_fd=config_fd, dst_dir_fd=config_fd)
+            except BaseException:
                 try:
-                    os.chmod(temp_name, 0o644, dir_fd=config_fd, follow_symlinks=False)
-                    os.rename(temp_name, name, src_dir_fd=config_fd, dst_dir_fd=config_fd)
-                except BaseException:
-                    try:
-                        os.unlink(temp_name, dir_fd=config_fd)
-                    except FileNotFoundError:
-                        pass
-                    raise
-            os.fsync(config_fd)
-        finally:
-            os.close(source_fd)
+                    os.unlink(temp_name, dir_fd=config_fd)
+                except FileNotFoundError:
+                    pass
+                raise
+        os.fsync(config_fd)
     finally:
         os.close(config_fd)
 
@@ -495,7 +542,15 @@ def write_recovery(backup_dir: pathlib.Path, fingerprint: str) -> None:
     )
 
 
-def clear_recovery() -> None:
+def clear_recovery(backup_dir: pathlib.Path | None = None) -> None:
+    marker = read_recovery()
+    if marker is None:
+        return
+    if backup_dir is not None and marker.get("backup_dir") != str(backup_dir):
+        fail(
+            "recovery marker belongs to another backup: "
+            f"{marker.get('backup_dir')} != {backup_dir}"
+        )
     RECOVERY.unlink(missing_ok=True)
 
 
@@ -504,8 +559,8 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
     if not manifest_file.is_file() or manifest_file.is_symlink():
         fail(f"rollback requires a verified manifest: {manifest_file}")
     try:
-        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        manifest = json.loads(read_from_dir(backup_dir, "MANIFEST.json").decode("utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         fail(f"rollback manifest is unreadable: {manifest_file}")
     before = manifest.get("before")
     if not isinstance(before, dict):
@@ -513,14 +568,17 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
     expected_files = before.get("files")
     if not isinstance(expected_files, dict):
         fail("rollback manifest has no before file digests")
+    backup_data: dict[str, bytes] = {}
     for name in FILES:
         expected = expected_files.get(name)
         if not expected:
             fail(f"rollback manifest is missing digest for {name}")
-        actual = sha256_bytes(read_nofollow(backup_dir / name))
+        data = read_from_dir(backup_dir, name)
+        actual = sha256_bytes(data)
         if actual != expected:
             fail(f"rollback backup is corrupt: {name} expected {expected} got {actual}")
-    install_from_dir(backup_dir)
+        backup_data[name] = data
+    install_files(backup_data)
     ok, state = verify_state(before)
     if not ok:
         fail(
@@ -530,7 +588,7 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
     manifest["state"] = "ROLLED_BACK"
     manifest["rolled_back_at_utc"] = utc_iso()
     atomic_write(manifest_file, json.dumps(manifest, indent=2).encode("utf-8") + b"\n")
-    clear_recovery()
+    clear_recovery(backup_dir)
     print(
         f"restored policy : version={state.get('version')} "
         f"validation={state.get('validation')} fingerprint={state.get('fingerprint')}"
@@ -540,6 +598,7 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
 def apply(confirm: bool) -> None:
     if not confirm:
         fail("apply requires --confirm")
+    validate_inputs()
     acquire_lock()
     try:
         check_recovery()
@@ -571,20 +630,42 @@ def apply(confirm: bool) -> None:
             target_files=target_files,
             stage_dir=stage_dir,
         )
+        quiet, activity_state, leases, tasks = runtime_quiescent()
+        if not quiet:
+            write_manifest(
+                backup_dir,
+                state="ABORTED",
+                before=before,
+                before_files=before_files,
+                target=target,
+                target_files=target_files,
+                stage_dir=stage_dir,
+            )
+            fail(
+                "Runtime is no longer quiescent; no live policy file was replaced "
+                f"({activity_state} {leases} {tasks})"
+            )
         write_recovery(backup_dir, str(target["fingerprint"]))
-        activity_state, leases, tasks = runtime_activity(runtime_root())
-        process = runtime_process()
-        if activity_state != "OK" or leases != 0 or tasks != 0 or process != "NOT_RUNNING":
-            fail("Runtime is no longer quiescent; no live policy file was replaced")
+        stage_data = {name: read_from_dir(stage_dir, name) for name in FILES}
+        for name in FILES:
+            if sha256_bytes(stage_data[name]) != target_files[name]:
+                fail(f"staged file changed before install: {name}")
         try:
-            install_from_dir(stage_dir)
+            install_files(stage_data)
         except BaseException as error:
             try:
                 rollback_from(backup_dir)
             except BaseException:
                 pass
             fail(f"install failed: {error}; rollback attempted")
-        ok, state = verify_state(target)
+        try:
+            ok, state = verify_state(target)
+        except BaseException as error:
+            try:
+                rollback_from(backup_dir)
+            except BaseException:
+                pass
+            fail(f"post-migration verification raised: {error}; rollback attempted")
         if not ok:
             try:
                 rollback_from(backup_dir)
@@ -600,12 +681,15 @@ def apply(confirm: bool) -> None:
             target_files=target_files,
             stage_dir=stage_dir,
         )
-        clear_recovery()
+        clear_recovery(backup_dir)
         print("migrated active policy to V4.2")
         print(f"backup          : {backup_dir}")
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
-        print(f"rollback        : {REPO / 'scripts/migrate_policy_v42.sh'} rollback --backup {backup_dir}")
+        print(
+            f"rollback        : {REPO / 'scripts/migrate_policy_v42.sh'} "
+            f"rollback --backup {backup_dir}"
+        )
     finally:
         release_lock()
 
@@ -613,8 +697,15 @@ def apply(confirm: bool) -> None:
 def rollback(backup: pathlib.Path | None) -> None:
     if backup is None:
         fail("rollback requires --backup; use the path recorded in MANIFEST.json")
+    validate_inputs()
     acquire_lock()
     try:
+        quiet, activity_state, leases, tasks = runtime_quiescent()
+        if not quiet:
+            fail(
+                "Runtime is not quiescent; refusing rollback "
+                f"({activity_state} {leases} {tasks})"
+            )
         backup = require_canonical_dir(backup)
         rollback_from(backup)
     finally:

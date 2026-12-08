@@ -45,9 +45,9 @@ agy-collab contract --json
 3. 项目元数据已初始化，Git revision 可用且为 40/64 位十六进制，并与当前 HEAD 一致。
 4. 请求角色在活动 `ROUTING.yaml` 的六个授权角色内。
 5. Runtime 项目状态为 `AVAILABLE`，`project_id` 与 AgyCollab 项目身份一致，`root` 与当前工作树一致。
-6. Controller 所有权为 `HELD`，项目匹配，Controller CLI 为 `agy`，fencing token 非空，心跳不超过 180 秒。
-7. 会话为 `BOUND`，项目、revision、策略指纹均匹配，且 session 引用非空。
-8. 所有权 session 引用与会话 session 引用一致。
+6. Controller 所有权为 `HELD`，项目匹配，worktree 匹配，Controller CLI 为 `agy`，fencing token 与 lease ID 非空，心跳不超过 180 秒。
+7. 会话为 `BOUND`，项目、worktree、revision、策略指纹均匹配，且 session 引用与 lease ID 非空。
+8. 所有权 session 引用与会话 session 引用一致，所有权 lease ID 与会话 lease ID 一致。
 9. Runtime 执行层 conformance 为 `CONFORMANT`，策略指纹匹配，runtime revision 非空。
 
 任一条件不满足即 `DENY`，退出码 2。阻断码是稳定的 ASCII 标识，便于 CI 和 Runtime 日志消费。完整映射见 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md)。门禁 JSON 不原样回显未知角色或非法 revision，并对已填充的 fencing token / session 引用做 `[REDACTED]` 处理。
@@ -99,6 +99,8 @@ blockers = RUNTIME_PROJECT_UNVERIFIED
 - 心跳过旧：`RUNTIME_OWNERSHIP_HEARTBEAT_STALE`。
 - fencing token 缺失：`RUNTIME_OWNERSHIP_FENCE_MISSING`。
 - 所有权与会话引用不一致：`RUNTIME_OWNERSHIP_SESSION_MISMATCH`。
+- 所有权与会话 lease 不一致：`RUNTIME_OWNERSHIP_LEASE_MISMATCH`。
+- 所有权或会话 worktree 不一致：`RUNTIME_OWNERSHIP_WORKTREE_MISMATCH`、`RUNTIME_SESSION_WORKTREE_MISMATCH`。
 - revision 不匹配：`RUNTIME_SESSION_REVISION_MISMATCH`。
 - 执行层漂移：`RUNTIME_CONFORMANCE_DRIFT`。
 - 执行层指纹不匹配：`RUNTIME_CONFORMANCE_POLICY_MISMATCH`。

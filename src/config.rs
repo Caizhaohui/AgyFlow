@@ -99,7 +99,7 @@ impl Config {
         let policy_dir = match policy_override {
             Some(path) if path.is_absolute() => {
                 let canonical = fs::canonicalize(path).map_err(|_| Error::PolicyDir)?;
-                if canonical.as_path() != path || !canonical.is_dir() {
+                if canonical.as_os_str() != path.as_os_str() || !canonical.is_dir() {
                     return Err(Error::PolicyDir);
                 }
                 canonical

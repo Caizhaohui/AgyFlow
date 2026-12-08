@@ -39,7 +39,7 @@ project_id
 | `ownership_acquire` | `root`、`worktree`、`revision`、`policy_fingerprint` |
 | `ownership_release` | `fencing_token` |
 | `session_verify` | `worktree`、`revision`、`policy_fingerprint` |
-| `session_bind` | `worktree`、`revision`、`policy_fingerprint`、`session_ref` |
+| `session_bind` | `worktree`、`revision`、`policy_fingerprint`、`session_ref`、`fencing_token` |
 | `conformance_report` | `policy_fingerprint` |
 
 `project_id` 是 AgyCollab 的项目身份，来自 Git common dir 的规范路径；`root` 与 `worktree` 是规范化绝对路径；`revision` 是 40 或 64 位十六进制 Git revision；`policy_fingerprint` 是四份策略文档的长度定界 SHA-256。
@@ -49,14 +49,14 @@ project_id
 | 能力 | 响应字段 |
 |---|---|
 | `project_status` | `state`、`reason_code`、`project_id`、`root`、`observed_revision`、`tasks_total`、`tasks_active` |
-| `ownership_status` | `state`、`reason_code`、`project_id`、`controller_cli`、`session_ref_present`、`fencing_token_present`、`heartbeat_age_s`、`observed_revision`、`policy_fingerprint` |
-| `ownership_acquire` | `state`、`reason_code`、`project_id`、`fencing_token`、`expires_at`、`session_ref_present` |
+| `ownership_status` | `state`、`reason_code`、`project_id`、`worktree`、`controller_cli`、`session_ref`、`lease_id`、`fencing_token_present`、`heartbeat_age_s`、`observed_revision`、`policy_fingerprint` |
+| `ownership_acquire` | `state`、`reason_code`、`project_id`、`fencing_token`、`lease_id`、`expires_at`、`session_ref_present` |
 | `ownership_release` | `state`、`reason_code`、`released` |
-| `session_verify` | `state`、`reason_code`、`project_id`、`session_ref_present`、`observed_revision`、`policy_fingerprint` |
-| `session_bind` | `state`、`reason_code`、`project_id`、`session_ref_present`、`observed_revision`、`policy_fingerprint` |
+| `session_verify` | `state`、`reason_code`、`project_id`、`worktree`、`session_ref`、`lease_id`、`observed_revision`、`policy_fingerprint` |
+| `session_bind` | `state`、`reason_code`、`project_id`、`worktree`、`session_ref`、`lease_id`、`observed_revision`、`policy_fingerprint` |
 | `conformance_report` | `state`、`reason_code`、`runtime_revision`、`policy_fingerprint`、`issues` |
 
-`fencing_token` 只在 `ownership_acquire` 响应中返回。`ownership_status` 与门禁输出只暴露 `fencing_token_present` / `session_ref_present` 布尔值，AgyCollab 在 JSON 中进一步把已填充的引用标记为 `[REDACTED]`。
+`fencing_token` 只在 `ownership_acquire` 响应中返回。`ownership_status`、`session_verify` 与 `session_bind` 返回 `session_ref` 与 `lease_id`，供门禁比较；门禁 JSON 对已填充的 `fencing_token` 与 `session_ref` 做 `[REDACTED]` 处理。
 
 ## 4. 建议命令
 
@@ -126,7 +126,7 @@ pub trait RuntimeAdapter {
 ```
 
 - `UnavailableRuntime` 是生产默认实现，所有能力返回 `UNVERIFIED`，不打开 Runtime 数据库，不猜测状态。
-- `MockRuntime` 是测试用适配层，覆盖 `AVAILABLE`、`NOT_REGISTERED`、`NOT_HELD`、`STALE`、外部 Controller、缺失 fence、session 不一致、revision 不一致、conformance 指纹不一致等状态。单元测试证明：只有 Mock 全部满足时门禁才会返回 `ALLOW`，因此门禁逻辑本身不是永久拒绝。
+- `MockRuntime` 是测试用适配层，覆盖 `AVAILABLE`、`NOT_REGISTERED`、`NOT_HELD`、`HELD` 且心跳过旧、外部 Controller、缺失 fence、session 引用不一致、lease 不一致、worktree 不一致、revision 不一致、conformance 指纹不一致等状态。单元测试证明：只有 Mock 全部满足时门禁才会返回 `ALLOW`，因此门禁逻辑本身不是永久拒绝。
 
 ## 9. 门禁映射
 
@@ -148,9 +148,14 @@ pub trait RuntimeAdapter {
 | Controller 不是 Antigravity | `CONTROLLER_NOT_ANTIGRAVITY` |
 | fencing token 缺失 | `RUNTIME_OWNERSHIP_FENCE_MISSING` |
 | 心跳缺失或超过 180 秒 | `RUNTIME_OWNERSHIP_HEARTBEAT_STALE` |
+| 所有权 worktree 与当前工作树不一致 | `RUNTIME_OWNERSHIP_WORKTREE_MISMATCH` |
+| 所有权 lease ID 缺失 | `RUNTIME_OWNERSHIP_LEASE_MISSING` |
 | 所有权与 session 引用不一致 | `RUNTIME_OWNERSHIP_SESSION_MISMATCH` |
+| 所有权与 session lease ID 不一致 | `RUNTIME_OWNERSHIP_LEASE_MISMATCH` |
 | 会话未验证/未绑定/项目或 revision 不匹配 | `RUNTIME_SESSION_UNVERIFIED`、`RUNTIME_SESSION_NOT_BOUND`、`RUNTIME_SESSION_PROJECT_MISMATCH`、`RUNTIME_SESSION_REVISION_MISMATCH` |
 | 会话缺少原生引用 | `RUNTIME_SESSION_REFERENCE_MISSING` |
+| 会话 worktree 与当前工作树不一致 | `RUNTIME_SESSION_WORKTREE_MISMATCH` |
+| 会话 lease ID 缺失 | `RUNTIME_SESSION_LEASE_MISSING` |
 | 会话策略指纹不匹配 | `RUNTIME_SESSION_POLICY_MISMATCH` |
 | 执行层未验证/漂移 | `RUNTIME_CONFORMANCE_UNVERIFIED`、`RUNTIME_CONFORMANCE_DRIFT` |
 | 执行层策略指纹不匹配 | `RUNTIME_CONFORMANCE_POLICY_MISMATCH` |
