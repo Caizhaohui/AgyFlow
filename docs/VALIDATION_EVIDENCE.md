@@ -1,10 +1,7 @@
 # 验证记录
 
 | 环境 | 作业 | 证据 |
-|---|---|---|
-
-表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
-
+|---|---|---|---|
 | qfree / vnode1 | 3503643 | 首轮提交通过 Rust 1.89、格式、Clippy、4 个单元与 10 个集成测试、release 构建 |
 | qfree / vnode1 | 3503652 | Antigravity stderr 帮助的新回归在修复前按预期失败 |
 | qfree / vnode1 | 3503682 | 修改版完成完整格式、Clippy、17 项测试和 release 构建 |
@@ -16,6 +13,8 @@
 | qfree / vnode2 | 3504211 | 第三轮独立审查修正，revision `acafa4b49ce53f0ed275080c1b63989defa078c9`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504232 | 第四轮独立审查修正，revision `0f5707ea874be75d7ca4e344343c20d7ef56a08b`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504268 | 第五轮独立审查修正，精确源码 revision `93634a1107ff7dc3b34986351cd8b10df7cd25c3`，Slurm COMPLETED / 0:0 |
+
+表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
 验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 通过 8 个单元与 16 个 CLI 集成测试；作业 `3504113`、`3504188`、`3504211`、`3504232` 与 `3504268` 通过 10 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log`、`target/slurm-3504113.log`、`target/slurm-3504188.log`、`target/slurm-3504211.log`、`target/slurm-3504232.log` 与 `target/slurm-3504268.log`。
 

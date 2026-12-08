@@ -191,9 +191,9 @@ def run_policy(policy_dir: pathlib.Path | None = None) -> dict:
         fail(f"policy command produced invalid JSON for {policy_dir or 'active policy'}")
 
 
-def binding_fields() -> dict[str, str] | None:
+def binding_fields(path: pathlib.Path) -> dict[str, str] | None:
     try:
-        text = read_from_dir(CONFIG_DIR, "RUNTIME_BINDING.yaml").decode("utf-8")
+        text = read_from_dir(path.parent, path.name).decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
     fields: dict[str, str] = {}
@@ -208,8 +208,8 @@ def binding_fields() -> dict[str, str] | None:
     return fields
 
 
-def runtime_root() -> pathlib.Path | None:
-    fields = binding_fields()
+def binding_root_from(path: pathlib.Path) -> pathlib.Path | None:
+    fields = binding_fields(path)
     if fields is None:
         return None
     if fields.get("schema") != "v4.runtime-binding":
@@ -237,6 +237,10 @@ def runtime_root() -> pathlib.Path | None:
         if entry.is_symlink() or not entry.is_file():
             return None
     return resolved
+
+
+def runtime_root() -> pathlib.Path | None:
+    return binding_root_from(CONFIG_DIR / "RUNTIME_BINDING.yaml")
 
 
 def runtime_activity(root: pathlib.Path | str | None) -> tuple[str, int, int]:
@@ -335,6 +339,9 @@ def plan() -> bool:
     active_root = (active.get("runtime") or {}).get("root")
     if candidate_root != active_root:
         fail("candidate Runtime binding root differs from the active Runtime")
+    candidate_binding_root = binding_root_from(CANDIDATE / "RUNTIME_BINDING.yaml")
+    if candidate_binding_root is None or str(candidate_binding_root) != candidate_root:
+        fail("candidate Runtime binding failed canonical validation")
     validated_root = runtime_root()
     if validated_root is None or str(validated_root) != active_root:
         fail("active Runtime binding failed canonical validation")
@@ -688,6 +695,9 @@ def apply(confirm: bool) -> None:
             fail("staged runtime binding is not PASS")
         if (target.get("runtime") or {}).get("root") != active_root:
             fail("staged Runtime binding root differs from the active Runtime")
+        staged_binding_root = binding_root_from(stage_dir / "RUNTIME_BINDING.yaml")
+        if staged_binding_root is None or str(staged_binding_root) != active_root:
+            fail("staged Runtime binding failed canonical validation")
         if len(str(target.get("fingerprint") or "")) != 64:
             fail("staged fingerprint is invalid")
         write_manifest(

@@ -54,9 +54,13 @@
 
 1. 获取同一把迁移锁。
 2. 必须提供 `MANIFEST.json`。
-3. **在覆盖任何活动文件之前**，检查 recovery marker 是否属于所选备份；若不存在则写入 `ROLLBACK_IN_PROGRESS` marker。逐文件比较备份内容与 `before.files` 中的 SHA-256；任一不匹配立即失败。
-4. 通过同样的文件描述符方式恢复四文件，恢复后校验 `before.version`、`before.validation`、`before.fingerprint`、`before.binding`。
-5. 成功后把清单标记为 `ROLLED_BACK`，仅当 marker 指向同一备份时清理。
+3. **在覆盖任何活动文件之前**，检查 recovery marker 是否属于所选备份；若存在但指向其他备份，立即失败且不修改活动文件。
+4. 逐文件比较备份内容与 `before.files` 中的 SHA-256；任一不匹配立即失败。
+5. 重新检查 Runtime 静默；非静默立即失败，不写 marker、不修改活动文件。
+6. 写入 `ROLLBACK_IN_PROGRESS` marker。
+7. 通过同样的文件描述符方式恢复四文件。
+8. 恢复后校验 `before.version`、`before.validation`、`before.fingerprint`；旧备份没有 `binding` 字段时跳过 binding 比较，新备份同时校验 binding。
+9. 成功后把清单标记为 `ROLLED_BACK`，仅当 marker 指向同一备份时清理。
 
 脚本不提供 `--force` 覆盖安全门禁。
 
