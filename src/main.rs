@@ -21,6 +21,15 @@ fn main() -> ExitCode {
     let args = match cli::Args::try_parse_from(raw.clone()) {
         Ok(args) => args,
         Err(error) => {
+            let exit_code = if json_requested {
+                2
+            } else {
+                match error.kind() {
+                    clap::error::ErrorKind::DisplayHelp
+                    | clap::error::ErrorKind::DisplayVersion => 0,
+                    _ => 2,
+                }
+            };
             if json_requested {
                 let value = serde_json::json!({
                     "state": "FAIL",
@@ -30,7 +39,7 @@ fn main() -> ExitCode {
             } else {
                 let _ = error.print();
             }
-            return ExitCode::from(2);
+            return ExitCode::from(exit_code);
         }
     };
     let json = args.json();
