@@ -99,6 +99,12 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         check=True,
     )
     subprocess.run(
+        ["git", "config", "--local", "core.worktree", str(project)],
+        cwd=project,
+        env=environment,
+        check=True,
+    )
+    subprocess.run(
         [
             "git",
             "-c",

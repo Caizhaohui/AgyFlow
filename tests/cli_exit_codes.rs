@@ -10,15 +10,17 @@ fn binary() -> &'static str {
 #[test]
 fn help_and_version_output_fail_when_stdout_cannot_be_written()
 -> Result<(), Box<dyn std::error::Error>> {
-    use std::{fs::File, process::Stdio};
+    use std::{fs::OpenOptions, process::Stdio};
 
-    let output = File::open("/dev/full")?;
-    let status = Command::new(binary())
-        .arg("--version")
-        .stdout(Stdio::from(output))
-        .stderr(Stdio::null())
-        .status()?;
-    assert_eq!(status.code(), Some(2));
+    for argument in ["--help", "--version"] {
+        let output = OpenOptions::new().write(true).open("/dev/full")?;
+        let status = Command::new(binary())
+            .arg(argument)
+            .stdout(Stdio::from(output))
+            .stderr(Stdio::null())
+            .status()?;
+        assert_eq!(status.code(), Some(2), "{argument} output must fail");
+    }
     Ok(())
 }
 
