@@ -268,6 +268,10 @@ fn legacy_xdg_config_is_read_only_fallback() -> Result<(), Box<dyn std::error::E
     assert!(!f.xdg.join("agyflow/config.toml").exists());
     assert_eq!(original, fs::read(&legacy_config)?);
 
+    fs::write(&legacy_config, "schema = 1")?;
+    f.global("schema = 999")?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+
     f.global("schema = 1")?;
     assert!(f.policy()?.0.status.success());
     Ok(())

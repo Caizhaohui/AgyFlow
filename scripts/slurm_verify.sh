@@ -18,7 +18,7 @@ cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo build --release --locked
-python3 - <<'PY'
+PYTHONOPTIMIZE=1 python3 - <<'PY'
 import json
 import pathlib
 import re
@@ -26,10 +26,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 repo = pathlib.Path.cwd()
 binary = (repo / "target/release/agyflow").resolve()
 source_policy = repo / "policy/v4.2-candidate"
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
 with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
     fixture = pathlib.Path(temporary).resolve(strict=True)
     project = fixture / "project"
@@ -54,10 +60,10 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
     binding = binding_path.read_text()
     binding, count = re.subn(
         r"(?m)^deployed_runtime_path:.*$",
-        f'deployed_runtime_path: "{runtime}"',
+        lambda _: f"deployed_runtime_path: {json.dumps(str(runtime))}",
         binding,
     )
-    assert count == 1, "candidate binding must contain one Runtime path"
+    check(count == 1, "candidate binding must contain one Runtime path")
     binding_path.write_text(binding)
     for name in ("scripts/oma_cli.py", "scripts/oma_runtime.py", "src/oma/lease.py"):
         (runtime / name).write_text("isolated fixture; never executed\n")
@@ -93,25 +99,40 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         return result
 
     init = run("init")
-    assert "Project metadata created" in init.stdout
+    check("Project metadata created" in init.stdout, "project initialization failed")
     metadata = (project / ".agyflow/project.toml").read_text()
-    assert f'worktree = "{project}"' in metadata
+    check(
+        tomllib.loads(metadata).get("worktree") == str(project),
+        "project metadata does not bind the isolated fixture path",
+    )
 
     policy_result = run("policy", "--json")
     policy_json = json.loads(policy_result.stdout)
-    assert policy_json["validation"] == "PASS"
-    assert policy_json["runtime"]["binding"] == "PASS"
+    check(policy_json["validation"] == "PASS", "policy validation did not pass")
+    check(
+        policy_json["runtime"]["binding"] == "PASS",
+        "fixture Runtime binding did not pass",
+    )
 
     status_result = run("status", "--json")
     status_json = json.loads(status_result.stdout)
-    assert status_json["initialized"] is True
-    assert status_json["policy"]["validation"] == "PASS"
+    check(status_json["initialized"] is True, "fixture project is not initialized")
+    check(
+        status_json["policy"]["validation"] == "PASS",
+        "status did not report a valid policy",
+    )
 
     gate_result = run("gate", "--json", expected=2)
-    assert json.loads(gate_result.stdout)["decision"] == "DENY"
+    check(
+        json.loads(gate_result.stdout)["decision"] == "DENY",
+        "gate did not fail closed",
+    )
     for command in ("start", "resume"):
         launch = run(command, "--dry-run", expected=2)
-        assert "verified_launch_arguments = []" in launch.stdout
+        check(
+            "verified_launch_arguments = []" in launch.stdout,
+            f"{command} dry-run reported verified launch arguments",
+        )
 
     run("--version")
 PY

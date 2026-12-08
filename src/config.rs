@@ -57,31 +57,7 @@ impl Config {
             .unwrap_or_else(|| home.join(".config"));
         let path = xdg.join("agyflow/config.toml");
         let legacy_path = xdg.join("agy-collab/config.toml");
-        let path = match fs::symlink_metadata(&path) {
-            Ok(_) => path,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                match fs::symlink_metadata(&legacy_path) {
-                    Ok(_) => legacy_path,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => path,
-                    Err(_) => return Err(Error::Read),
-                }
-            }
-            Err(_) => return Err(Error::Read),
-        };
-        let global = match fs::symlink_metadata(&path) {
-            Ok(_) => {
-                let data = read_text(&path).map_err(|_| Error::Read)?;
-                toml::from_str(&data).map_err(|_| Error::Schema)?
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Global {
-                schema: 1,
-                policy_dir: None,
-                runtime_dir: None,
-                expected_policy_fingerprint: None,
-                cli: Executables::default(),
-            },
-            Err(_) => return Err(Error::Read),
-        };
+        let global = read_global(&path, &legacy_path)?;
         let Global {
             schema,
             policy_dir,
@@ -127,6 +103,23 @@ impl Config {
             expected_policy_fingerprint,
         })
     }
+}
+
+fn read_global(path: &Path, legacy_path: &Path) -> Result<Global, Error> {
+    for candidate in [path, legacy_path] {
+        match read_text(candidate) {
+            Ok(data) => return toml::from_str(&data).map_err(|_| Error::Schema),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(Error::Read),
+        }
+    }
+    Ok(Global {
+        schema: 1,
+        policy_dir: None,
+        runtime_dir: None,
+        expected_policy_fingerprint: None,
+        cli: Executables::default(),
+    })
 }
 
 pub fn read_text(path: &Path) -> io::Result<String> {
