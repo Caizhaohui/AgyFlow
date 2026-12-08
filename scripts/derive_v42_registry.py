@@ -98,7 +98,6 @@ def main() -> int:
         "schema: v4.model-registry\n"
         "version: 2\n"
         'candidate_for: "V4.2"\n'
-        'candidate_status: "STRUCTURALLY_VALIDATED_NOT_DEPLOYED"\n'
         f'derived_from_sha256: "{digest}"\n'
         'derived_from: "~/.config/ai-collaboration-v4/MODEL_REGISTRY.yaml"\n'
         'verified_at_utc: "2026-12-08T05:30:00Z"\n'

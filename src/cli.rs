@@ -8,9 +8,11 @@ use serde::Serialize;
 
 use crate::{
     config::{self, Config},
+    contract, gate,
     policy::Policy,
     probe::{self, Probe, Tool},
     project::{self, Project},
+    runtime_adapter,
 };
 
 #[derive(Parser)]
@@ -31,6 +33,8 @@ impl Args {
                 Command::Doctor { json: true }
                     | Command::Status { json: true }
                     | Command::Policy { json: true }
+                    | Command::Gate { json: true, .. }
+                    | Command::Contract { json: true }
             )
         )
     }
@@ -52,6 +56,22 @@ enum Command {
     },
     /// Check the authoritative routing contract
     Policy {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Evaluate the deterministic pre-dispatch gate
+    Gate {
+        #[arg(long)]
+        json: bool,
+        /// Role alias or V4.2 routing role name
+        #[arg(long)]
+        role: Option<String>,
+        /// Git revision to bind; defaults to the current HEAD
+        #[arg(long)]
+        revision: Option<String>,
+    },
+    /// Print the Runtime interface contract
+    Contract {
         #[arg(long)]
         json: bool,
     },
@@ -157,6 +177,28 @@ pub fn run(args: Args) -> Result<u8, Error> {
         Some(Command::Policy { json }) => {
             report(&policy, json, u8::from(policy.validation != "PASS") * 2)
         }
+        Some(Command::Gate {
+            json,
+            role,
+            revision,
+        }) => {
+            let role = role.as_deref().unwrap_or("developer");
+            let revision = revision
+                .as_deref()
+                .or(project.revision.as_deref())
+                .unwrap_or("");
+            let decision = gate::evaluate(
+                &policy,
+                &project,
+                initialized,
+                role,
+                revision,
+                &runtime_adapter::UnavailableRuntime,
+            );
+            let code = if decision.decision == "ALLOW" { 0 } else { 2 };
+            report(&decision, json, code)
+        }
+        Some(Command::Contract { json }) => report(&contract::document(), json, 0),
         Some(Command::Doctor { json }) => {
             let cli = [
                 (Tool::Antigravity, &config.cli.agy),

@@ -1,0 +1,233 @@
+use std::path::PathBuf;
+
+use serde::Serialize;
+
+use crate::project::Project;
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ProjectStatus {
+    pub state: &'static str,
+    pub project_id: Option<String>,
+    pub root: Option<PathBuf>,
+    pub tasks_total: u64,
+    pub tasks_active: u64,
+    pub reason: &'static str,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct OwnershipStatus {
+    pub state: &'static str,
+    pub project_id: Option<String>,
+    pub controller_cli: Option<String>,
+    pub session_ref: Option<String>,
+    pub fencing_token: Option<String>,
+    pub heartbeat_age_s: Option<u64>,
+    pub reason: &'static str,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct SessionStatus {
+    pub state: &'static str,
+    pub project_id: Option<String>,
+    pub session_ref: Option<String>,
+    pub revision: Option<String>,
+    pub policy_fingerprint: Option<String>,
+    pub reason: &'static str,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ConformanceStatus {
+    pub state: &'static str,
+    pub runtime_revision: Option<String>,
+    pub policy_fingerprint: Option<String>,
+    pub issues: Vec<String>,
+    pub reason: &'static str,
+}
+
+pub trait RuntimeAdapter {
+    fn project_status(&self, project: &Project) -> ProjectStatus;
+    fn ownership_status(&self, project: &Project) -> OwnershipStatus;
+    fn session_status(&self, project: &Project, policy_fingerprint: Option<&str>) -> SessionStatus;
+    fn conformance_status(&self, policy_fingerprint: Option<&str>) -> ConformanceStatus;
+}
+
+/// Default adapter for the deployed Runtime. The required project-scoped,
+/// side-effect-free interface does not exist yet, so every capability fails
+/// closed instead of opening the Runtime database or guessing state.
+pub struct UnavailableRuntime;
+
+impl RuntimeAdapter for UnavailableRuntime {
+    fn project_status(&self, _project: &Project) -> ProjectStatus {
+        ProjectStatus {
+            state: "UNVERIFIED",
+            project_id: None,
+            root: None,
+            tasks_total: 0,
+            tasks_active: 0,
+            reason: "PROJECT_SCOPED_READ_ONLY_CONTRACT_MISSING",
+        }
+    }
+
+    fn ownership_status(&self, _project: &Project) -> OwnershipStatus {
+        OwnershipStatus {
+            state: "UNVERIFIED",
+            project_id: None,
+            controller_cli: None,
+            session_ref: None,
+            fencing_token: None,
+            heartbeat_age_s: None,
+            reason: "PROJECT_SCOPED_OWNERSHIP_CONTRACT_MISSING",
+        }
+    }
+
+    fn session_status(
+        &self,
+        _project: &Project,
+        _policy_fingerprint: Option<&str>,
+    ) -> SessionStatus {
+        SessionStatus {
+            state: "UNVERIFIED",
+            project_id: None,
+            session_ref: None,
+            revision: None,
+            policy_fingerprint: None,
+            reason: "SESSION_BINDING_CONTRACT_MISSING",
+        }
+    }
+
+    fn conformance_status(&self, _policy_fingerprint: Option<&str>) -> ConformanceStatus {
+        ConformanceStatus {
+            state: "UNVERIFIED",
+            runtime_revision: None,
+            policy_fingerprint: None,
+            issues: Vec::new(),
+            reason: "RUNTIME_CONFORMANCE_CONTRACT_MISSING",
+        }
+    }
+}
+
+#[cfg(test)]
+pub struct MockRuntime {
+    project_registered: bool,
+    ownership_held: bool,
+    controller_cli: &'static str,
+    session_revision: Option<String>,
+    conformance: &'static str,
+}
+
+#[cfg(test)]
+impl MockRuntime {
+    pub fn available() -> Self {
+        Self {
+            project_registered: true,
+            ownership_held: true,
+            controller_cli: "agy",
+            session_revision: None,
+            conformance: "CONFORMANT",
+        }
+    }
+
+    pub fn drift() -> Self {
+        Self {
+            conformance: "DRIFT",
+            ..Self::available()
+        }
+    }
+
+    pub fn revision_mismatch() -> Self {
+        Self {
+            session_revision: Some("0".repeat(40)),
+            ..Self::available()
+        }
+    }
+
+    pub fn foreign_controller() -> Self {
+        Self {
+            controller_cli: "codex",
+            ..Self::available()
+        }
+    }
+}
+
+#[cfg(test)]
+impl RuntimeAdapter for MockRuntime {
+    fn project_status(&self, project: &Project) -> ProjectStatus {
+        if self.project_registered {
+            ProjectStatus {
+                state: "AVAILABLE",
+                project_id: Some(project.id.clone()),
+                root: Some(project.root.clone()),
+                tasks_total: 1,
+                tasks_active: 0,
+                reason: "MOCK_REGISTERED",
+            }
+        } else {
+            ProjectStatus {
+                state: "NOT_REGISTERED",
+                project_id: None,
+                root: None,
+                tasks_total: 0,
+                tasks_active: 0,
+                reason: "MOCK_NOT_REGISTERED",
+            }
+        }
+    }
+
+    fn ownership_status(&self, project: &Project) -> OwnershipStatus {
+        if self.ownership_held {
+            OwnershipStatus {
+                state: "HELD",
+                project_id: Some(project.id.clone()),
+                controller_cli: Some(self.controller_cli.to_owned()),
+                session_ref: Some("mock-session".to_owned()),
+                fencing_token: Some("mock-fence".to_owned()),
+                heartbeat_age_s: Some(5),
+                reason: "MOCK_HELD",
+            }
+        } else {
+            OwnershipStatus {
+                state: "NOT_HELD",
+                project_id: None,
+                controller_cli: None,
+                session_ref: None,
+                fencing_token: None,
+                heartbeat_age_s: None,
+                reason: "MOCK_NOT_HELD",
+            }
+        }
+    }
+
+    fn session_status(&self, project: &Project, policy_fingerprint: Option<&str>) -> SessionStatus {
+        let revision = self
+            .session_revision
+            .clone()
+            .or_else(|| project.revision.clone());
+        let bound = revision.is_some() && revision == project.revision;
+        SessionStatus {
+            state: if bound { "BOUND" } else { "REVISION_MISMATCH" },
+            project_id: Some(project.id.clone()),
+            session_ref: Some("mock-session".to_owned()),
+            revision,
+            policy_fingerprint: policy_fingerprint.map(str::to_owned),
+            reason: if bound {
+                "MOCK_BOUND"
+            } else {
+                "MOCK_REVISION_MISMATCH"
+            },
+        }
+    }
+
+    fn conformance_status(&self, policy_fingerprint: Option<&str>) -> ConformanceStatus {
+        ConformanceStatus {
+            state: self.conformance,
+            runtime_revision: Some("mock-runtime".to_owned()),
+            policy_fingerprint: policy_fingerprint.map(str::to_owned),
+            issues: if self.conformance == "DRIFT" {
+                vec!["MOCK_ROUTE_DRIFT".to_owned()]
+            } else {
+                Vec::new()
+            },
+            reason: "MOCK_CONFORMANCE",
+        }
+    }
+}

@@ -10,7 +10,7 @@
 
 验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试，新增候选包校验与相对路径拒绝用例。日志分别位于 `target/slurm-3503701.log` 与 `target/slurm-3503842.log`。
 
-`40b4cc2` 的发布二进制 SHA-256 为 `d444f2031ab0d6ad85f75e44364b712ff2e50f586e4d5430291624211ecf7c1a`。候选包通过 `agy-collab policy --policy-dir <绝对路径> --json` 返回 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，指纹为 `94cf7cf918d279aab2160b65c83a990b374434d660030dffaebcb498dd98008b`。未指定 `--policy-dir` 时，现行全局 V4.0 配置仍返回 `validation = FAIL` 和退出码 2。候选策略下的 `start --dry-run` 仍返回 `BLOCKED`，`verified_launch_arguments` 为空。相对 `--policy-dir` 被拒绝并返回结构化 JSON 错误。
+`40b4cc2` 的发布二进制 SHA-256 为 `d444f2031ab0d6ad85f75e44364b712ff2e50f586e4d5430291624211ecf7c1a`。候选包通过 `agy-collab policy --policy-dir <绝对路径> --json` 返回 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，指纹为 `f20f8487b78498ad244cf5ba9d01715b4beecf873483287043f21f9c2bec67e7`。未指定 `--policy-dir` 时，现行全局 V4.0 配置仍返回 `validation = FAIL` 和退出码 2。候选策略下的 `start --dry-run` 仍返回 `BLOCKED`，`verified_launch_arguments` 为空。相对 `--policy-dir` 被拒绝并返回结构化 JSON 错误。
 
 发布二进制为 `target/release/agy-collab`，版本 0.1.0。`40b4cc2` 构建产物大小为 2,762,184 字节，SHA-256 为 `d444f2031ab0d6ad85f75e44364b712ff2e50f586e4d5430291624211ecf7c1a`。
 

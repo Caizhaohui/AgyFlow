@@ -69,6 +69,7 @@ pub struct Policy {
     pub registry: &'static str,
     pub validation: &'static str,
     pub reasons: Vec<&'static str>,
+    pub roles: Vec<String>,
     pub controller_model: Option<String>,
     pub controller_reasoning: Option<String>,
     pub runtime: Runtime,
@@ -111,6 +112,10 @@ impl Policy {
         let routing = routing
             .and_then(|doc| serde_saphyr::from_str::<Routing>(doc).ok())
             .filter(|doc| doc.schema == "v4.routing" && doc.version == 2);
+        let roles = routing
+            .as_ref()
+            .map(|routing| routing.roles.keys().cloned().collect())
+            .unwrap_or_default();
         let mut controller = None;
         if let Ok(contract) = toml::from_str::<Contract>(CONTRACT) {
             if let Some(registry) = &registry {
@@ -136,6 +141,7 @@ impl Policy {
             registry: if registry.is_some() { "PASS" } else { "FAIL" },
             validation: if reasons.is_empty() { "PASS" } else { "FAIL" },
             reasons,
+            roles,
             controller_model: controller.map(|model| model.model_id.clone()),
             controller_reasoning: controller.map(|model| model.default_effort.clone()),
         }

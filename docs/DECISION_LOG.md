@@ -17,3 +17,10 @@
 | Registry 由脚本从权威文件派生 | 减少手抄漂移；候选文件记录源 SHA-256 与生成日期 |
 | Runtime 执行层只提交补丁规范 | 现行 Dispatch 仍为 V4.0 语义；修改生产 Runtime 需单独授权 |
 | 新增只读 `--policy-dir` 覆盖 | 允许在不改动全局 V4.0 配置的情况下校验候选包；相对路径直接拒绝 |
+| 全局策略统一为 V4.2 | 用户明确授权 `unify_global_to_v4_2`；迁移前备份四文件，原子替换，失败自动回滚 |
+| 数据文件移除 `candidate_status` | 部署后该字段会变成错误陈述；候选状态保留在 README 与迁移文档 |
+| R2 仅做 adapter 与契约 | 用户明确选择 `adapter_and_contract_only`；不修改 OMA 源码、数据库、租约或运行中任务 |
+| 生产默认适配器 fail closed | `UnavailableRuntime` 全部返回 `UNVERIFIED`，不打开 Runtime 数据库，不猜测项目状态 |
+| Mock 适配层仅用于测试 | 证明 `ALLOW` 正向路径可达，不暴露为生产绕过开关 |
+| 门禁角色来自活动 Routing | 未知或 V4.0 遗留角色返回 `ROLE_UNKNOWN` / `ROLE_NOT_AUTHORIZED` |
+| 策略统一不等于派发授权 | Runtime 执行层未对齐时 `gate` 保持 `DENY`，`start` / `resume` 保持 `BLOCKED` |

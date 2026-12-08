@@ -1,7 +1,5 @@
 schema: v4.runtime-binding
 version: 1
-candidate_for: "V4.2"
-candidate_status: "STRUCTURALLY_VALIDATED_NOT_DEPLOYED"
 policy_document_version: "4.2"
 activated_at_local: "2026-11-27T09:27:00+08:00"
 framework_id: "ANTIGRAVITY_MULTI_AGENT_V4"

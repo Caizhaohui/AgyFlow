@@ -1,7 +1,6 @@
 schema: v4.model-registry
 version: 2
 candidate_for: "V4.2"
-candidate_status: "STRUCTURALLY_VALIDATED_NOT_DEPLOYED"
 derived_from_sha256: "14a18881fda48f995e991e88b3d99b74c2aac29464da5adcb71e85eb21fcce95"
 derived_from: "~/.config/ai-collaboration-v4/MODEL_REGISTRY.yaml"
 verified_at_utc: "2026-12-08T05:30:00Z"

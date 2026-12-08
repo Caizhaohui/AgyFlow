@@ -541,6 +541,58 @@ fn v42_candidate_package_validates_with_explicit_policy_dir()
 }
 
 #[test]
+fn gate_fails_closed_until_runtime_contract_exists() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let output = f.run(&["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["schema"], "agy-collab.gate");
+    assert_eq!(value["version"], 1);
+    assert_eq!(value["decision"], "DENY");
+    assert_eq!(value["role"], "R3_PRIMARY_DEVELOPER");
+    assert_eq!(value["contract"]["status"], "UNIMPLEMENTED");
+    let blockers = value["blockers"].as_array().ok_or("blockers")?;
+    for expected in [
+        "PROJECT_NOT_INITIALIZED",
+        "PROJECT_REVISION_UNAVAILABLE",
+        "RUNTIME_PROJECT_UNVERIFIED",
+        "RUNTIME_OWNERSHIP_UNVERIFIED",
+        "RUNTIME_SESSION_UNVERIFIED",
+        "RUNTIME_CONFORMANCE_UNVERIFIED",
+    ] {
+        assert!(blockers.iter().any(|blocker| blocker == expected));
+    }
+    Ok(())
+}
+
+#[test]
+fn contract_is_deterministic_and_unknown_roles_are_rejected()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let output = f.run(&["contract", "--json"])?;
+    assert!(output.status.success());
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["schema"], "agy-collab.runtime-contract");
+    assert_eq!(value["version"], 1);
+    assert_eq!(value["status"], "UNIMPLEMENTED");
+    assert_eq!(value["policy_document_version"], "4.2");
+    let guarantees = value["guarantees"].as_array().ok_or("guarantees")?;
+    assert!(guarantees.len() >= 5);
+
+    let output = f.run(&["gate", "--role", "R9_FINAL_AUDITOR", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    let blockers = value["blockers"].as_array().ok_or("blockers")?;
+    assert!(blockers.iter().any(|blocker| blocker == "ROLE_UNKNOWN"));
+    assert!(
+        blockers
+            .iter()
+            .any(|blocker| blocker == "ROLE_NOT_AUTHORIZED")
+    );
+    Ok(())
+}
+
+#[test]
 fn doctor_contains_probe_writes_and_reaps_its_process_group()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;

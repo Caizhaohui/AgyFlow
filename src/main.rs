@@ -1,10 +1,13 @@
 mod cli;
 mod config;
+mod contract;
+mod gate;
 mod policy;
 mod probe;
 mod project;
 mod project_metadata;
 mod runtime;
+mod runtime_adapter;
 
 use std::process::ExitCode;
 
