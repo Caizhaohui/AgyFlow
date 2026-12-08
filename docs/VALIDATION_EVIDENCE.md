@@ -7,11 +7,12 @@
 | qfree / vnode1 | 3503682 | 修改版完成完整格式、Clippy、17 项测试和 release 构建 |
 | qfree / vnode1 | 3503701 | R1 精确源码 revision `63335c121822d5e0df423358cd57498487a26250`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3503842 | V4.2 候选包与只读 `--policy-dir`，revision `40b4cc2a9008a51feedb888dd88ee826c87d900b`，Slurm COMPLETED / 0:0 |
-| qfree / vnode1 | 3503931 | R2 门禁、契约与最终候选包，精确源码 revision `01445a0c62163b5bcbcdbbfb525c206234fe5f5f`，Slurm COMPLETED / 0:0 |
+| qfree / vnode1 | 3503931 | R2 门禁与契约（初版候选），revision `01445a0c62163b5bcbcdbbfb525c206234fe5f5f`，Slurm COMPLETED / 0:0 |
+| qfree / vnode1 | 3503951 | 最终候选绑定修正与 R2 回归，精确源码 revision `765a6769a05b537282ca4d623ec24ba74f72511b`，Slurm COMPLETED / 0:0 |
 
-验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 通过 8 个单元与 16 个 CLI 集成测试，新增门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断用例。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log` 与 `target/slurm-3503931.log`。
+验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 与 `3503951` 均通过 8 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log` 与 `target/slurm-3503951.log`。
 
-`01445a0` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,831,816 字节，SHA-256 为 `d0872d381a746bd3dda88991a3b9eec03cad8ed6e9aca581f775e5b94e191068`。
+`765a676` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,831,816 字节，SHA-256 为 `d0872d381a746bd3dda88991a3b9eec03cad8ed6e9aca581f775e5b94e191068`。该二进制与 `01445a0` 的构建产物相同。
 
 ## V4.2 候选包与全局迁移
 

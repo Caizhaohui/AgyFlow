@@ -59,7 +59,7 @@
 - 时间：`2026-12-08T06:01:11Z`。
 - 备份：`~/.config/ai-collaboration-v4/backup-v42-20261208T060111Z/`。
 - 清单：`backup-v42-20261208T060111Z/MANIFEST.json`。
-- AgyCollab revision：`2ec33b514b13dc2cfd2e38eff071eb0227e41bbb`。
+- AgyCollab revision：`2ec33b514b13dc2cfd2e38eff071eb0227e41bbb`。迁移时 HEAD 为该 revision，候选绑定修正随后提交为 `765a6769a05b537282ca4d623ec24ba74f72511b`。
 - 最终活动指纹：`5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。
 - 运维限制改为：`V4.2 policy deployed 2026-12-08; Runtime execution layer remains V4.0 and must not be started until conformance is verified`。
 
