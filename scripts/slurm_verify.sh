@@ -31,7 +31,7 @@ repo = pathlib.Path.cwd()
 binary = (repo / "target/release/agyflow").resolve()
 source_policy = repo / "policy/v4.2-candidate"
 with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
-    fixture = pathlib.Path(temporary)
+    fixture = pathlib.Path(temporary).resolve(strict=True)
     project = fixture / "project"
     home = fixture / "home"
     xdg = fixture / "xdg"
@@ -68,6 +68,12 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         "PATH": "/usr/bin:/bin",
         "LC_ALL": "C",
     }
+    subprocess.run(
+        ["git", "init", "--quiet"],
+        cwd=project,
+        env=environment,
+        check=True,
+    )
 
     def run(*arguments, expected=0):
         result = subprocess.run(
