@@ -141,7 +141,23 @@ impl Fixture {
             .args(["init", "--quiet"])
             .output()?;
         if output.status.success() {
-            Ok(())
+            let worktree = fs::canonicalize(&self.project)?;
+            let output = Command::new("git")
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .current_dir(&self.project)
+                .args(["config", "--local", "core.worktree"])
+                .arg(worktree)
+                .output()?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(
+                    "unable to pin isolated Git fixture worktree",
+                ))
+            }
         } else {
             Err(io::Error::other(
                 "unable to initialize isolated Git fixture",
