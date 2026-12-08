@@ -115,7 +115,7 @@ blockers = RUNTIME_PROJECT_UNVERIFIED
 
 ## 6. 验证证据
 
-Slurm `qfree` 作业 `3504268` 在 revision `93634a1107ff7dc3b34986351cd8b10df7cd25c3` 上通过：
+Slurm `qfree` 作业 `3504276` 在 revision `371f1b294ce4e7c476b485b47a0cf17b9ccf3a82` 上通过：
 
 - `cargo fmt --all --check`
 - `cargo clippy --all-targets --locked -- -D warnings`
