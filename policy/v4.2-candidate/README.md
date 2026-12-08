@@ -5,7 +5,7 @@ Status: `DEPLOYED_2026-12-08`.
 This directory is the candidate source for the authoritative files in
 `~/.config/ai-collaboration-v4/`. The package was deployed on 2026-12-08 with an
 atomic, backed-up migration. The active policy fingerprint is
-`5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`.
+`16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`.
 The repository copy remains the reviewable candidate source.
 
 Validate without changing the active configuration:

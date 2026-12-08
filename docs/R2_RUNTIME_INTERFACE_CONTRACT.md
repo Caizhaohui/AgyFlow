@@ -2,7 +2,7 @@
 
 版本：`agy-collab.runtime-contract` v1。状态：`UNIMPLEMENTED`。本契约描述 OMA Runtime 在 `adapter_and_contract_only` 范围内需要提供的最小接口。AgyCollab 不修改 OMA 源码；在接口实现之前，真实适配器返回 `UNVERIFIED`，派发门禁 fail closed。
 
-可通过以下命令查看机器可读版本：
+机器可读版本：
 
 ```bash
 agy-collab contract --json
@@ -13,40 +13,50 @@ agy-collab contract --json
 | 能力 | 只读 | 原子 | 修改 Runtime | 用途 |
 |---|---|---|---|---|
 | `project_status` | 是 | 否 | 否 | 项目域内的任务、Dispatch、配额、Worker 摘要 |
+| `ownership_status` | 是 | 否 | 否 | 只读 Controller 租约摘要：持有者、revision、策略指纹、fence 存在性、心跳年龄 |
 | `ownership_acquire` | 否 | 是 | 是 | 原子授予项目级 Controller 租约与 fencing token |
 | `ownership_release` | 否 | 是 | 是 | 仅按 fencing token 释放租约，拒绝陈旧或外部持有者 |
-| `session_binding` | 是 | 是 | 否 | 将 Antigravity 原生会话绑定到项目、工作树、revision、策略指纹和租约 |
+| `session_verify` | 是 | 否 | 否 | 验证已有 Antigravity 原生会话绑定到项目、工作树、revision、策略指纹和租约 |
+| `session_bind` | 否 | 是 | 是 | 创建或替换原生会话绑定 |
 | `conformance_report` | 是 | 否 | 否 | 报告 Runtime 路由、模型注册表和租约标签是否与活动策略一致 |
 
 ## 2. 请求字段
 
-所有能力必须接受以下字段：
+所有能力共有：
 
 ```text
 schema
 version
 project_id
-root
-worktree
-revision
-policy_fingerprint
 ```
 
-`project_id` 是 AgyCollab 的项目身份，来自 Git common dir 的规范路径；`root` 和 `worktree` 是规范化绝对路径；`revision` 是 40 或 64 位十六进制 Git revision；`policy_fingerprint` 是四份策略文档的长度定界 SHA-256。
+能力特定字段：
+
+| 能力 | 额外请求字段 |
+|---|---|
+| `project_status` | `root`、`worktree`、`revision`、`policy_fingerprint` |
+| `ownership_status` | `worktree`、`revision`、`policy_fingerprint` |
+| `ownership_acquire` | `root`、`worktree`、`revision`、`policy_fingerprint` |
+| `ownership_release` | `fencing_token` |
+| `session_verify` | `worktree`、`revision`、`policy_fingerprint` |
+| `session_bind` | `worktree`、`revision`、`policy_fingerprint`、`session_ref` |
+| `conformance_report` | `policy_fingerprint` |
+
+`project_id` 是 AgyCollab 的项目身份，来自 Git common dir 的规范路径；`root` 与 `worktree` 是规范化绝对路径；`revision` 是 40 或 64 位十六进制 Git revision；`policy_fingerprint` 是四份策略文档的长度定界 SHA-256。
 
 ## 3. 响应字段
 
-```text
-state
-reason_code
-project_id
-observed_revision
-policy_fingerprint
-fencing_token
-heartbeat_at
-```
+| 能力 | 响应字段 |
+|---|---|
+| `project_status` | `state`、`reason_code`、`project_id`、`root`、`observed_revision`、`tasks_total`、`tasks_active` |
+| `ownership_status` | `state`、`reason_code`、`project_id`、`controller_cli`、`session_ref_present`、`fencing_token_present`、`heartbeat_age_s`、`observed_revision`、`policy_fingerprint` |
+| `ownership_acquire` | `state`、`reason_code`、`project_id`、`fencing_token`、`expires_at`、`session_ref_present` |
+| `ownership_release` | `state`、`reason_code`、`released` |
+| `session_verify` | `state`、`reason_code`、`project_id`、`session_ref_present`、`observed_revision`、`policy_fingerprint` |
+| `session_bind` | `state`、`reason_code`、`project_id`、`session_ref_present`、`observed_revision`、`policy_fingerprint` |
+| `conformance_report` | `state`、`reason_code`、`runtime_revision`、`policy_fingerprint`、`issues` |
 
-`state` 必须是第 5 节列出的值之一。未实现或无法验证时必须返回 `UNVERIFIED` 或 `UNSUPPORTED`，不得返回推测值。
+`fencing_token` 只在 `ownership_acquire` 响应中返回。`ownership_status` 与门禁输出只暴露 `fencing_token_present` / `session_ref_present` 布尔值，AgyCollab 在 JSON 中进一步把已填充的引用标记为 `[REDACTED]`。
 
 ## 4. 建议命令
 
@@ -54,9 +64,11 @@ heartbeat_at
 
 ```text
 oma-runtime contract project-status --project-id <id> --root <path> --json
+oma-runtime contract ownership-status --project-id <id> --revision <rev> --policy-fingerprint <fp> --json
 oma-runtime contract ownership-acquire --project-id <id> --revision <rev> --policy-fingerprint <fp> --json
 oma-runtime contract ownership-release --fencing-token <token> --json
-oma-runtime contract session-bind --project-id <id> --revision <rev> --policy-fingerprint <fp> --json
+oma-runtime contract session-verify --project-id <id> --revision <rev> --policy-fingerprint <fp> --json
+oma-runtime contract session-bind --project-id <id> --revision <rev> --policy-fingerprint <fp> --session-ref <ref> --json
 oma-runtime contract conformance --policy-fingerprint <fp> --json
 ```
 
@@ -77,6 +89,8 @@ oma-runtime contract conformance --policy-fingerprint <fp> --json
 - `project_status` 不写日志或事件。
 - `project_status` 不获取 Controller 锁，不改变租约所有权。
 - `project_status` 不启动 Worker，不发起模型调用。
+- `ownership_status` 只读，不修改租约。
+- `session_verify` 只读，不创建绑定。
 - 所有权交接是原子的，并由 fencing token 约束。
 - 陈旧持有者必须被拒绝，不能隐式接管。
 - 每个响应都绑定项目与策略指纹。
@@ -112,7 +126,7 @@ pub trait RuntimeAdapter {
 ```
 
 - `UnavailableRuntime` 是生产默认实现，所有能力返回 `UNVERIFIED`，不打开 Runtime 数据库，不猜测状态。
-- `MockRuntime` 是测试用适配层，覆盖 `AVAILABLE`、`NOT_HELD`、`REVISION_MISMATCH`、`DRIFT`、外部 Controller 等状态。单元测试证明：只有 Mock 全部满足时门禁才会返回 `ALLOW`，因此门禁逻辑本身不是永久拒绝。
+- `MockRuntime` 是测试用适配层，覆盖 `AVAILABLE`、`NOT_REGISTERED`、`NOT_HELD`、`STALE`、外部 Controller、缺失 fence、session 不一致、revision 不一致、conformance 指纹不一致等状态。单元测试证明：只有 Mock 全部满足时门禁才会返回 `ALLOW`，因此门禁逻辑本身不是永久拒绝。
 
 ## 9. 门禁映射
 
@@ -122,13 +136,24 @@ pub trait RuntimeAdapter {
 |---|---|
 | 策略校验失败 | `POLICY_VALIDATION_FAILED` |
 | 策略版本不是 4.2 | `POLICY_VERSION_NOT_V4_2` |
+| 策略指纹不可用 | `POLICY_FINGERPRINT_UNAVAILABLE` |
+| Runtime 绑定失败 | `RUNTIME_BINDING_FAILED` |
 | 项目未初始化 | `PROJECT_NOT_INITIALIZED` |
 | 无 Git revision | `PROJECT_REVISION_UNAVAILABLE` |
+| revision 非 40/64 位十六进制 | `REVISION_INVALID` |
+| revision 与当前 HEAD 不同 | `REVISION_NOT_CURRENT` |
 | 角色未知或未授权 | `ROLE_UNKNOWN`、`ROLE_NOT_AUTHORIZED` |
-| 项目状态未验证/未注册/不匹配 | `RUNTIME_PROJECT_UNVERIFIED`、`RUNTIME_PROJECT_NOT_REGISTERED`、`RUNTIME_PROJECT_MISMATCH` |
+| 项目未验证/未注册/ID 不匹配/root 不匹配 | `RUNTIME_PROJECT_UNVERIFIED`、`RUNTIME_PROJECT_NOT_REGISTERED`、`RUNTIME_PROJECT_MISMATCH`、`RUNTIME_PROJECT_ROOT_MISMATCH` |
 | 所有权未验证/未持有/陈旧/不匹配 | `RUNTIME_OWNERSHIP_UNVERIFIED`、`RUNTIME_OWNERSHIP_NOT_HELD`、`RUNTIME_OWNERSHIP_STALE`、`RUNTIME_OWNERSHIP_MISMATCH` |
 | Controller 不是 Antigravity | `CONTROLLER_NOT_ANTIGRAVITY` |
-| 会话未验证/未绑定/revision 或指纹不匹配 | `RUNTIME_SESSION_UNVERIFIED`、`RUNTIME_SESSION_NOT_BOUND`、`RUNTIME_SESSION_REVISION_MISMATCH`、`RUNTIME_SESSION_POLICY_MISMATCH` |
-| 执行层未验证或漂移 | `RUNTIME_CONFORMANCE_UNVERIFIED`、`RUNTIME_CONFORMANCE_DRIFT` |
+| fencing token 缺失 | `RUNTIME_OWNERSHIP_FENCE_MISSING` |
+| 心跳缺失或超过 180 秒 | `RUNTIME_OWNERSHIP_HEARTBEAT_STALE` |
+| 所有权与 session 引用不一致 | `RUNTIME_OWNERSHIP_SESSION_MISMATCH` |
+| 会话未验证/未绑定/项目或 revision 不匹配 | `RUNTIME_SESSION_UNVERIFIED`、`RUNTIME_SESSION_NOT_BOUND`、`RUNTIME_SESSION_PROJECT_MISMATCH`、`RUNTIME_SESSION_REVISION_MISMATCH` |
+| 会话缺少原生引用 | `RUNTIME_SESSION_REFERENCE_MISSING` |
+| 会话策略指纹不匹配 | `RUNTIME_SESSION_POLICY_MISMATCH` |
+| 执行层未验证/漂移 | `RUNTIME_CONFORMANCE_UNVERIFIED`、`RUNTIME_CONFORMANCE_DRIFT` |
+| 执行层策略指纹不匹配 | `RUNTIME_CONFORMANCE_POLICY_MISMATCH` |
+| 执行层 revision 不可用 | `RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE` |
 
 `decision = ALLOW` 仅当阻断列表为空。门禁正常输出返回 0，拒绝返回 2。`ALLOW` 不代表已经派发，它只表示前置契约全部满足。

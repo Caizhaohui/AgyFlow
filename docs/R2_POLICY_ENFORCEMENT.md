@@ -41,18 +41,20 @@ agy-collab contract --json
 `gate` 按顺序检查：
 
 1. 策略 `validation = PASS`、`version = 4.2`、指纹存在。
-2. 项目元数据已初始化，Git revision 可用。
-3. 请求角色在活动 `ROUTING.yaml` 的六个授权角色内。
-4. Runtime 项目状态为 `AVAILABLE`，且 `project_id` 与 AgyCollab 项目身份一致。
-5. Controller 所有权为 `HELD`，项目匹配，Controller CLI 为 `agy`，未陈旧。
-6. 会话为 `BOUND`，项目、revision 和策略指纹均匹配。
-7. Runtime 执行层 conformance 为 `CONFORMANT`。
+2. Runtime 绑定为 `PASS`。
+3. 项目元数据已初始化，Git revision 可用且为 40/64 位十六进制，并与当前 HEAD 一致。
+4. 请求角色在活动 `ROUTING.yaml` 的六个授权角色内。
+5. Runtime 项目状态为 `AVAILABLE`，`project_id` 与 AgyCollab 项目身份一致，`root` 与当前工作树一致。
+6. Controller 所有权为 `HELD`，项目匹配，Controller CLI 为 `agy`，fencing token 非空，心跳不超过 180 秒。
+7. 会话为 `BOUND`，项目、revision、策略指纹均匹配，且 session 引用非空。
+8. 所有权 session 引用与会话 session 引用一致。
+9. Runtime 执行层 conformance 为 `CONFORMANT`，策略指纹匹配，runtime revision 非空。
 
-任一条件不满足即 `DENY`，退出码 2。阻断码是稳定的 ASCII 标识，便于 CI 和 Runtime 日志消费。完整映射见 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md)。
+任一条件不满足即 `DENY`，退出码 2。阻断码是稳定的 ASCII 标识，便于 CI 和 Runtime 日志消费。完整映射见 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md)。门禁 JSON 不原样回显未知角色或非法 revision，并对已填充的 fencing token / session 引用做 `[REDACTED]` 处理。
 
 ## 4. 当前真实环境结果
 
-全局策略已于 2026-12-08 迁移到 V4.2，活动指纹 `5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。`policy` 返回 `PASS`，`runtime.binding` 返回 `PASS`。迁移记录见 [R2-A 全局策略迁移](R2A_GLOBAL_POLICY_MIGRATION.md)。
+全局策略已于 2026-12-08 迁移到 V4.2，活动指纹 `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`。`policy` 返回 `PASS`，`runtime.binding` 返回 `PASS`。迁移记录见 [R2-A 全局策略迁移](R2A_GLOBAL_POLICY_MIGRATION.md)。
 
 真实 `gate` 结果：
 
@@ -76,15 +78,17 @@ blockers = RUNTIME_PROJECT_UNVERIFIED
 
 ## 5. 契约与 Mock
 
-`contract --json` 输出 `agy-collab.runtime-contract` v1，包含五个能力：
+`contract --json` 输出 `agy-collab.runtime-contract` v1，包含七个能力：
 
 - `project_status`
+- `ownership_status`
 - `ownership_acquire`
 - `ownership_release`
-- `session_binding`
+- `session_verify`
+- `session_bind`
 - `conformance_report`
 
-契约明确要求：项目作用域、无 schema migration、无日志写入、无锁所有权变更、无 Worker 启动、原子 fencing、陈旧持有者拒绝、未知状态 fail closed。
+契约明确要求：项目作用域、无 schema migration、无日志写入、无锁所有权变更、无 Worker 启动、原子 fencing、陈旧持有者拒绝、未知状态 fail closed。`ownership_status` 与 `session_verify` 是只读能力，`ownership_acquire`、`ownership_release`、`session_bind` 是修改 Runtime 的原子能力，契约对两者分开描述。
 
 `src/runtime_adapter.rs` 的 `UnavailableRuntime` 是生产默认实现，全部返回 `UNVERIFIED`。测试用 `MockRuntime` 覆盖：
 
@@ -92,26 +96,31 @@ blockers = RUNTIME_PROJECT_UNVERIFIED
 - 项目未注册：`RUNTIME_PROJECT_NOT_REGISTERED`。
 - 所有权未持有：`RUNTIME_OWNERSHIP_NOT_HELD`。
 - 外部 Controller：`CONTROLLER_NOT_ANTIGRAVITY`。
+- 心跳过旧：`RUNTIME_OWNERSHIP_HEARTBEAT_STALE`。
+- fencing token 缺失：`RUNTIME_OWNERSHIP_FENCE_MISSING`。
+- 所有权与会话引用不一致：`RUNTIME_OWNERSHIP_SESSION_MISMATCH`。
 - revision 不匹配：`RUNTIME_SESSION_REVISION_MISMATCH`。
 - 执行层漂移：`RUNTIME_CONFORMANCE_DRIFT`。
+- 执行层指纹不匹配：`RUNTIME_CONFORMANCE_POLICY_MISMATCH`。
+- 非法或非当前 revision：`REVISION_INVALID`、`REVISION_NOT_CURRENT`。
 - 未知角色：`ROLE_UNKNOWN`、`ROLE_NOT_AUTHORIZED`。
 
 单元测试 `mock_available_reaches_allow` 证明门禁在契约全部满足时能返回 `ALLOW`，不是因为逻辑写死而永久拒绝。
 
 ## 6. 验证证据
 
-Slurm `qfree` 作业 `3503951` 在 revision `765a6769a05b537282ca4d623ec24ba74f72511b` 上通过：
+Slurm `qfree` 作业 `3504113` 在 revision `a173be08eea54cb7f4814756a432d9b4cacda6e5` 上通过：
 
 - `cargo fmt --all --check`
 - `cargo clippy --all-targets --locked -- -D warnings`
-- 8 个单元测试
+- 10 个单元测试
 - 16 个 CLI 集成测试
 - release 构建
 
 主机只读验证：
 
 ```text
-policy   : version=4.2 validation=PASS fingerprint=5c7ec2... binding=PASS
+policy   : version=4.2 validation=PASS fingerprint=16b73f3e... binding=PASS
 gate     : DENY (4 个 Runtime 契约阻断)
 contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 ```
@@ -121,10 +130,24 @@ contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 ## 7. 剩余工作
 
 1. OMA Runtime 实现 `project_status` 的只读、项目级、无副作用接口。
-2. 扩展 `ControllerLease` 或新增原子交接接口，加入 `project_id`、fencing token、策略指纹和 revision。
-3. 实现 `session_binding`，把 Antigravity 原生会话引用绑定到项目与 revision。
+2. 实现只读 `ownership_status`，并扩展 `ControllerLease` 或新增原子交接接口，加入 `project_id`、fencing token、策略指纹和 revision。
+3. 实现 `session_verify` 与 `session_bind`，把 Antigravity 原生会话引用绑定到项目与 revision。
 4. 实现 `conformance_report`，对齐 `routes.py`、`registry/models.json` 和租约标签。
 5. 验证专用 Antigravity Agent、规则加载和权限约束。
 6. 在上述证据齐全后，重新运行 `gate`，只有 `ALLOW` 才允许真实 `start` / `resume`。
 
 在完成这些工作前，`start` 与 `resume` 继续保持 `BLOCKED`，`verified_launch_arguments` 为空。
+
+## 8. 独立审查
+
+R2 第一次独立审查由 Codex GPT-6.2 Sol HIGH 在独立只读会话执行，绑定 revision `765a676` 与文档 `433fe92`，结论为 `AMEND_REQUIRED`。审查发现并推动修正了：
+
+- 迁移活动检查在 binding/DB 不可读时仍放行，`--force` 可绕过，SQLite URI 未转义；
+- 多文件替换可能留下混合策略，回滚在校验备份前覆盖活动文件；
+- 迁移写入存在路径替换与符号链接风险；
+- 门禁缺少 root、fence、心跳、session 引用、conformance 指纹和 revision 一致性校验；
+- 契约缺少 `ownership_status`、`session_verify`、`session_bind` 与能力特定字段；
+- `--policy-dir` 跟随目录符号链接，门禁回显未校验输入；
+- 迁移历史首个指纹错误，活动策略仍含 `CANDIDATE_NOT_DEPLOYED`。
+
+修正后的 run 记录在 [R2 独立审查](AGYCOLLAB_R2_INDEPENDENT_REVIEW.md)。第二次审查结果以该文件为准。

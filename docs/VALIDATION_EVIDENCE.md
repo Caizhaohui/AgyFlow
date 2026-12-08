@@ -8,17 +8,17 @@
 | qfree / vnode1 | 3503701 | R1 精确源码 revision `63335c121822d5e0df423358cd57498487a26250`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3503842 | V4.2 候选包与只读 `--policy-dir`，revision `40b4cc2a9008a51feedb888dd88ee826c87d900b`，Slurm COMPLETED / 0:0 |
 | qfree / vnode1 | 3503931 | R2 门禁与契约（初版候选），revision `01445a0c62163b5bcbcdbbfb525c206234fe5f5f`，Slurm COMPLETED / 0:0 |
-| qfree / vnode1 | 3503951 | 最终候选绑定修正与 R2 回归，精确源码 revision `765a6769a05b537282ca4d623ec24ba74f72511b`，Slurm COMPLETED / 0:0 |
+| qfree / vnode1 | 3504113 | 最终候选绑定修正与 R2 回归，精确源码 revision `a173be08eea54cb7f4814756a432d9b4cacda6e5`，Slurm COMPLETED / 0:0 |
 
-验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 与 `3503951` 均通过 8 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log` 与 `target/slurm-3503951.log`。
+验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 与 `3504113` 均通过 10 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log` 与 `target/slurm-3504113.log`。
 
-`765a676` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,831,816 字节，SHA-256 为 `d0872d381a746bd3dda88991a3b9eec03cad8ed6e9aca581f775e5b94e191068`。该二进制与 `01445a0` 的构建产物相同。
+`a173be0` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,860,488 字节，SHA-256 为 `27525cf8d671d8bc0c1351ec0537426b56f07dfcb0797eab7321c0084034a434`。该二进制为加固后的最终 R2 修订构建产物。
 
 ## V4.2 候选包与全局迁移
 
-候选包通过 `agy-collab policy --policy-dir <绝对路径> --json` 返回 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，候选指纹为 `4a4aaea35f6f7bab4c278c26977178954cafad71bc2bcb54500e7b038caeef35`。相对 `--policy-dir` 被拒绝并返回结构化 JSON 错误。
+候选包通过 `agy-collab policy --policy-dir <绝对路径> --json` 返回 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，候选指纹为 `12196272d529fe76d80ca0169493706747abede253f2ead7338bd8a2c7080ce0`。相对 `--policy-dir` 被拒绝并返回结构化 JSON 错误。
 
-2026-12-08 执行全局迁移。迁移前 Runtime 活动租约 0、非终态任务 0、`oma_runtime.py` 未运行。只读检查使用 `mode=ro&immutable=1`；早期检查产生的 0 字节 `-wal`/`-shm` 已清理，`oma.db` 大小与 mtime 未变。备份位于 `~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z/`，清单为同目录下 `MANIFEST.json`。迁移后活动策略为 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，活动指纹为 `5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。临时副本上的 `apply -> rollback` 已验证可恢复 V4.0 指纹 `9fe98b...`。
+2026-12-08 执行全局迁移。迁移前 Runtime 活动租约 0、非终态任务 0、`oma_runtime.py` 未运行。只读检查使用 `mode=ro&immutable=1`；早期检查产生的 0 字节 `-wal`/`-shm` 已清理，`oma.db` 大小与 mtime 未变。备份位于 `~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z/`，清单为同目录下 `MANIFEST.json`。迁移后活动策略为 `version = 4.2`、`validation = PASS`、`runtime.binding = PASS`，活动指纹为 `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`。临时副本上的 `apply -> rollback` 已验证可恢复 V4.0 指纹 `9fe98b...`。
 
 ## R2 门禁与契约（迁移后主机只读验证）
 

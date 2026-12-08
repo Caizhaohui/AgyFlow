@@ -21,47 +21,77 @@
 
 ## 2. 迁移门禁
 
-迁移脚本为 [`scripts/migrate_policy_v42.sh`](../scripts/migrate_policy_v42.sh)，只替换四个策略文档，不执行 Runtime 代码。
+迁移实现为 [`scripts/policy_migration.py`](../scripts/policy_migration.py)，入口为 [`scripts/migrate_policy_v42.sh`](../scripts/migrate_policy_v42.sh)。脚本只替换四个策略文档，不执行 Runtime 代码。
 
 `plan` 门禁：
 
-1. 候选包四文件存在，均为普通文件，不是符号链接。
-2. `agy-collab policy --policy-dir <candidate> --json` 返回 `version = 4.2`、`validation = PASS`、64 位指纹。
-3. 活动策略目录存在，四个活动文件均为普通文件，不是符号链接。
-4. Runtime 数据库只读查询：使用 `mode=ro&immutable=1`，活动租约数为 0，非终态任务数为 0。若存在非空 `-wal`（说明有活动写入者或未应用帧），直接 fail closed，不打开数据库。
-5. `oma_runtime.py` 未运行。
+1. 活动目录、候选目录、状态目录、CLI 二进制均为绝对规范路径，目录不是符号链接。
+2. 候选包四文件与活动四文件均为普通文件，不是符号链接。
+3. `agy-collab policy --policy-dir <candidate> --json` 返回 `version = 4.2`、`validation = PASS`、64 位指纹。
+4. Runtime 数据库只读查询使用 `mode=ro&immutable=1`，SQLite URI 由 `Path.as_uri()` 转义。只有以下条件全部满足才返回 `OK`：
+   - binding 路径为绝对规范目录；
+   - 数据库存在且不是符号链接；
+   - `-wal` 不存在或为 0 字节；
+   - 查询成功，活动租约数为 0，非终态任务数为 0。
+5. `BINDING_INVALID`、`DB_MISSING`、`WAL_ACTIVE`、`DB_ERROR` 任一出现都阻断迁移。
+6. `pgrep -f oma_runtime\.py` 返回 0 为 `RUNNING`，1 为 `NOT_RUNNING`，其它退出码为 `UNKNOWN`；只有 `NOT_RUNNING` 允许继续。
 
 `apply --confirm` 门禁：
 
-1. 重新执行 `plan` 全部门禁。
-2. 使用 `flock` 防止并发迁移。
-3. 将现行四个文件复制到 `backup-v<before-version>-<UTC>/`，逐文件校验 SHA-256。
-4. 将候选文件复制到 `~/.local/state/agy-collab/deploy-v42-<UTC>/`，并在 staging 中更新 `activated_at_local`、加入 `migrated_from: "V4.0"`。
-5. 对 staging 运行 `agy-collab policy --policy-dir <stage> --json`，要求 `4.2 / PASS`。
-6. 每个文件写入同目录临时文件，`chmod 0644` 后 `rename` 原子替换。
-7. 迁移后再次校验 `version = 4.2`、`validation = PASS`、指纹等于 staging 指纹。
-8. 任一步失败自动从备份回滚。
+1. 获取 `mkdir` 互斥锁 `~/.local/state/agy-collab/policy-migration.lock.d`；apply 与 rollback 共用同一把锁。锁已存在时 fail closed。
+2. 若存在 `policy-migration-recovery.json` 且状态为 `IN_PROGRESS`，拒绝继续并给出回滚命令。
+3. 重新执行 `plan` 全部门禁。
+4. 使用 `mkdtemp` 创建独占备份与 staging 目录，权限 0700。
+5. 通过 `O_NOFOLLOW` 目录文件描述符复制现行四文件到备份，逐文件校验 SHA-256。
+6. 通过 `O_NOFOLLOW` 读取候选文件，在 staging 中更新 `activated_at_local`、加入 `migrated_from`，再校验 staging 的 `4.2 / PASS`。
+7. 在第一次替换前写入 `MANIFEST.json`（`state = IN_PROGRESS`）与 recovery marker；清单包含 before/target 文件哈希、脚本 SHA-256、revision 和回滚命令。
+8. 安装前再次检查 Runtime 活动；非 `OK 0 0` 或进程非 `NOT_RUNNING` 时，不替换任何活动文件。
+9. 使用 `O_DIRECTORY|O_NOFOLLOW` 打开活动目录，通过 `O_EXCL|O_NOFOLLOW` 临时文件和同目录 `rename` 原子替换四个文件。
+10. 安装后校验活动策略 `4.2 / PASS` 与目标指纹；任一步失败自动从备份回滚。
+11. 成功后把清单更新为 `state = COMPLETE`，删除 recovery marker。
 
-## 3. 迁移执行
+`rollback --backup DIR` 门禁：
+
+1. 获取同一把迁移锁。
+2. 必须提供 `MANIFEST.json`。
+3. **在覆盖任何活动文件之前**，逐文件比较备份内容与 `before.files` 中的 SHA-256；任一不匹配立即失败。
+4. 通过同样的文件描述符方式恢复四文件，恢复后校验 `before.version`、`before.validation`、`before.fingerprint`。
+5. 成功后把清单标记为 `ROLLED_BACK` 并清理 recovery marker。
+
+脚本不提供 `--force` 覆盖安全门禁。
+
+## 3. 迁移执行历史
 
 ### 3.1 第一次迁移：V4.0 → V4.2
 
 - 时间：`2026-12-08T05:56:01Z`。
 - 备份：`~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z/`。
-- 清单：`backup-v40-20261208T055601Z/MANIFEST.json`。
+- 清单：同目录 `MANIFEST.json`。
 - AgyCollab revision：`242f16c267005a75c0be4b61c40033eeb00f8d64`。
-- 迁移后指纹：`5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。
+- 迁移后指纹：`7c11d3dfc0a47a83c98ebbdad0f8be4c90919bb346b992cf6a74731999c11b41`。
+- 说明：首次迁移使用的脚本当时尚未纳入 Git，随后才提交；首次迁移脚本的精确字节为 `UNVERIFIED`。
 
-### 3.2 修正性重迁移：V4.2 → V4.2
+### 3.2 修正性迁移：绑定说明
 
-第一次迁移后发现 `RUNTIME_BINDING.yaml` 的 `operational_limitations` 仍写着 “candidate binding; deployment requires separate authorization”，在已部署状态下是错误陈述。修正候选绑定后重新执行迁移：
+第一次迁移后发现 `RUNTIME_BINDING.yaml` 的 `operational_limitations` 仍写着 “candidate binding; deployment requires separate authorization”，在已部署状态下是错误陈述。
 
 - 时间：`2026-12-08T06:01:11Z`。
 - 备份：`~/.config/ai-collaboration-v4/backup-v42-20261208T060111Z/`。
-- 清单：`backup-v42-20261208T060111Z/MANIFEST.json`。
-- AgyCollab revision：`2ec33b514b13dc2cfd2e38eff071eb0227e41bbb`。迁移时 HEAD 为该 revision，候选绑定修正随后提交为 `765a6769a05b537282ca4d623ec24ba74f72511b`。
-- 最终活动指纹：`5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。
-- 运维限制改为：`V4.2 policy deployed 2026-12-08; Runtime execution layer remains V4.0 and must not be started until conformance is verified`。
+- 清单：同目录 `MANIFEST.json`。
+- AgyCollab revision：`2ec33b514b13dc2cfd2e38eff071eb0227e41bbb`。
+- 迁移后指纹：`5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99`。
+
+### 3.3 加固性迁移：移除候选状态行与加固脚本
+
+独立审查发现活动 `POLICY_V4.md` 仍写着 `Status: CANDIDATE_NOT_DEPLOYED`，且迁移脚本存在原子性与 TOCTOU 问题。修正候选策略与脚本后重新迁移：
+
+- 时间：`2026-12-08T06:29:44Z`。
+- 备份：`~/.config/ai-collaboration-v4/backup-v42-akg0agwv/`。
+- 清单：同目录 `MANIFEST.json`，`state = COMPLETE`。
+- AgyCollab revision：`aa02d02e039700e99571917c4203960860c62f7b`。
+- 实际执行的迁移脚本 SHA-256：`9a03fdcef553e8dce5ac9f747c2f0c1b00e244c50fa6a27078f6e24927902e2c`。
+- 随后仅调整回滚提示输出，最终 `policy_migration.py` SHA-256 为 `16ccce256585c36c501067a4ff0b20e60614ec65a4fc012f136be17f7ea7b465`。
+- 最终活动指纹：`16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`。
 
 ## 4. 最终活动状态
 
@@ -69,20 +99,20 @@
 |---|---|
 | 活动版本 | `4.2` |
 | 活动校验 | `PASS` |
-| 活动指纹 | `5c7ec2bc1b309d2583a2741a0c70b9b0034a38af9902e7bd3c9755b88d506e99` |
+| 活动指纹 | `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2` |
 | Runtime 绑定 | `PASS` |
-| 当前候选指纹 | `4a4aaea35f6f7bab4c278c26977178954cafad71bc2bcb54500e7b038caeef35` |
+| 当前候选指纹 | `12196272d529fe76d80ca0169493706747abede253f2ead7338bd8a2c7080ce0` |
 
 最终活动文件哈希：
 
 | 文件 | SHA-256 |
 |---|---|
-| `POLICY_V4.md` | `f4f64562caf7ccace550a89359d64b024ed518e2f11e90dad64285a4dd93af10` |
+| `POLICY_V4.md` | `3c62e9e84fb980d45a012ee33f7dbadd99b3872b6364604b1ed06f215a3ef617` |
 | `ROUTING.yaml` | `604334c9fb7b342b4d2ed86d3ca7ac1c2dce4ea1284d6e1df827787fd57490c8` |
 | `MODEL_REGISTRY.yaml` | `5ab003bb279165107bc08659f7b7298f9bce17f6a7db6f7fde8ca8c38641bc53` |
-| `RUNTIME_BINDING.yaml` | `8c7d4c5ff5b892b89918844bb3c9c0634b573c6cf0032dccaead9188256c771f` |
+| `RUNTIME_BINDING.yaml` | `52e13f1e1ad1416b1677b14ec3e8ad6fa79f94c445567c8f8aec947681e536db` |
 
-`RUNTIME_BINDING.yaml` 与候选文件的差异：`activated_at_local` 更新为 `2026-12-08T14:01:11+08:00`，加入 `migrated_from: "V4.0"`。因此部署指纹 `5c7ec2...` 与候选指纹 `4a4aae...` 不同。
+`RUNTIME_BINDING.yaml` 与候选文件的差异：`activated_at_local` 更新为 `2026-12-08T14:29:44+08:00`，加入 `migrated_from: "V4.0"`。因此部署指纹 `16b73f3e...` 与候选指纹 `12196272...` 不同。
 
 ## 5. 回滚
 
@@ -93,23 +123,30 @@ scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z
 ```
 
-回滚到修正前的 V4.2 变体：
+回滚到绑定说明修正后的 V4.2：
 
 ```bash
 scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v42-20261208T060111Z
 ```
 
-在临时副本上执行了完整 `V4.0 -> V4.2 -> rollback`，回滚后 `version = 4.0`、`validation = FAIL`、指纹恢复为 `9fe98b...`、`runtime.binding = PASS`。
+回滚到加固前的 V4.2：
+
+```bash
+scripts/migrate_policy_v42.sh rollback \
+  --backup ~/.config/ai-collaboration-v4/backup-v42-akg0agwv
+```
+
+回滚必须显式指定 `--backup`。脚本会先校验备份哈希，再覆盖活动文件。
 
 ## 6. 只读检查的副作用控制
 
-迁移前的 Runtime 活动检查最初使用 `mode=ro` 打开 WAL 数据库，SQLite 在该目录下创建了 0 字节 `oma.db-wal` 和 32 KB `oma.db-shm`。数据库文件本身的大小与 mtime 未变，但该行为不符合“无副作用”要求。已采取以下修正：
+早期 Runtime 活动检查使用 `mode=ro` 打开 WAL 数据库，SQLite 在 `state/` 下创建了 0 字节 `oma.db-wal` 和 32 KB `oma.db-shm`。数据库文件本身的大小与 mtime 未变，但该行为不符合“无副作用”要求。已修正：
 
-- 删除该次检查产生的 0 字节 `-wal` 和 `-shm`；删除前确认没有 OMA 进程持有数据库。
-- 后续检查改用 `file:...?mode=ro&immutable=1`，验证不会创建边车文件。
-- 若检测到非空 `-wal`，脚本直接 fail closed，不打开数据库。
-- 修正后再次运行 `plan`，`oma.db` 大小仍为 466,944 字节，mtime 仍为 `2026-12-01 03:17:34`，目录下无 `-wal`/`-shm`。
+- 删除早期检查产生的 0 字节 `-wal` 和 `-shm`；删除前确认没有 OMA 进程持有数据库。
+- 后续检查改用 `mode=ro&immutable=1`，SQLite URI 由 `Path.as_uri()` 转义。
+- 非空 `-wal`、缺失 binding、缺失数据库、SQLite 错误都 fail closed。
+- 加固后再次运行 `plan`，`oma.db` 大小仍为 466,944 字节，mtime 仍为 `2026-12-01 03:17:34`，目录下无 `-wal`/`-shm`。
 
 ## 7. 迁移后仍未闭合的阻断
 
@@ -120,7 +157,7 @@ scripts/migrate_policy_v42.sh rollback \
 - `oma_runtime.py` 租约标签仍写 `glm-5.3`。
 - 两级 Developer fallback、项目级只读状态、原子所有权与会话绑定仍未实现。
 
-因此 `agy-collab gate --json` 在真实环境返回 `DENY`，阻断项为：
+因此 `agy-collab gate --json` 在真实环境返回 `DENY`：
 
 ```text
 RUNTIME_PROJECT_UNVERIFIED
