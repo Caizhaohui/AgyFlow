@@ -14,11 +14,12 @@
 | qfree / vnode1 | 3504113 | 最终候选绑定修正与 R2 回归，revision `a173be08eea54cb7f4814756a432d9b4cacda6e5`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504188 | 第二轮独立审查修正，revision `211bda6e2f8922bb612d6ff62e0905e3fddc995e`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504211 | 第三轮独立审查修正，revision `acafa4b49ce53f0ed275080c1b63989defa078c9`，Slurm COMPLETED / 0:0 |
-| qfree / vnode2 | 3504232 | 第四轮独立审查修正，精确源码 revision `0f5707ea874be75d7ca4e344343c20d7ef56a08b`，Slurm COMPLETED / 0:0 |
+| qfree / vnode2 | 3504232 | 第四轮独立审查修正，revision `0f5707ea874be75d7ca4e344343c20d7ef56a08b`，Slurm COMPLETED / 0:0 |
+| qfree / vnode2 | 3504268 | 第五轮独立审查修正，精确源码 revision `93634a1107ff7dc3b34986351cd8b10df7cd25c3`，Slurm COMPLETED / 0:0 |
 
-验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 通过 8 个单元与 16 个 CLI 集成测试；作业 `3504113`、`3504188`、`3504211` 与 `3504232` 通过 10 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log`、`target/slurm-3504113.log`、`target/slurm-3504188.log`、`target/slurm-3504211.log` 与 `target/slurm-3504232.log`。
+验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 通过 8 个单元与 16 个 CLI 集成测试；作业 `3504113`、`3504188`、`3504211`、`3504232` 与 `3504268` 通过 10 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log`、`target/slurm-3504113.log`、`target/slurm-3504188.log`、`target/slurm-3504211.log`、`target/slurm-3504232.log` 与 `target/slurm-3504268.log`。
 
-`0f5707e` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,856,392 字节，SHA-256 为 `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26`。该二进制与 `acafa4b` 的构建产物相同，为第四轮审查修正后的构建产物。
+`93634a1` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,856,392 字节，SHA-256 为 `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26`。该二进制与 `acafa4b`/`0f5707e` 的构建产物相同，为第五轮审查修正后的构建产物。
 
 ## V4.2 候选包与全局迁移
 
