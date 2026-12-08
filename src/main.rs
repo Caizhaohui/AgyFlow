@@ -36,10 +36,8 @@ fn main() -> ExitCode {
                     "error": "invalid command line"
                 });
                 println!("{value}");
-            } else {
-                if error.print().is_err() {
-                    return ExitCode::from(2);
-                }
+            } else if error.print().is_err() {
+                return ExitCode::from(2);
             }
             return ExitCode::from(exit_code);
         }
