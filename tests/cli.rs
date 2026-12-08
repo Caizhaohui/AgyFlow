@@ -278,6 +278,7 @@ fn global_xdg_config_wins_and_unknown_values_are_not_echoed()
 #[test]
 fn legacy_xdg_config_is_read_only_fallback() -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
+    f.init_git()?;
     let legacy = f.xdg.join("agy-collab");
     fs::create_dir_all(&legacy)?;
     let legacy_config = legacy.join("config.toml");
@@ -293,6 +294,7 @@ fn legacy_xdg_config_is_read_only_fallback() -> Result<(), Box<dyn std::error::E
     f.global("schema = 999")?;
     assert_eq!(f.policy()?.0.status.code(), Some(2));
 
+    fs::write(&legacy_config, "schema = 999")?;
     f.global("schema = 1")?;
     assert!(f.policy()?.0.status.success());
     Ok(())
