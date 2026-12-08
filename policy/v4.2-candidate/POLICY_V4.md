@@ -9,7 +9,6 @@
 - **Policy ID**: `ANTIGRAVITY_MULTI_AGENT_V42`
 - **Operating Mode**: `DELEGATION_FIRST_STRICT_V42`
 - **Controller Policy**: `STRICT_ANTIGRAVITY_CONTROLLER`
-- **Status**: `CANDIDATE_NOT_DEPLOYED`
 - **Authority**: Universal orchestration policy. A project's own `CONTRACT.md` or `HANDOFF.md` governs that project's scientific contracts, frozen baselines, datasets, and acceptance thresholds.
 
 ## 1. Single Controller Governance

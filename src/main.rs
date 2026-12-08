@@ -14,7 +14,23 @@ use std::process::ExitCode;
 use clap::Parser;
 
 fn main() -> ExitCode {
-    let args = cli::Args::parse();
+    let raw: Vec<String> = std::env::args().collect();
+    let json_requested = raw.iter().any(|arg| arg == "--json");
+    let args = match cli::Args::try_parse_from(raw.clone()) {
+        Ok(args) => args,
+        Err(error) => {
+            if json_requested {
+                let value = serde_json::json!({
+                    "state": "FAIL",
+                    "error": "invalid command line"
+                });
+                println!("{value}");
+            } else {
+                let _ = error.print();
+            }
+            return ExitCode::from(2);
+        }
+    };
     let json = args.json();
     match cli::run(args) {
         Ok(code) => ExitCode::from(code),

@@ -1,0 +1,671 @@
+#!/usr/bin/env python3
+"""Safe, atomic, rollback-capable migration of the global collaboration policy.
+
+The migration only replaces the four policy documents. It never modifies OMA
+Runtime source, databases, leases, workers, Slurm jobs, or credentials.
+
+Usage:
+    scripts/migrate_policy_v42.sh plan
+    scripts/migrate_policy_v42.sh apply --confirm
+    scripts/migrate_policy_v42.sh rollback [--backup DIR]
+    scripts/migrate_policy_v42.sh verify
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import secrets
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+CONFIG_DIR = pathlib.Path(
+    os.environ.get("AI_COLLAB_POLICY_DIR", pathlib.Path.home() / ".config/ai-collaboration-v4")
+)
+CANDIDATE = pathlib.Path(
+    os.environ.get("AGYCOLLAB_CANDIDATE_DIR", REPO / "policy/v4.2-candidate")
+)
+BIN = pathlib.Path(os.environ.get("AGYCOLLAB_BIN", REPO / "target/release/agy-collab"))
+STATE_DIR = pathlib.Path(
+    os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")
+) / "agy-collab"
+LOCK_DIR = STATE_DIR / "policy-migration.lock.d"
+RECOVERY = STATE_DIR / "policy-migration-recovery.json"
+FILES = ("POLICY_V4.md", "ROUTING.yaml", "MODEL_REGISTRY.yaml", "RUNTIME_BINDING.yaml")
+
+
+def fail(message: str) -> None:
+    print(f"BLOCKED: {message}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def utc_iso() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_nofollow(path: pathlib.Path) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, "rb") as handle:
+        return handle.read()
+
+
+def write_exclusive(path: pathlib.Path, data: bytes, mode: int = 0o644) -> None:
+    fd = os.open(
+        path,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+        mode,
+    )
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(path, mode)
+    except BaseException:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def atomic_write(path: pathlib.Path, data: bytes, mode: int = 0o644) -> None:
+    directory = path.parent
+    temp = directory / f".{path.name}.tmp-{secrets.token_hex(8)}"
+    try:
+        write_exclusive(temp, data, mode)
+        os.replace(temp, path)
+        directory_fd = os.open(
+            directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        )
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        try:
+            temp.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def require_canonical_dir(path: pathlib.Path) -> pathlib.Path:
+    absolute = pathlib.Path(os.path.abspath(path))
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError:
+        fail(f"directory is unavailable: {path}")
+    if resolved != absolute or not resolved.is_dir():
+        fail(f"path is not an absolute canonical directory: {path}")
+    return resolved
+
+
+def require_executable(path: pathlib.Path) -> pathlib.Path:
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError:
+        fail(f"executable is unavailable: {path}")
+    if resolved.is_symlink() or not resolved.is_file() or not os.access(resolved, os.X_OK):
+        fail(f"executable is not a regular executable file: {path}")
+    return resolved
+
+
+def validate_inputs() -> None:
+    require_canonical_dir(CONFIG_DIR)
+    require_canonical_dir(CANDIDATE)
+    require_executable(BIN)
+    for base, label in ((CONFIG_DIR, "active"), (CANDIDATE, "candidate")):
+        for name in FILES:
+            path = base / name
+            if path.is_symlink() or not path.is_file():
+                fail(f"{label} policy file is missing, a symlink, or not regular: {path}")
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError:
+        fail(f"cannot create state directory: {STATE_DIR}")
+    require_canonical_dir(STATE_DIR)
+
+
+def run_policy(policy_dir: pathlib.Path | None = None) -> dict:
+    command = [str(BIN), "policy"]
+    if policy_dir is not None:
+        command += ["--policy-dir", str(policy_dir)]
+    command.append("--json")
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if not result.stdout.strip():
+        fail(f"policy command produced no JSON for {policy_dir or 'active policy'}")
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        fail(f"policy command produced invalid JSON for {policy_dir or 'active policy'}")
+
+
+def runtime_root() -> pathlib.Path | None:
+    try:
+        text = read_nofollow(CONFIG_DIR / "RUNTIME_BINDING.yaml").decode("utf-8")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("deployed_runtime_path:"):
+            value = line.split(":", 1)[1].strip().strip("\"'")
+            if not value:
+                return None
+            path = pathlib.Path(value)
+            if not path.is_absolute():
+                return None
+            try:
+                resolved = path.resolve(strict=True)
+            except OSError:
+                return None
+            return resolved if resolved.is_dir() else None
+    return None
+
+
+def runtime_activity(root: pathlib.Path | None) -> tuple[str, int, int]:
+    if root is None:
+        return ("BINDING_INVALID", 0, 0)
+    database = root / "state/oma.db"
+    if database.is_symlink() or not database.is_file():
+        return ("DB_MISSING", 0, 0)
+    wal = database.with_name(database.name + "-wal")
+    if wal.exists():
+        if wal.is_symlink() or wal.stat().st_size > 0:
+            return ("WAL_ACTIVE", 0, 0)
+    uri = database.resolve().as_uri() + "?mode=ro&immutable=1"
+    try:
+        connection = sqlite3.connect(uri, uri=True, timeout=5)
+        try:
+            connection.execute("PRAGMA query_only=ON")
+            leases = connection.execute(
+                "select count(*) from leases where active=1 "
+                "and (released_at is null or released_at='')"
+            ).fetchone()[0]
+            tasks = connection.execute(
+                "select count(*) from tasks where status not in "
+                "('COMPLETED','CANCELLED','REJECTED','FAILED')"
+            ).fetchone()[0]
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return ("DB_ERROR", 0, 0)
+    return ("OK", int(leases), int(tasks))
+
+
+def runtime_process() -> str:
+    try:
+        result = subprocess.run(
+            ["pgrep", "-f", r"oma_runtime\.py"], capture_output=True, check=False
+        )
+    except FileNotFoundError:
+        return "UNKNOWN"
+    if result.returncode == 0:
+        return "RUNNING"
+    if result.returncode == 1:
+        return "NOT_RUNNING"
+    return "UNKNOWN"
+
+
+def candidate_state() -> dict:
+    state = run_policy(CANDIDATE)
+    if state.get("version") != "4.2":
+        fail(f"candidate version is not 4.2: {state.get('version')}")
+    if state.get("validation") != "PASS":
+        fail(f"candidate validation is not PASS: {state.get('validation')}")
+    if len(str(state.get("fingerprint") or "")) != 64:
+        fail("candidate fingerprint is invalid")
+    return state
+
+
+def active_state() -> dict:
+    return run_policy(CONFIG_DIR)
+
+
+def print_state(label: str, state: dict) -> None:
+    print(
+        f"{label:<16} : version={state.get('version')} "
+        f"validation={state.get('validation')} "
+        f"fingerprint={state.get('fingerprint')}"
+    )
+
+
+def plan() -> bool:
+    validate_inputs()
+    candidate = candidate_state()
+    active = active_state()
+    root = runtime_root()
+    activity_state, leases, tasks = runtime_activity(root)
+    process = runtime_process()
+
+    print(f"policy directory : {CONFIG_DIR}")
+    print(f"candidate        : {CANDIDATE}")
+    print_state("candidate state", candidate)
+    print_state("active state", active)
+    print(f"runtime activity : {activity_state} {leases} {tasks}")
+    print(f"oma_runtime.py   : {process}")
+    for name in FILES:
+        print(
+            f"file             : {name} "
+            f"active={sha256_bytes(read_nofollow(CONFIG_DIR / name))} "
+            f"candidate={sha256_bytes(read_nofollow(CANDIDATE / name))}"
+        )
+    gate_ok = activity_state == "OK" and leases == 0 and tasks == 0 and process == "NOT_RUNNING"
+    if gate_ok:
+        print("gate             : PASS (no active lease, task, WAL writer, or runtime process)")
+    else:
+        print("gate             : BLOCKED (activity, WAL writer, or runtime process is uncertain)")
+    return gate_ok
+
+
+def acquire_lock() -> None:
+    try:
+        LOCK_DIR.mkdir(mode=0o700)
+    except FileExistsError:
+        fail(
+            f"another migration holds {LOCK_DIR}; remove it only after confirming no migration is running"
+        )
+    except OSError:
+        fail(f"cannot create migration lock: {LOCK_DIR}")
+    atomic_write(
+        LOCK_DIR / "owner",
+        json.dumps(
+            {
+                "pid": os.getpid(),
+                "started_at_utc": utc_iso(),
+                "host": socket.gethostname(),
+            },
+            indent=2,
+        ).encode("utf-8"),
+        0o600,
+    )
+
+
+def release_lock() -> None:
+    try:
+        (LOCK_DIR / "owner").unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        LOCK_DIR.rmdir()
+    except FileNotFoundError:
+        pass
+
+
+def check_recovery() -> None:
+    if not RECOVERY.exists():
+        return
+    try:
+        data = json.loads(read_nofollow(RECOVERY).decode("utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        fail(f"unreadable recovery marker: {RECOVERY}")
+    if data.get("state") == "IN_PROGRESS":
+        backup = data.get("backup_dir")
+        fail(f"unfinished migration; run rollback --backup {backup}")
+    RECOVERY.unlink(missing_ok=True)
+
+
+def backup_current(backup_dir: pathlib.Path) -> dict[str, str]:
+    digests: dict[str, str] = {}
+    for name in FILES:
+        data = read_nofollow(CONFIG_DIR / name)
+        write_exclusive(backup_dir / name, data)
+        if sha256_bytes(data) != sha256_bytes(read_nofollow(backup_dir / name)):
+            fail(f"backup verification failed for {name}")
+        digests[name] = sha256_bytes(data)
+    return digests
+
+
+def make_stage(stage_dir: pathlib.Path, before_version: str) -> dict[str, str]:
+    digests: dict[str, str] = {}
+    for name in FILES:
+        data = read_nofollow(CANDIDATE / name)
+        if name == "RUNTIME_BINDING.yaml":
+            lines = data.decode("utf-8").splitlines()
+            now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+            output: list[str] = []
+            inserted = False
+            for line in lines:
+                if line.startswith("activated_at_local:"):
+                    output.append(f'activated_at_local: "{now}"')
+                else:
+                    output.append(line)
+                if line.startswith("policy_document_version:") and not inserted:
+                    output.append(f'migrated_from: "V{before_version}"')
+                    inserted = True
+            data = ("\n".join(output) + "\n").encode("utf-8")
+        write_exclusive(stage_dir / name, data)
+        digests[name] = sha256_bytes(data)
+    return digests
+
+
+def install_from_dir(source_dir: pathlib.Path) -> None:
+    config_fd = os.open(
+        CONFIG_DIR, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    )
+    try:
+        source_fd = os.open(
+            source_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        )
+        try:
+            for name in FILES:
+                source = os.open(
+                    name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=source_fd
+                )
+                with os.fdopen(source, "rb") as handle:
+                    data = handle.read()
+                temp_name = f".{name}.tmp-{secrets.token_hex(8)}"
+                target = os.open(
+                    temp_name,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    0o600,
+                    dir_fd=config_fd,
+                )
+                try:
+                    with os.fdopen(target, "wb") as handle:
+                        handle.write(data)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except BaseException:
+                    try:
+                        os.unlink(temp_name, dir_fd=config_fd)
+                    except FileNotFoundError:
+                        pass
+                    raise
+                try:
+                    os.chmod(temp_name, 0o644, dir_fd=config_fd, follow_symlinks=False)
+                    os.rename(temp_name, name, src_dir_fd=config_fd, dst_dir_fd=config_fd)
+                except BaseException:
+                    try:
+                        os.unlink(temp_name, dir_fd=config_fd)
+                    except FileNotFoundError:
+                        pass
+                    raise
+            os.fsync(config_fd)
+        finally:
+            os.close(source_fd)
+    finally:
+        os.close(config_fd)
+
+
+def verify_state(expected: dict) -> tuple[bool, dict]:
+    state = active_state()
+    ok = (
+        state.get("version") == expected.get("version")
+        and state.get("validation") == expected.get("validation")
+        and state.get("fingerprint") == expected.get("fingerprint")
+    )
+    return (ok, state)
+
+
+def manifest_path(backup_dir: pathlib.Path) -> pathlib.Path:
+    return backup_dir / "MANIFEST.json"
+
+
+def _git_revision() -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return None
+    return result.stdout.strip() or None
+
+
+def write_manifest(
+    backup_dir: pathlib.Path,
+    *,
+    state: str,
+    before: dict,
+    before_files: dict[str, str],
+    target: dict,
+    target_files: dict[str, str],
+    stage_dir: pathlib.Path,
+) -> None:
+    data = {
+        "schema": "agy-collab.policy-migration",
+        "version": 1,
+        "state": state,
+        "timestamp_utc": utc_iso(),
+        "host": socket.gethostname(),
+        "agy_collab_revision": _git_revision(),
+        "migration_script_sha256": sha256_bytes(pathlib.Path(__file__).read_bytes()),
+        "config_dir": str(CONFIG_DIR),
+        "candidate_dir": str(CANDIDATE),
+        "staging_dir": str(stage_dir),
+        "backup_dir": str(backup_dir),
+        "deployed_fingerprint": target.get("fingerprint"),
+        "before": {
+            "version": before.get("version"),
+            "validation": before.get("validation"),
+            "fingerprint": before.get("fingerprint"),
+            "files": before_files,
+        },
+        "target": {
+            "version": target.get("version"),
+            "validation": target.get("validation"),
+            "fingerprint": target.get("fingerprint"),
+            "files": target_files,
+        },
+        "rollback_command": f"{REPO / 'scripts/migrate_policy_v42.sh'} rollback --backup {backup_dir}",
+    }
+    if state == "COMPLETE":
+        data["after"] = {
+            "version": target.get("version"),
+            "validation": target.get("validation"),
+            "fingerprint": target.get("fingerprint"),
+            "files": target_files,
+        }
+    atomic_write(
+        manifest_path(backup_dir),
+        json.dumps(data, indent=2).encode("utf-8") + b"\n",
+        0o644,
+    )
+
+
+def write_recovery(backup_dir: pathlib.Path, fingerprint: str) -> None:
+    atomic_write(
+        RECOVERY,
+        json.dumps(
+            {
+                "schema": "agy-collab.policy-migration-recovery",
+                "version": 1,
+                "state": "IN_PROGRESS",
+                "backup_dir": str(backup_dir),
+                "target_fingerprint": fingerprint,
+                "timestamp_utc": utc_iso(),
+            },
+            indent=2,
+        ).encode("utf-8")
+        + b"\n",
+        0o600,
+    )
+
+
+def clear_recovery() -> None:
+    RECOVERY.unlink(missing_ok=True)
+
+
+def rollback_from(backup_dir: pathlib.Path) -> None:
+    manifest_file = manifest_path(backup_dir)
+    if not manifest_file.is_file() or manifest_file.is_symlink():
+        fail(f"rollback requires a verified manifest: {manifest_file}")
+    try:
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        fail(f"rollback manifest is unreadable: {manifest_file}")
+    before = manifest.get("before")
+    if not isinstance(before, dict):
+        fail("rollback manifest has no verified before state")
+    expected_files = before.get("files")
+    if not isinstance(expected_files, dict):
+        fail("rollback manifest has no before file digests")
+    for name in FILES:
+        expected = expected_files.get(name)
+        if not expected:
+            fail(f"rollback manifest is missing digest for {name}")
+        actual = sha256_bytes(read_nofollow(backup_dir / name))
+        if actual != expected:
+            fail(f"rollback backup is corrupt: {name} expected {expected} got {actual}")
+    install_from_dir(backup_dir)
+    ok, state = verify_state(before)
+    if not ok:
+        fail(
+            "restored files do not match the recorded before fingerprint: "
+            f"expected {before.get('fingerprint')} got {state.get('fingerprint')}"
+        )
+    manifest["state"] = "ROLLED_BACK"
+    manifest["rolled_back_at_utc"] = utc_iso()
+    atomic_write(manifest_file, json.dumps(manifest, indent=2).encode("utf-8") + b"\n")
+    clear_recovery()
+    print(
+        f"restored policy : version={state.get('version')} "
+        f"validation={state.get('validation')} fingerprint={state.get('fingerprint')}"
+    )
+
+
+def apply(confirm: bool) -> None:
+    if not confirm:
+        fail("apply requires --confirm")
+    acquire_lock()
+    try:
+        check_recovery()
+        if not plan():
+            fail("migration gate is blocked")
+        before = active_state()
+        before_version = str(before.get("version") or "unknown")
+        backup_dir = pathlib.Path(
+            tempfile.mkdtemp(
+                prefix=f"backup-v{before_version.replace('.', '')}-", dir=CONFIG_DIR
+            )
+        )
+        os.chmod(backup_dir, 0o700)
+        before_files = backup_current(backup_dir)
+        stage_dir = pathlib.Path(tempfile.mkdtemp(prefix="deploy-v42-", dir=STATE_DIR))
+        os.chmod(stage_dir, 0o700)
+        target_files = make_stage(stage_dir, before_version)
+        target = run_policy(stage_dir)
+        if target.get("version") != "4.2" or target.get("validation") != "PASS":
+            fail("staged policy is not V4.2 PASS")
+        if len(str(target.get("fingerprint") or "")) != 64:
+            fail("staged fingerprint is invalid")
+        write_manifest(
+            backup_dir,
+            state="IN_PROGRESS",
+            before=before,
+            before_files=before_files,
+            target=target,
+            target_files=target_files,
+            stage_dir=stage_dir,
+        )
+        write_recovery(backup_dir, str(target["fingerprint"]))
+        activity_state, leases, tasks = runtime_activity(runtime_root())
+        process = runtime_process()
+        if activity_state != "OK" or leases != 0 or tasks != 0 or process != "NOT_RUNNING":
+            fail("Runtime is no longer quiescent; no live policy file was replaced")
+        try:
+            install_from_dir(stage_dir)
+        except BaseException as error:
+            try:
+                rollback_from(backup_dir)
+            except BaseException:
+                pass
+            fail(f"install failed: {error}; rollback attempted")
+        ok, state = verify_state(target)
+        if not ok:
+            try:
+                rollback_from(backup_dir)
+            except BaseException:
+                pass
+            fail("post-migration verification failed; rollback attempted")
+        write_manifest(
+            backup_dir,
+            state="COMPLETE",
+            before=before,
+            before_files=before_files,
+            target=target,
+            target_files=target_files,
+            stage_dir=stage_dir,
+        )
+        clear_recovery()
+        print("migrated active policy to V4.2")
+        print(f"backup          : {backup_dir}")
+        print(f"manifest        : {manifest_path(backup_dir)}")
+        print(f"fingerprint     : {state.get('fingerprint')}")
+        print(f"rollback        : {sys.argv[0]} rollback --backup {backup_dir}")
+    finally:
+        release_lock()
+
+
+def rollback(backup: pathlib.Path | None) -> None:
+    if backup is None:
+        fail("rollback requires --backup; use the path recorded in MANIFEST.json")
+    acquire_lock()
+    try:
+        backup = require_canonical_dir(backup)
+        rollback_from(backup)
+    finally:
+        release_lock()
+
+
+def verify() -> None:
+    validate_inputs()
+    state = active_state()
+    print_state("active state", state)
+    print(f"runtime binding  : {state.get('runtime', {}).get('binding')}")
+    status = subprocess.run(
+        [str(BIN), "status", "--policy-dir", str(CONFIG_DIR), "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if status.stdout.strip():
+        try:
+            data = json.loads(status.stdout)
+            print(f"project          : {data['project']['root']}")
+            print(f"initialized      : {data['initialized']}")
+            print(f"blocked          : {data['blocked_reason']}")
+        except (json.JSONDecodeError, KeyError):
+            pass
+    if state.get("version") != "4.2" or state.get("validation") != "PASS":
+        raise SystemExit(2)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("plan")
+    apply_parser = subparsers.add_parser("apply")
+    apply_parser.add_argument("--confirm", action="store_true")
+    rollback_parser = subparsers.add_parser("rollback")
+    rollback_parser.add_argument("--backup", type=pathlib.Path)
+    subparsers.add_parser("verify")
+    arguments = parser.parse_args()
+    if arguments.command == "plan":
+        raise SystemExit(0 if plan() else 2)
+    if arguments.command == "apply":
+        apply(arguments.confirm)
+        return
+    if arguments.command == "rollback":
+        rollback(arguments.backup)
+        return
+    if arguments.command == "verify":
+        verify()
+        return
+
+
+if __name__ == "__main__":
+    main()

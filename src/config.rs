@@ -14,7 +14,7 @@ pub enum Error {
     Read,
     #[error("global configuration has an invalid schema or path")]
     Schema,
-    #[error("policy directory override must be an absolute path")]
+    #[error("policy directory override must be an absolute, canonical directory")]
     PolicyDir,
 }
 
@@ -97,7 +97,13 @@ impl Config {
             return Err(Error::Schema);
         }
         let policy_dir = match policy_override {
-            Some(path) if path.is_absolute() => path.to_path_buf(),
+            Some(path) if path.is_absolute() => {
+                let canonical = fs::canonicalize(path).map_err(|_| Error::PolicyDir)?;
+                if canonical.as_path() != path || !canonical.is_dir() {
+                    return Err(Error::PolicyDir);
+                }
+                canonical
+            }
             Some(_) => return Err(Error::PolicyDir),
             None => policy_dir.unwrap_or_else(|| home.join(".config/ai-collaboration-v4")),
         };

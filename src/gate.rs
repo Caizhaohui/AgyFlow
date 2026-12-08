@@ -82,6 +82,14 @@ fn add(blockers: &mut Vec<String>, code: &str) {
     }
 }
 
+fn revision_valid(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn redact(value: Option<String>) -> Option<String> {
+    value.map(|_| "[REDACTED]".to_owned())
+}
+
 pub fn evaluate(
     policy: &Policy,
     project: &Project,
@@ -107,12 +115,26 @@ pub fn evaluate(
     if revision.is_empty() {
         add(&mut blockers, "PROJECT_REVISION_UNAVAILABLE");
     }
+    let mut revision_out = revision.to_owned();
+    if !revision.is_empty() && !revision_valid(revision) {
+        add(&mut blockers, "REVISION_INVALID");
+        revision_out = "INVALID".to_owned();
+    }
+    if !revision.is_empty()
+        && let Some(local) = project.revision.as_deref()
+        && revision != local
+    {
+        add(&mut blockers, "REVISION_NOT_CURRENT");
+    }
+    if policy.runtime.binding != "PASS" {
+        add(&mut blockers, "RUNTIME_BINDING_FAILED");
+    }
 
     let role = normalize_role(requested_role);
     if role.is_none() {
         add(&mut blockers, "ROLE_UNKNOWN");
     }
-    let role_name = role.unwrap_or(requested_role);
+    let role_name = role.unwrap_or("UNKNOWN");
     if !policy
         .roles
         .iter()
@@ -126,6 +148,9 @@ pub fn evaluate(
         "AVAILABLE" => {
             if project_status.project_id.as_deref() != Some(project.id.as_str()) {
                 add(&mut blockers, "RUNTIME_PROJECT_MISMATCH");
+            }
+            if project_status.root.as_ref() != Some(&project.root) {
+                add(&mut blockers, "RUNTIME_PROJECT_ROOT_MISMATCH");
             }
         }
         "NOT_REGISTERED" => add(&mut blockers, "RUNTIME_PROJECT_NOT_REGISTERED"),
@@ -142,6 +167,13 @@ pub fn evaluate(
             if ownership.controller_cli.as_deref() != Some("agy") {
                 add(&mut blockers, "CONTROLLER_NOT_ANTIGRAVITY");
             }
+            if ownership.fencing_token.as_deref().is_none_or(str::is_empty) {
+                add(&mut blockers, "RUNTIME_OWNERSHIP_FENCE_MISSING");
+            }
+            match ownership.heartbeat_age_s {
+                Some(age) if age <= 180 => {}
+                _ => add(&mut blockers, "RUNTIME_OWNERSHIP_HEARTBEAT_STALE"),
+            }
         }
         "NOT_HELD" => add(&mut blockers, "RUNTIME_OWNERSHIP_NOT_HELD"),
         "STALE" => add(&mut blockers, "RUNTIME_OWNERSHIP_STALE"),
@@ -155,6 +187,9 @@ pub fn evaluate(
             if session.project_id.as_deref() != Some(project.id.as_str()) {
                 add(&mut blockers, "RUNTIME_SESSION_PROJECT_MISMATCH");
             }
+            if session.session_ref.as_deref().is_none_or(str::is_empty) {
+                add(&mut blockers, "RUNTIME_SESSION_REFERENCE_MISSING");
+            }
             if !revision.is_empty() && session.revision.as_deref() != Some(revision) {
                 add(&mut blockers, "RUNTIME_SESSION_REVISION_MISMATCH");
             }
@@ -166,13 +201,34 @@ pub fn evaluate(
         "REVISION_MISMATCH" => add(&mut blockers, "RUNTIME_SESSION_REVISION_MISMATCH"),
         _ => add(&mut blockers, "RUNTIME_SESSION_UNVERIFIED"),
     }
+    match (&ownership.session_ref, &session.session_ref) {
+        (Some(left), Some(right)) if left == right => {}
+        _ => add(&mut blockers, "RUNTIME_OWNERSHIP_SESSION_MISMATCH"),
+    }
 
     let conformance = adapter.conformance_status(policy.fingerprint.as_deref());
     match conformance.state {
-        "CONFORMANT" => {}
+        "CONFORMANT" => {
+            if conformance.policy_fingerprint.as_deref() != policy.fingerprint.as_deref() {
+                add(&mut blockers, "RUNTIME_CONFORMANCE_POLICY_MISMATCH");
+            }
+            if conformance
+                .runtime_revision
+                .as_deref()
+                .is_none_or(str::is_empty)
+            {
+                add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE");
+            }
+        }
         "DRIFT" => add(&mut blockers, "RUNTIME_CONFORMANCE_DRIFT"),
         _ => add(&mut blockers, "RUNTIME_CONFORMANCE_UNVERIFIED"),
     }
+
+    let mut ownership_out = ownership.clone();
+    ownership_out.session_ref = redact(ownership_out.session_ref);
+    ownership_out.fencing_token = redact(ownership_out.fencing_token);
+    let mut session_out = session.clone();
+    session_out.session_ref = redact(session_out.session_ref);
 
     let document = contract::document();
     GateDecision {
@@ -180,7 +236,7 @@ pub fn evaluate(
         version: VERSION,
         decision: if blockers.is_empty() { "ALLOW" } else { "DENY" },
         role: role_name.to_owned(),
-        revision: revision.to_owned(),
+        revision: revision_out,
         blockers,
         policy: PolicySummary {
             version: policy.version,
@@ -198,8 +254,8 @@ pub fn evaluate(
             binding: policy.runtime.binding,
             compatibility: policy.runtime.compatibility,
             project: project_status,
-            ownership,
-            session,
+            ownership: ownership_out,
+            session: session_out,
             conformance,
         },
         contract: ContractSummary {
@@ -274,6 +330,18 @@ mod tests {
         assert_eq!(decision.decision, "ALLOW");
         assert!(decision.blockers.is_empty());
         assert_eq!(decision.role, "R3_PRIMARY_DEVELOPER");
+        assert_eq!(
+            decision.runtime.ownership.fencing_token.as_deref(),
+            Some("[REDACTED]")
+        );
+        assert_eq!(
+            decision.runtime.ownership.session_ref.as_deref(),
+            Some("[REDACTED]")
+        );
+        assert_eq!(
+            decision.runtime.session.session_ref.as_deref(),
+            Some("[REDACTED]")
+        );
         Ok(())
     }
 
@@ -370,6 +438,81 @@ mod tests {
         assert_eq!(unknown.decision, "DENY");
         assert!(unknown.blockers.iter().any(|b| b == "ROLE_UNKNOWN"));
         assert!(unknown.blockers.iter().any(|b| b == "ROLE_NOT_AUTHORIZED"));
+        assert_eq!(unknown.role, "UNKNOWN");
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_inconsistencies_are_blocked() -> Result<(), Box<dyn std::error::Error>> {
+        let policy = policy();
+        let project = project();
+        let revision = project.revision.clone().ok_or("revision")?;
+        for (mock, expected) in [
+            (
+                MockRuntime::not_registered(),
+                "RUNTIME_PROJECT_NOT_REGISTERED",
+            ),
+            (MockRuntime::not_held(), "RUNTIME_OWNERSHIP_NOT_HELD"),
+            (
+                MockRuntime::stale_heartbeat(),
+                "RUNTIME_OWNERSHIP_HEARTBEAT_STALE",
+            ),
+            (
+                MockRuntime::missing_fence(),
+                "RUNTIME_OWNERSHIP_FENCE_MISSING",
+            ),
+            (
+                MockRuntime::session_mismatch(),
+                "RUNTIME_OWNERSHIP_SESSION_MISMATCH",
+            ),
+            (
+                MockRuntime::conformance_fingerprint_mismatch(),
+                "RUNTIME_CONFORMANCE_POLICY_MISMATCH",
+            ),
+        ] {
+            let decision = evaluate(&policy, &project, true, "developer", &revision, &mock);
+            assert_eq!(decision.decision, "DENY");
+            assert!(
+                decision.blockers.iter().any(|blocker| blocker == expected),
+                "missing {expected}: {:?}",
+                decision.blockers
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_or_foreign_revisions_are_blocked() -> Result<(), Box<dyn std::error::Error>> {
+        let policy = policy();
+        let project = project();
+        let invalid = evaluate(
+            &policy,
+            &project,
+            true,
+            "developer",
+            "not-a-revision",
+            &MockRuntime::available(),
+        );
+        assert_eq!(invalid.decision, "DENY");
+        assert!(invalid.blockers.iter().any(|b| b == "REVISION_INVALID"));
+        assert_eq!(invalid.revision, "INVALID");
+
+        let other = "0".repeat(40);
+        let not_current = evaluate(
+            &policy,
+            &project,
+            true,
+            "developer",
+            &other,
+            &MockRuntime::available(),
+        );
+        assert_eq!(not_current.decision, "DENY");
+        assert!(
+            not_current
+                .blockers
+                .iter()
+                .any(|b| b == "REVISION_NOT_CURRENT")
+        );
         Ok(())
     }
 }

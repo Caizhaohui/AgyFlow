@@ -111,8 +111,13 @@ pub struct MockRuntime {
     project_registered: bool,
     ownership_held: bool,
     controller_cli: &'static str,
+    session_ref: &'static str,
+    ownership_session_ref: &'static str,
     session_revision: Option<String>,
+    heartbeat_age_s: Option<u64>,
+    fencing_token: Option<&'static str>,
     conformance: &'static str,
+    conformance_policy_mismatch: bool,
 }
 
 #[cfg(test)]
@@ -122,14 +127,33 @@ impl MockRuntime {
             project_registered: true,
             ownership_held: true,
             controller_cli: "agy",
+            session_ref: "mock-session",
+            ownership_session_ref: "mock-session",
             session_revision: None,
+            heartbeat_age_s: Some(5),
+            fencing_token: Some("mock-fence"),
             conformance: "CONFORMANT",
+            conformance_policy_mismatch: false,
         }
     }
 
     pub fn drift() -> Self {
         Self {
             conformance: "DRIFT",
+            ..Self::available()
+        }
+    }
+
+    pub fn not_registered() -> Self {
+        Self {
+            project_registered: false,
+            ..Self::available()
+        }
+    }
+
+    pub fn not_held() -> Self {
+        Self {
+            ownership_held: false,
             ..Self::available()
         }
     }
@@ -144,6 +168,34 @@ impl MockRuntime {
     pub fn foreign_controller() -> Self {
         Self {
             controller_cli: "codex",
+            ..Self::available()
+        }
+    }
+
+    pub fn stale_heartbeat() -> Self {
+        Self {
+            heartbeat_age_s: Some(3600),
+            ..Self::available()
+        }
+    }
+
+    pub fn missing_fence() -> Self {
+        Self {
+            fencing_token: None,
+            ..Self::available()
+        }
+    }
+
+    pub fn session_mismatch() -> Self {
+        Self {
+            ownership_session_ref: "other-session",
+            ..Self::available()
+        }
+    }
+
+    pub fn conformance_fingerprint_mismatch() -> Self {
+        Self {
+            conformance_policy_mismatch: true,
             ..Self::available()
         }
     }
@@ -179,9 +231,9 @@ impl RuntimeAdapter for MockRuntime {
                 state: "HELD",
                 project_id: Some(project.id.clone()),
                 controller_cli: Some(self.controller_cli.to_owned()),
-                session_ref: Some("mock-session".to_owned()),
-                fencing_token: Some("mock-fence".to_owned()),
-                heartbeat_age_s: Some(5),
+                session_ref: Some(self.ownership_session_ref.to_owned()),
+                fencing_token: self.fencing_token.map(str::to_owned),
+                heartbeat_age_s: self.heartbeat_age_s,
                 reason: "MOCK_HELD",
             }
         } else {
@@ -206,7 +258,7 @@ impl RuntimeAdapter for MockRuntime {
         SessionStatus {
             state: if bound { "BOUND" } else { "REVISION_MISMATCH" },
             project_id: Some(project.id.clone()),
-            session_ref: Some("mock-session".to_owned()),
+            session_ref: Some(self.session_ref.to_owned()),
             revision,
             policy_fingerprint: policy_fingerprint.map(str::to_owned),
             reason: if bound {
@@ -218,10 +270,15 @@ impl RuntimeAdapter for MockRuntime {
     }
 
     fn conformance_status(&self, policy_fingerprint: Option<&str>) -> ConformanceStatus {
+        let fingerprint = if self.conformance_policy_mismatch {
+            Some("0".repeat(64))
+        } else {
+            policy_fingerprint.map(str::to_owned)
+        };
         ConformanceStatus {
             state: self.conformance,
             runtime_revision: Some("mock-runtime".to_owned()),
-            policy_fingerprint: policy_fingerprint.map(str::to_owned),
+            policy_fingerprint: fingerprint,
             issues: if self.conformance == "DRIFT" {
                 vec!["MOCK_ROUTE_DRIFT".to_owned()]
             } else {
