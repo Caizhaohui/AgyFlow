@@ -160,7 +160,7 @@ def require_executable(path: pathlib.Path) -> pathlib.Path:
     return resolved
 
 
-def validate_inputs() -> None:
+def validate_inputs(create_state: bool = True) -> None:
     require_canonical_dir(CONFIG_DIR)
     require_canonical_dir(CANDIDATE)
     require_executable(BIN)
@@ -170,11 +170,12 @@ def validate_inputs() -> None:
                 read_from_dir(base, name)
             except OSError:
                 fail(f"{label} policy file is missing, a symlink, or not regular: {base / name}")
-    try:
-        STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    except OSError:
-        fail(f"cannot create state directory: {STATE_DIR}")
-    require_canonical_dir(STATE_DIR)
+    if create_state:
+        try:
+            STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError:
+            fail(f"cannot create state directory: {STATE_DIR}")
+        require_canonical_dir(STATE_DIR)
 
 
 def run_policy(policy_dir: pathlib.Path | None = None) -> dict:
@@ -330,7 +331,7 @@ def print_state(label: str, state: dict) -> None:
 
 
 def plan() -> bool:
-    validate_inputs()
+    validate_inputs(create_state=False)
     candidate = candidate_state()
     active = active_state()
     if binding_state(active) != "PASS":
@@ -435,7 +436,11 @@ def make_stage(stage_dir: pathlib.Path, before_version: str) -> dict[str, str]:
     for name in FILES:
         data = read_from_dir(CANDIDATE, name)
         if name == "RUNTIME_BINDING.yaml":
-            lines = data.decode("utf-8").splitlines()
+            lines = [
+                line
+                for line in data.decode("utf-8").splitlines()
+                if not line.startswith("migrated_from:")
+            ]
             now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
             output: list[str] = []
             inserted = False
@@ -795,7 +800,7 @@ def rollback(backup: pathlib.Path | None) -> None:
 
 
 def verify() -> None:
-    validate_inputs()
+    validate_inputs(create_state=False)
     state = active_state()
     print_state("active state", state)
     print(f"runtime binding  : {state.get('runtime', {}).get('binding')}")
