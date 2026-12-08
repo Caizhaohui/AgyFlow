@@ -78,5 +78,15 @@ Only Git worktree/branch administration was added to the common repository.
 - Native plugin JSON and migration/Slurm script syntax checks: **PASS**.
 
 Final clean-commit validation is recorded in [VALIDATION_EVIDENCE.md](VALIDATION_EVIDENCE.md)
-after the rename and CLI fix were committed. The current branch has not received
-an independent review yet; see [R1 review](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md).
+after the rename and CLI fix were committed. A first independent review found
+and prompted fixes for legacy project metadata, XDG fallback test strength, and
+Slurm fixture isolation. Follow-up review remains pending; see
+[R1 review](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md).
+
+- Final clean Slurm job `3505384` validated revision
+  `b83fd6f5b07b4974cedeaff98f479d132299ee22`, with 10 unit tests and 19 CLI
+  tests passing. It also exercised an isolated temporary project, HOME, XDG
+  config, candidate policy, and mock Runtime. Policy validation/binding passed,
+  gate returned DENY, and both launch dry-runs remained BLOCKED with empty
+  verified argv. Release binary SHA-256:
+  `297cc1bb90217a47db20bbc59c189e99b61db7d52a678500a54a1d6e4613f9e8`.

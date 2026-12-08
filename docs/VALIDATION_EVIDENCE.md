@@ -18,10 +18,14 @@
 | qfree / vnode1 | 3504309 | 第八轮独立审查修正，revision `7f6cebd5d5c968af22a2a1196e0ec32d5da3732c`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504329 | 第九轮独立审查修正，精确源码 revision `e28733a128385e4b453a122de8af45baf6a70225`，Slurm COMPLETED / 0:0 |
 | qfree / vnode2 | 3504609 | AgyFlow rename 初验，HEAD `2d3adc4` 且工作树 dirty；10 单元 + 18 CLI 测试、release 和只读状态检查通过。作为 provisional evidence，不能证明某个干净提交 |
+| qfree / vnode1 | 3505378 | 首次修正复验在 `cargo fmt --all --check` 发现新测试排版差异后退出 `1:0`；测试和构建未运行，随后由 commit `b83fd6f` 修复 |
+| qfree / vnode2 | 3505384 | 干净 revision `b83fd6f5b07b4974cedeaff98f479d132299ee22`，Slurm COMPLETED / 0:0；格式、Clippy、10 单元 + 19 CLI、release 和隔离 CLI smoke 全部 PASS |
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
-验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 通过 8 个单元与 16 个 CLI 集成测试；作业 `3504113`、`3504188`、`3504211`、`3504232`、`3504268`、`3504276`、`3504296`、`3504309` 与 `3504329` 通过 10 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log`、`target/slurm-3504113.log`、`target/slurm-3504188.log`、`target/slurm-3504211.log`、`target/slurm-3504232.log`、`target/slurm-3504268.log`、`target/slurm-3504276.log`、`target/slurm-3504296.log`、`target/slurm-3504309.log` 与 `target/slurm-3504329.log`。
+验证命令为 `cargo fmt --all --check`、`cargo clippy --all-targets --locked -- -D warnings`、`cargo test --locked` 和 `cargo build --release --locked`。Rust 为 1.89.0。作业 `3503701` 通过 4 个单元与 13 个 CLI 集成测试；作业 `3503842` 通过 4 个单元与 14 个 CLI 集成测试；作业 `3503931` 通过 8 个单元与 16 个 CLI 集成测试；作业 `3504113`、`3504188`、`3504211`、`3504232`、`3504268`、`3504276`、`3504296`、`3504309` 与 `3504329` 通过 10 个单元与 16 个 CLI 集成测试，覆盖门禁、契约、Mock 正向路径、未知角色与 Runtime 阻断。AgyFlow 修正作业 `3505384` 在精确 revision `b83fd6f5b07b4974cedeaff98f479d132299ee22` 通过 10 个单元、18 个 `cli.rs` 测试和 1 个 exit-code 测试；`3505378` 仅因 fmt 检查失败而未运行后续命令。日志分别位于 `target/slurm-3503701.log`、`target/slurm-3503842.log`、`target/slurm-3503931.log`、`target/slurm-3504113.log`、`target/slurm-3504188.log`、`target/slurm-3504211.log`、`target/slurm-3504232.log`、`target/slurm-3504268.log`、`target/slurm-3504276.log`、`target/slurm-3504296.log`、`target/slurm-3504309.log`、`target/slurm-3504329.log`、`target/slurm-3505378.log` 与 `target/slurm-3505384.log`。
+
+作业 `3505384` 的 release binary SHA-256 为 `297cc1bb90217a47db20bbc59c189e99b61db7d52a678500a54a1d6e4613f9e8`。其 smoke 测试只使用临时 HOME、XDG、项目目录、候选 policy 副本和 mock Runtime。policy validation 与 binding 为 PASS，gate 为 DENY，`start` / `resume` 均为 BLOCKED 且 verified argv 为空。
 
 `e28733a` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,856,392 字节，SHA-256 为 `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26`。该二进制与 `acafa4b`/`0f5707e`/`93634a1`/`371f1b2`/`43528d6`/`7f6cebd` 的构建产物相同，为第九轮审查修正后的构建产物。
 
