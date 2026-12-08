@@ -123,14 +123,14 @@ scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z
 ```
 
-回滚到绑定说明修正后的 V4.2：
+回滚到绑定说明修正前的 V4.2（指纹 `7c11d3...`）：
 
 ```bash
 scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v42-20261208T060111Z
 ```
 
-回滚到加固前的 V4.2：
+回滚到加固前的 V4.2（指纹 `5c7ec2...`）：
 
 ```bash
 scripts/migrate_policy_v42.sh rollback \

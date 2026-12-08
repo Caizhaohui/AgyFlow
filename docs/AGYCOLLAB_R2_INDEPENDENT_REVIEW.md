@@ -313,3 +313,61 @@ The fourth pass closes the ownership-evidence gap and adds the missing session-w
 - Backup evidence matched; active fingerprint reconstructed; current live policy files **UNVERIFIED** in this pass.
 - Historical preservation of external OMA state and migration behavior under interruption/corruption/concurrent writes are **UNVERIFIED**.
 ```
+
+## 第五轮流
+
+| 项目 | 值 |
+|---|---|
+| 第五轮审查 docs revision | `dc29417808c779648585b1d2a7e910f627c7c6b7` |
+| 第五轮审查 code/candidate revision | `0f5707ea874be75d7ca4e344343c20d7ef56a08b` |
+| 第五轮结论 | `AMEND_REQUIRED` |
+| 第五轮原始输出 SHA-256 | `936ce80a03647bbaa727e1c5d5b91ebed9aea31ce77e7ed57f9574dc533b79ba` |
+
+第五轮确认 `Path safety`、`Recovery marker`、`Legacy backup rollback`、`Mock coverage` 为 `PASS`。发现：
+
+- **High · New：** `plan`/`apply` 把 `policy --json` 的 `runtime.root` 字符串直接传给需要 `Path` 的 `runtime_activity()`，正常迁移路径会抛 `TypeError`。
+- **High · 第四轮遗留：** 自动回滚直接调用 `rollback_from()`，没有重新做 Runtime 静默检查。
+- **Medium · New：** 传入非空 root 会跳过 Python `runtime_root()` 的 canonical/entry 校验；Rust `policy` 的 `PASS` 可能接受非 canonical 路径。
+- **Medium · 文档：** 迁移指南把 `backup-v42-20261208T060111Z` 标成“修正后”，实际它恢复 `7c11d3...`；`5c7ec2...` 在 `backup-v42-akg0agwv`。
+- **Low · 文档：** 契约签名缺 `policy_fingerprint`；`COMPLETED / 0:0` 没有独立 scheduler 记录。
+
+针对第五轮的修正：
+
+- `runtime_activity()` 与 `runtime_quiescent()` 接受 `str | Path` 并转换为 `Path`；`plan` 与 `apply` 均用 `runtime_root()` 校验 canonical root 后再传入。
+- `rollback_from()` 在写 `ROLLBACK_IN_PROGRESS` 与安装前重新检查 Runtime 静默；自动回滚与显式回滚都走该检查。
+- 契约文档的 `ownership_status` 签名补上 `policy_fingerprint`。
+- 迁移指南修正两个 V4.2 回滚快照的标签。
+- 验证记录注明 `COMPLETED / 0:0` 来自本地 `sacct`，独立 accounting 为 `UNVERIFIED`。
+
+## 第五轮审查器原始输出
+
+```text
+## Verdict: AMEND_REQUIRED
+
+The fifth-pass change introduces a `TypeError` on the normal migration path. `plan` crashes before it checks Runtime activity, and `apply --confirm` calls `plan` before it can install anything. The production gate still returns `DENY`, and the launcher remains blocked in the reviewed source.
+
+## Findings
+
+1. **High · New · `plan` and `apply` fail on a valid binding.** `policy --json` emits `runtime.root` as a JSON string. `plan()` passes the decoded string to `runtime_quiescent()`, and `runtime_activity()` evaluates `root / "state/oma.db"`, which requires a `Path`. `apply()` invokes `plan()` and passes the same string type at its final check. Job 3504232 ran the Rust suite, which does not exercise this Python path.
+2. **High · Still open from the fourth pass · Automatic rollback skips quiescence.** Install and verification failures call `rollback_from()` directly. That function can rewrite all four active policy files after the earlier activity snapshot, even if OMA activity has since started.
+3. **Medium · New · `plan` and `apply` bypass the stricter binding checks.** Passing a non-null root skips Python’s `runtime_root()` validator. The Rust policy CLI canonicalizes the configured path and checks the entry files with `is_file()`, so its `PASS` can accept a noncanonical binding path or a symlinked entry that the Python validator would reject.
+4. **Medium · Documentation · The guide names the wrong rollback snapshot.** `backup-v42-20261208T060111Z` restores `7c11d3…`; the corrected `5c7ec2…` is preserved in `backup-v42-akg0agwv`.
+
+## Fourth-pass verification
+
+| Item | Result | Evidence |
+|---|---|---|
+| Path safety | PASS | `atomic_write()` opens the directory first and uses its descriptor for temp creation, replacement and fsync. |
+| Recovery marker | PASS | Both `IN_PROGRESS` and `ROLLBACK_IN_PROGRESS` fail before unlink. |
+| Legacy backup rollback | PASS for snapshot compatibility | All 12 hashes and three fingerprints matched; `verify_state()` skips absent binding. |
+| Final quiescence | FAIL | Captured `active_root` is a string; activity check cannot complete. |
+| Binding validation | FAIL on apply path | `runtime_root()` is bypassed. |
+| Mock coverage | PASS | Missing ownership session, revision, policy, session worktree cases are asserted. |
+| Evidence and docs | PASS local log / FAIL docs consistency / UNVERIFIED scheduler | Log matches revision/tests/hash; docs inconsistency and no independent accounting. |
+
+## Checks and limitations
+
+- Active files matched all four target hashes; migration-script hash matched the manifest.
+- `policy` returned `4.2 / PASS` with binding `PASS`; `gate` returned `DENY` with exactly four Runtime blockers; `contract` returned v1 `UNIMPLEMENTED`.
+- **UNVERIFIED:** independent Slurm accounting, live Runtime quiescence, interruption/corruption/concurrent-write behavior, historical external OMA state.
+```

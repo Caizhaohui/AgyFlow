@@ -239,9 +239,10 @@ def runtime_root() -> pathlib.Path | None:
     return resolved
 
 
-def runtime_activity(root: pathlib.Path | None) -> tuple[str, int, int]:
+def runtime_activity(root: pathlib.Path | str | None) -> tuple[str, int, int]:
     if root is None:
         return ("BINDING_INVALID", 0, 0)
+    root = pathlib.Path(root)
     database = root / "state/oma.db"
     if database.is_symlink() or not database.is_file():
         return ("DB_MISSING", 0, 0)
@@ -284,7 +285,7 @@ def runtime_process() -> str:
 
 
 def runtime_quiescent(
-    root: pathlib.Path | None = None,
+    root: pathlib.Path | str | None = None,
 ) -> tuple[bool, str, int, int]:
     if root is None:
         root = runtime_root()
@@ -334,7 +335,10 @@ def plan() -> bool:
     active_root = (active.get("runtime") or {}).get("root")
     if candidate_root != active_root:
         fail("candidate Runtime binding root differs from the active Runtime")
-    ok, activity_state, leases, tasks = runtime_quiescent(active_root)
+    validated_root = runtime_root()
+    if validated_root is None or str(validated_root) != active_root:
+        fail("active Runtime binding failed canonical validation")
+    ok, activity_state, leases, tasks = runtime_quiescent(validated_root)
     print(f"policy directory : {CONFIG_DIR}")
     print(f"candidate        : {CANDIDATE}")
     print_state("candidate state", candidate)
@@ -631,6 +635,12 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
         if actual != expected:
             fail(f"rollback backup is corrupt: {name} expected {expected} got {actual}")
         backup_data[name] = data
+    quiet, activity_state, leases, tasks = runtime_quiescent()
+    if not quiet:
+        fail(
+            "Runtime is not quiescent; refusing rollback "
+            f"({activity_state} {leases} {tasks})"
+        )
     write_recovery(backup_dir, str(before.get("fingerprint") or ""), "ROLLBACK_IN_PROGRESS")
     install_files(backup_data)
     ok, state = verify_state(before)
@@ -689,7 +699,10 @@ def apply(confirm: bool) -> None:
             target_files=target_files,
             stage_dir=stage_dir,
         )
-        quiet, activity_state, leases, tasks = runtime_quiescent(active_root)
+        validated_root = runtime_root()
+        if validated_root is None or str(validated_root) != active_root:
+            fail("active Runtime binding failed canonical validation before install")
+        quiet, activity_state, leases, tasks = runtime_quiescent(validated_root)
         if not quiet:
             write_manifest(
                 backup_dir,

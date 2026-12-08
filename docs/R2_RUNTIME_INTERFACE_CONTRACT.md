@@ -119,7 +119,7 @@ UNSUPPORTED
 ```rust
 pub trait RuntimeAdapter {
     fn project_status(&self, project: &Project) -> ProjectStatus;
-    fn ownership_status(&self, project: &Project) -> OwnershipStatus;
+    fn ownership_status(&self, project: &Project, policy_fingerprint: Option<&str>) -> OwnershipStatus;
     fn session_status(&self, project: &Project, policy_fingerprint: Option<&str>) -> SessionStatus;
     fn conformance_status(&self, policy_fingerprint: Option<&str>) -> ConformanceStatus;
 }
