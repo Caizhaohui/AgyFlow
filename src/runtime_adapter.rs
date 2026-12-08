@@ -137,6 +137,8 @@ pub struct MockRuntime {
     session_lease_id: &'static str,
     worktree_mismatch: bool,
     session_worktree_mismatch: bool,
+    ownership_revision_mismatch: bool,
+    ownership_policy_mismatch: bool,
     session_revision: Option<String>,
     heartbeat_age_s: Option<u64>,
     fencing_token: Option<&'static str>,
@@ -157,6 +159,8 @@ impl MockRuntime {
             session_lease_id: "mock-lease",
             worktree_mismatch: false,
             session_worktree_mismatch: false,
+            ownership_revision_mismatch: false,
+            ownership_policy_mismatch: false,
             session_revision: None,
             heartbeat_age_s: Some(5),
             fencing_token: Some("mock-fence"),
@@ -242,6 +246,27 @@ impl MockRuntime {
         }
     }
 
+    pub fn missing_ownership_session_ref() -> Self {
+        Self {
+            ownership_session_ref: "",
+            ..Self::available()
+        }
+    }
+
+    pub fn ownership_revision_mismatch() -> Self {
+        Self {
+            ownership_revision_mismatch: true,
+            ..Self::available()
+        }
+    }
+
+    pub fn ownership_policy_mismatch() -> Self {
+        Self {
+            ownership_policy_mismatch: true,
+            ..Self::available()
+        }
+    }
+
     pub fn conformance_fingerprint_mismatch() -> Self {
         Self {
             conformance_policy_mismatch: true,
@@ -293,8 +318,16 @@ impl RuntimeAdapter for MockRuntime {
                 lease_id: Some(self.ownership_lease_id.to_owned()),
                 fencing_token: self.fencing_token.map(str::to_owned),
                 heartbeat_age_s: self.heartbeat_age_s,
-                revision: project.revision.clone(),
-                policy_fingerprint: policy_fingerprint.map(str::to_owned),
+                revision: if self.ownership_revision_mismatch {
+                    Some("0".repeat(40))
+                } else {
+                    project.revision.clone()
+                },
+                policy_fingerprint: if self.ownership_policy_mismatch {
+                    Some("0".repeat(64))
+                } else {
+                    policy_fingerprint.map(str::to_owned)
+                },
                 reason: "MOCK_HELD",
             }
         } else {

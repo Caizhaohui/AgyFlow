@@ -137,7 +137,7 @@ scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v42-akg0agwv
 ```
 
-回滚必须显式指定 `--backup`。脚本会先校验备份哈希，再覆盖活动文件。
+回滚必须显式指定 `--backup`。脚本会先校验备份哈希，再写 `ROLLBACK_IN_PROGRESS` marker，最后覆盖活动文件。旧备份没有 `binding` 字段时按 version/validation/fingerprint 校验；新备份同时校验 binding。apply 会拒绝 `IN_PROGRESS` 与 `ROLLBACK_IN_PROGRESS` 两种 recovery marker。manifest、marker 与锁 owner 写入使用目录描述符。
 
 ## 6. 只读检查的副作用控制
 

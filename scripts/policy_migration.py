@@ -107,30 +107,45 @@ def write_exclusive(path: pathlib.Path, data: bytes, mode: int = 0o644) -> None:
 
 
 def atomic_write(path: pathlib.Path, data: bytes, mode: int = 0o644) -> None:
-    directory = path.parent
-    temp = directory / f".{path.name}.tmp-{secrets.token_hex(8)}"
+    directory_fd = open_dir_nofollow(path.parent)
+    temp_name = f".{path.name}.tmp-{secrets.token_hex(8)}"
     try:
-        write_exclusive(temp, data, mode)
-        os.replace(temp, path)
-        directory_fd = open_dir_nofollow(directory)
+        temp_fd = os.open(
+            temp_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            mode,
+            dir_fd=directory_fd,
+        )
         try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+            with os.fdopen(temp_fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            try:
+                os.unlink(temp_name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
+            raise
+        os.chmod(temp_name, mode, dir_fd=directory_fd, follow_symlinks=False)
+        os.replace(temp_name, path.name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        os.fsync(directory_fd)
     finally:
         try:
-            temp.unlink()
+            os.unlink(temp_name, dir_fd=directory_fd)
         except FileNotFoundError:
             pass
+        os.close(directory_fd)
 
 
 def require_canonical_dir(path: pathlib.Path) -> pathlib.Path:
-    absolute = pathlib.Path(os.path.abspath(path))
+    if not path.is_absolute():
+        fail(f"path is not absolute: {path}")
     try:
         resolved = path.resolve(strict=True)
     except OSError:
         fail(f"directory is unavailable: {path}")
-    if resolved != absolute or not resolved.is_dir():
+    if resolved != path or not resolved.is_dir():
         fail(f"path is not an absolute canonical directory: {path}")
     return resolved
 
@@ -186,7 +201,10 @@ def binding_fields() -> dict[str, str] | None:
         if not line or line.startswith(" ") or line.startswith("#") or ":" not in line:
             continue
         key, value = line.split(":", 1)
-        fields[key.strip()] = value.strip().strip("\"'")
+        key = key.strip()
+        if key in fields:
+            return None
+        fields[key] = value.strip().strip("\"'")
     return fields
 
 
@@ -212,7 +230,7 @@ def runtime_root() -> pathlib.Path | None:
         resolved = path.resolve(strict=True)
     except OSError:
         return None
-    if not resolved.is_dir():
+    if resolved != path or not resolved.is_dir():
         return None
     for name in RUNTIME_FILES:
         entry = resolved / name
@@ -265,8 +283,12 @@ def runtime_process() -> str:
     return "UNKNOWN"
 
 
-def runtime_quiescent() -> tuple[bool, str, int, int]:
-    state, leases, tasks = runtime_activity(runtime_root())
+def runtime_quiescent(
+    root: pathlib.Path | None = None,
+) -> tuple[bool, str, int, int]:
+    if root is None:
+        root = runtime_root()
+    state, leases, tasks = runtime_activity(root)
     process = runtime_process()
     ok = state == "OK" and leases == 0 and tasks == 0 and process == "NOT_RUNNING"
     return (ok, state, leases, tasks)
@@ -312,7 +334,7 @@ def plan() -> bool:
     active_root = (active.get("runtime") or {}).get("root")
     if candidate_root != active_root:
         fail("candidate Runtime binding root differs from the active Runtime")
-    ok, activity_state, leases, tasks = runtime_quiescent()
+    ok, activity_state, leases, tasks = runtime_quiescent(active_root)
     print(f"policy directory : {CONFIG_DIR}")
     print(f"candidate        : {CANDIDATE}")
     print_state("candidate state", candidate)
@@ -380,9 +402,9 @@ def check_recovery() -> None:
     marker = read_recovery()
     if marker is None:
         return
-    if marker.get("state") == "IN_PROGRESS":
+    if marker.get("state") in ("IN_PROGRESS", "ROLLBACK_IN_PROGRESS"):
         backup = marker.get("backup_dir")
-        fail(f"unfinished migration; run rollback --backup {backup}")
+        fail(f"unfinished migration or rollback; run rollback --backup {backup}")
     RECOVERY.unlink(missing_ok=True)
 
 
@@ -391,6 +413,8 @@ def backup_current(backup_dir: pathlib.Path) -> dict[str, str]:
     for name in FILES:
         data = read_from_dir(CONFIG_DIR, name)
         write_exclusive(backup_dir / name, data)
+        if sha256_bytes(read_from_dir(backup_dir, name)) != sha256_bytes(data):
+            fail(f"backup verification failed for {name}")
         digests[name] = sha256_bytes(data)
     return digests
 
@@ -463,11 +487,12 @@ def verify_state(expected: dict) -> tuple[bool, dict]:
     expected_binding = expected.get("binding")
     if expected_binding is None:
         expected_binding = binding_state(expected)
+    binding_ok = expected_binding is None or binding_state(state) == expected_binding
     ok = (
         state.get("version") == expected.get("version")
         and state.get("validation") == expected.get("validation")
         and state.get("fingerprint") == expected.get("fingerprint")
-        and binding_state(state) == expected_binding
+        and binding_ok
     )
     return (ok, state)
 
@@ -664,7 +689,7 @@ def apply(confirm: bool) -> None:
             target_files=target_files,
             stage_dir=stage_dir,
         )
-        quiet, activity_state, leases, tasks = runtime_quiescent()
+        quiet, activity_state, leases, tasks = runtime_quiescent(active_root)
         if not quiet:
             write_manifest(
                 backup_dir,

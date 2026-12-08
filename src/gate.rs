@@ -505,6 +505,18 @@ mod tests {
                 "RUNTIME_SESSION_WORKTREE_MISMATCH",
             ),
             (
+                MockRuntime::missing_ownership_session_ref(),
+                "RUNTIME_OWNERSHIP_SESSION_REFERENCE_MISSING",
+            ),
+            (
+                MockRuntime::ownership_revision_mismatch(),
+                "RUNTIME_OWNERSHIP_REVISION_MISMATCH",
+            ),
+            (
+                MockRuntime::ownership_policy_mismatch(),
+                "RUNTIME_OWNERSHIP_POLICY_MISMATCH",
+            ),
+            (
                 MockRuntime::conformance_fingerprint_mismatch(),
                 "RUNTIME_CONFORMANCE_POLICY_MISMATCH",
             ),
