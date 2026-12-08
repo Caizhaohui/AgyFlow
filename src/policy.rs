@@ -297,18 +297,18 @@ fn policy_version(doc: &str) -> Option<&'static str> {
 
 fn has_review_declaration(doc: &str) -> bool {
     // R1 checks a declaration only. Runtime evidence is a separate gate.
-    let Some((_, review)) = doc.split_once("\n## Independent Review\n") else {
+    let mut lines = doc.lines().skip(1).filter(|line| !line.trim().is_empty());
+    if lines.next() != Some("## Independent Review") {
         return false;
-    };
-    let section = review.split("\n## ").next().unwrap_or_default();
+    }
     [
         "- Reviewers must use an independent session.",
         "- Reviewers must not have participated in implementation.",
         "- Review evidence must bind to the Git revision.",
         "- Material changes require review of the new Git revision.",
     ]
-    .iter()
-    .all(|required| section.lines().any(|line| line == *required))
+    .into_iter()
+    .all(|required| lines.next() == Some(required))
 }
 
 fn digest(docs: [&str; 4]) -> String {

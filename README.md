@@ -14,7 +14,7 @@ agy-collab resume --dry-run
 
 无参入口打印状态和可用的检查命令。项目初始化将元数据写入当前工作树根目录的 `.agycollab/project.toml`，在非 Git 目录则写入当前规范化目录下。同一仓库的 Worktree 共享项目 ID，各自保存工作目录。移动存储路径后需重新核对 AgyCollab 元数据和 Runtime 的项目绑定。
 
-全局配置采用绝对 `$XDG_CONFIG_HOME/agy-collab/config.toml`，或 `~/.config/agy-collab/config.toml`。默认读取本机发现的 `~/.config/ai-collaboration-v4`。CLI 默认从绝对 PATH 项查找，用户可使用全局配置覆盖。项目元数据仅支持身份和局部测试/HPC 声明。参见 [配置示例](config/agycollab.example.toml)。
+全局配置采用绝对 `$XDG_CONFIG_HOME/agy-collab/config.toml`，或 `~/.config/agy-collab/config.toml`。默认读取本机发现的 `~/.config/ai-collaboration-v4`。CLI 默认查找常见用户与系统安装目录。其他安装目录可通过全局配置的绝对可执行路径显式绑定。项目元数据仅支持身份和局部测试/HPC 声明。参见 [配置示例](config/agycollab.example.toml)。
 
 `status` 的正常输出返回 0，启动就绪度由摘要字段表示。策略或诊断有已确认失败时返回 2。当前 `start` 和 `resume`（含 dry-run）返回 2。dry-run 的 `verified_launch_arguments` 是空列表，Runtime 尚无已验证的原子会话绑定与所有权接口。只读状态接口未验证的字段显示 `UNVERIFIED`。
 

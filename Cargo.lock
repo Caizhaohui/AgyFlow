@@ -7,6 +7,7 @@ name = "agy-collab"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "rustix",
  "serde",
  "serde-saphyr",
  "serde_json",

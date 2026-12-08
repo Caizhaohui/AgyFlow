@@ -163,8 +163,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
             .map(|(tool, path)| {
                 probe::inspect(
                     tool,
-                    probe::resolve(tool, path.as_deref(), &project.root),
-                    &config.home,
+                    probe::resolve(tool, path.as_deref(), &project.root, &config.home),
                 )
             });
             let fail = policy.validation != "PASS"
@@ -200,6 +199,7 @@ fn launch(
         Tool::Antigravity,
         config.cli.agy.as_deref(),
         &status.project.root,
+        &config.home,
     );
     let mut blockers = vec![
         status.policy.runtime.blocked_reason,

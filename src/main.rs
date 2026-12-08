@@ -3,6 +3,7 @@ mod config;
 mod policy;
 mod probe;
 mod project;
+mod project_metadata;
 mod runtime;
 
 use std::process::ExitCode;

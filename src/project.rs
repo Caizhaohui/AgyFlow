@@ -1,14 +1,11 @@
 use std::{
-    env, fs,
-    io::{self, Write},
+    env, fs, io,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
-
-use crate::config::read_text;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,25 +29,6 @@ pub struct Project {
     pub root: PathBuf,
     pub git_common_dir: Option<PathBuf>,
     pub revision: Option<String>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Metadata {
-    schema: u32,
-    project_id: String,
-    worktree: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    validation: Option<Validation>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Validation {
-    #[serde(default)]
-    test_commands: Vec<Vec<String>>,
-    #[serde(default)]
-    requires_hpc: bool,
 }
 
 impl Project {
@@ -138,80 +116,21 @@ impl Project {
             revision,
         }
     }
-
-    fn directory(&self) -> PathBuf {
-        self.root.join(".agycollab")
-    }
-
-    pub fn configured(&self) -> Result<bool, Error> {
-        let dir = self.directory();
-        match fs::symlink_metadata(&dir) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            _ => return Err(Error::Path),
-        }
-        let path = dir.join("project.toml");
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_file() => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            _ => return Err(Error::Path),
-        }
-        let text = read_text(&path).map_err(|_| Error::Config)?;
-        let metadata: Metadata = toml::from_str(&text).map_err(|_| Error::Config)?;
-        if metadata.schema != 1 || metadata.project_id != self.id || metadata.worktree != self.root
-        {
-            return Err(Error::Config);
-        }
-        Ok(true)
-    }
-
-    pub fn init(&self) -> Result<bool, Error> {
-        if self.configured()? {
-            return Ok(false);
-        }
-        let dir = self.directory();
-        if let Err(error) = fs::create_dir(&dir)
-            && error.kind() != io::ErrorKind::AlreadyExists
-        {
-            return Err(Error::Write);
-        }
-        if self.configured()? {
-            return Ok(false);
-        }
-        let text = toml::to_string(&Metadata {
-            schema: 1,
-            project_id: self.id.clone(),
-            worktree: self.root.clone(),
-            validation: None,
-        })
-        .map_err(|_| Error::Config)?;
-        let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|_| Error::Write)?;
-        file.write_all(text.as_bytes())
-            .and_then(|()| file.as_file().sync_all())
-            .map_err(|_| Error::Write)?;
-        match file.persist_noclobber(dir.join("project.toml")) {
-            Ok(_) => Ok(true),
-            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-                if self.configured()? {
-                    Ok(false)
-                } else {
-                    Err(Error::Write)
-                }
-            }
-            Err(_) => Err(Error::Write),
-        }
-    }
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Output, Error> {
-    let path = env::var_os("PATH").ok_or(Error::Git)?;
-    let path = env::join_paths(
-        env::split_paths(&path).filter(|dir| dir.is_absolute() && !dir.starts_with(root)),
-    )
-    .map_err(|_| Error::Git)?;
-    Command::new("git")
+    let binary = [
+        "/usr/bin/git",
+        "/bin/git",
+        "/usr/local/bin/git",
+        "/opt/homebrew/bin/git",
+    ]
+    .into_iter()
+    .find_map(|path| fs::canonicalize(path).ok().filter(|exe| exe.is_file()))
+    .ok_or(Error::Git)?;
+    Command::new(binary)
         .env_clear()
-        .env("PATH", path)
+        .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .current_dir(root)

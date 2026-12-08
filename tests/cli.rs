@@ -218,6 +218,7 @@ fn registry_effort_policy_version_and_independence_are_required()
     for wrong in [
         POLICY.replace("V4.2", "V4.1"),
         POLICY.replace("independent session", "shared session"),
+        POLICY.replace("- Reviewers must use", "```text\n- Reviewers must use") + "```\n",
     ] {
         fs::write(&policy, wrong)?;
         assert_eq!(f.policy()?.0.status.code(), Some(2));
@@ -432,5 +433,85 @@ fn linked_worktrees_share_project_id_but_metadata_stays_local()
         f.cli(&worktree, &["status", "--json"])?.status.code(),
         Some(2)
     );
+    Ok(())
+}
+
+#[test]
+fn antigravity_help_on_stderr_and_changelog_on_stdout() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let exe = f.temp.path().join("agy");
+    fs::write(
+        &exe,
+        "#!/bin/sh\ncase \"$1\" in\n --help) echo '--model --effort --agent --conversation --sandbox models plugin changelog' >&2;;\n changelog) printf '1.5.25:\\nRelease notes\\n';;\n *) exit 11;;\nesac\n",
+    )?;
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
+    f.global(&format!("schema = 1\n[cli]\nagy = '{}'\n", exe.display()))?;
+    let output = f.run(&["doctor", "--json"])?;
+    let data: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(data["cli"][0]["state"], "UNVERIFIED");
+    assert_eq!(data["cli"][0]["version"], "1.5.25");
+    assert_eq!(data["cli"][0]["version_evidence"], "CHANGELOG_FIRST_ENTRY");
+    assert_eq!(data["launch"], "BLOCKED");
+    Ok(())
+}
+
+#[test]
+fn status_cannot_execute_git_from_project_path_or_external_symlink()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let inner = f.project.join("src");
+    let rogue = f.project.join("git");
+    let alias = f.temp.path().join("external-bin");
+    let marker = f.temp.path().join("git-was-executed");
+    fs::create_dir(&inner)?;
+    fs::create_dir(&alias)?;
+    fs::write(
+        &rogue,
+        format!("#!/bin/sh\ntouch '{}'\nexit 2\n", marker.display()),
+    )?;
+    fs::set_permissions(&rogue, fs::Permissions::from_mode(0o700))?;
+    symlink(&rogue, alias.join("git"))?;
+    for path in [&f.project, &alias] {
+        let output = Command::new(env!("CARGO_BIN_EXE_agy-collab"))
+            .env_clear()
+            .env("HOME", f.temp.path().join("home"))
+            .env("XDG_CONFIG_HOME", &f.xdg)
+            .env(
+                "PATH",
+                std::env::join_paths([path.as_path(), Path::new("/usr/bin")])?,
+            )
+            .current_dir(&inner)
+            .args(["status", "--json"])
+            .output()?;
+        assert!(output.status.success());
+        assert!(!marker.exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn doctor_contains_probe_writes_and_reaps_its_process_group()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let exe = f.temp.path().join("opencode");
+    let marker = f.temp.path().join("probe-descendant-was-alive");
+    fs::write(
+        &exe,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n --help) touch \"$HOME/probe-write\"; (sleep 1; touch '{}') & echo '--version models session run';;\n --version) printf 'opencode v2.4.4\\n';;\n *) exit 11;;\nesac\n",
+            marker.display(),
+        ),
+    )?;
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
+    f.global(&format!(
+        "schema = 1\n[cli]\nopencode = '{}'\n",
+        exe.display()
+    ))?;
+    let output = f.run(&["doctor", "--json"])?;
+    let body: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(body["cli"][1]["state"], "PASS");
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    assert!(!marker.exists());
+    assert!(!f.temp.path().join("home/probe-write").exists());
     Ok(())
 }

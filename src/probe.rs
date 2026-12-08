@@ -1,6 +1,7 @@
 use std::{
-    env, fs,
+    fs,
     io::Read,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
@@ -8,7 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use serde::Serialize;
+
+#[derive(Clone, Copy)]
+enum Stream {
+    Stdout,
+    Stderr,
+}
 
 #[derive(Clone, Copy)]
 pub enum Tool {
@@ -37,7 +45,12 @@ pub struct Probe {
     pub detail: &'static str,
 }
 
-pub fn resolve(tool: Tool, explicit: Option<&Path>, project: &Path) -> Option<PathBuf> {
+pub fn resolve(
+    tool: Tool,
+    explicit: Option<&Path>,
+    project: &Path,
+    home: &Path,
+) -> Option<PathBuf> {
     let valid = |path: &Path| {
         let canonical = fs::canonicalize(path).ok()?;
         (!path.starts_with(project) && !canonical.starts_with(project) && is_executable(&canonical))
@@ -46,11 +59,15 @@ pub fn resolve(tool: Tool, explicit: Option<&Path>, project: &Path) -> Option<Pa
     if let Some(path) = explicit {
         return valid(path);
     }
-    env::var_os("PATH").and_then(|path| {
-        env::split_paths(&path)
-            .filter(|dir| dir.is_absolute())
-            .find_map(|dir| valid(&dir.join(tool.name())))
-    })
+    [
+        home.join(".local/bin"),
+        home.join(".opencode/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+    ]
+    .iter()
+    .find_map(|dir| valid(&dir.join(tool.name())))
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -66,7 +83,7 @@ fn is_executable(path: &Path) -> bool {
     metadata.is_file()
 }
 
-pub fn inspect(tool: Tool, exe: Option<PathBuf>, home: &Path) -> Probe {
+pub fn inspect(tool: Tool, exe: Option<PathBuf>) -> Probe {
     let mut report = Probe {
         cli: tool.name(),
         executable: exe,
@@ -78,7 +95,16 @@ pub fn inspect(tool: Tool, exe: Option<PathBuf>, home: &Path) -> Probe {
     let Some(exe) = &report.executable else {
         return report;
     };
-    let Some(help) = capture(exe, &["--help"], home) else {
+    // OpenCode creates cache and log directories even for metadata commands.
+    let Ok(home) = tempfile::tempdir_in("/tmp") else {
+        report.detail = "Unable to create isolated probe directory";
+        return report;
+    };
+    let help_stream = match tool {
+        Tool::Antigravity => Stream::Stderr,
+        Tool::OpenCode | Tool::Codex => Stream::Stdout,
+    };
+    let Some(help) = capture(exe, &["--help"], home.path(), help_stream) else {
         report.detail = "Help probe failed, timed out, or exceeded output limit";
         return report;
     };
@@ -101,13 +127,14 @@ pub fn inspect(tool: Tool, exe: Option<PathBuf>, home: &Path) -> Probe {
     }
     if matches!(tool, Tool::Antigravity) {
         if has_word(&help, "changelog") {
-            report.version = capture(exe, &["changelog"], home).and_then(|output| {
-                output
-                    .lines()
-                    .next()?
-                    .strip_suffix(':')
-                    .and_then(version_number)
-            });
+            report.version =
+                capture(exe, &["changelog"], home.path(), Stream::Stdout).and_then(|output| {
+                    output
+                        .lines()
+                        .next()?
+                        .strip_suffix(':')
+                        .and_then(version_number)
+                });
             if report.version.is_some() {
                 report.version_evidence = "CHANGELOG_FIRST_ENTRY";
             }
@@ -118,7 +145,7 @@ pub fn inspect(tool: Tool, exe: Option<PathBuf>, home: &Path) -> Probe {
         return report;
     }
 
-    let version = capture(exe, &["--version"], home).and_then(|output| {
+    let version = capture(exe, &["--version"], home.path(), Stream::Stdout).and_then(|output| {
         let value = output.trim();
         match tool {
             Tool::Antigravity => None,
@@ -165,58 +192,71 @@ fn version_number(value: &str) -> Option<String> {
     (numeric_triplet && value.len() <= 24).then(|| value.to_owned())
 }
 
-fn capture(exe: &Path, args: &[&str], home: &Path) -> Option<String> {
+fn capture(exe: &Path, args: &[&str], home: &Path, stream: Stream) -> Option<String> {
     const MAX_BYTES: u64 = 2 * 1024 * 1024;
     const TIMEOUT: Duration = Duration::from_secs(4);
+    let (stdout, stderr) = match stream {
+        Stream::Stdout => (Stdio::piped(), Stdio::null()),
+        Stream::Stderr => (Stdio::null(), Stdio::piped()),
+    };
     let mut child = Command::new(exe)
         .args(args)
-        .current_dir(std::path::MAIN_SEPARATOR_STR)
+        .current_dir(home)
         .env_clear()
         .env("HOME", home)
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
+        .process_group(0)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(stdout)
+        .stderr(stderr)
         .spawn()
         .ok()?;
-    let Some(stdout) = child.stdout.take() else {
+    let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) else {
         let _ = child.kill();
         let _ = child.wait();
         return None;
     };
+    let pipe: Option<Box<dyn Read + Send>> = match stream {
+        Stream::Stdout => child.stdout.take().map(|pipe| Box::new(pipe) as _),
+        Stream::Stderr => child.stderr.take().map(|pipe| Box::new(pipe) as _),
+    };
     let start = Instant::now();
     let (sender, receiver) = mpsc::sync_channel(1);
     let reader = thread::Builder::new().spawn(move || {
-        let mut data = Vec::new();
-        let result = stdout
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut data)
-            .ok()
-            .filter(|len| *len as u64 <= MAX_BYTES)
-            .and_then(|_| String::from_utf8(data).ok());
+        let result = pipe.and_then(|pipe| {
+            let mut data = Vec::new();
+            pipe.take(MAX_BYTES + 1)
+                .read_to_end(&mut data)
+                .ok()
+                .filter(|len| *len as u64 <= MAX_BYTES)
+                .and_then(|_| String::from_utf8(data).ok())
+        });
         let _ = sender.send(result);
     });
-    if reader.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
-        return None;
+    let finished = reader.is_ok() && wait_without_reaping(pid, start, TIMEOUT);
+    // The group leader is still our unreaped child, so its PID cannot be reused.
+    let _ = kill_process_group(pid, Signal::KILL);
+    let status = child.wait().ok()?;
+    if finished && status.success() {
+        receiver
+            .recv_timeout(TIMEOUT.saturating_sub(start.elapsed()))
+            .ok()
+            .flatten()
+    } else {
+        None
     }
+}
+
+fn wait_without_reaping(pid: Pid, start: Instant, timeout: Duration) -> bool {
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => {
-                return receiver
-                    .recv_timeout(TIMEOUT.saturating_sub(start.elapsed()))
-                    .ok()
-                    .flatten();
+        match waitid(WaitId::Pid(pid), options) {
+            Ok(Some(_)) => return true,
+            Ok(None) | Err(rustix::io::Errno::INTR) if start.elapsed() < timeout => {
+                thread::sleep(Duration::from_millis(10));
             }
-            Ok(Some(_)) => return None,
-            Ok(None) if start.elapsed() < TIMEOUT => thread::sleep(Duration::from_millis(10)),
-            Ok(None) | Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+            Ok(None) | Err(_) => return false,
         }
     }
 }

@@ -105,15 +105,19 @@ impl Config {
 }
 
 pub fn read_text(path: &Path) -> io::Result<String> {
+    use rustix::fs::{Mode, OFlags, open};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    read_file(fs::File::from(open(path, flags, Mode::empty())?))
+}
+
+pub fn read_file(file: fs::File) -> io::Result<String> {
     const MAX_BYTES: u64 = 1024 * 1024;
-    let metadata = path.symlink_metadata()?;
+    let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid file"));
     }
     let mut text = String::new();
-    fs::File::open(path)?
-        .take(MAX_BYTES + 1)
-        .read_to_string(&mut text)?;
+    file.take(MAX_BYTES + 1).read_to_string(&mut text)?;
     if text.len() as u64 > MAX_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
     }

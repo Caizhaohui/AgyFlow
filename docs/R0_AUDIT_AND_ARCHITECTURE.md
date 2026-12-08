@@ -9,7 +9,7 @@
 | 能力 | Antigravity | OpenCode | Codex |
 |---|---|---|---|
 | 安装路径 | `~/.local/bin/agy` | `~/.opencode/bin/opencode` | `~/.local/bin/codex` |
-| 版本证据 | 本地 `changelog` 首项 1.5.25，帮助未公布独立版本参数，精确二进制版本 UNVERIFIED | `--version` 为 v2.4.4 | `--version` 为 codex-cli 0.172.0 |
+| 版本证据 | 本地 `changelog` 首项从审计时的 1.5.25 变为后续复核的 1.5.26。帮助未公布独立版本参数，精确二进制版本 UNVERIFIED | `--version` 为 v2.4.4 | `--version` 为 codex-cli 0.172.0 |
 | 模型目录 | `models` 列出 `gemini-4-hydrogen-medium`、`gemini-4-neon-high` | `models` 列出 `zhipuai-coding-plan/glm-5.4`、`zhipuai-coding-plan/glm-5.3-flash`、`google/gemini-4-hydrogen`、`deepseek/deepseek-flash` | `debug models --bundled` 列出 `gpt-6.2-sol` 与 `gpt-6.2-astra`，二者均声明 high |
 | 选择与推理 | `--model`、`--effort` 的帮助已确认，模型与 effort 同时应用尚未实测 | `run --model provider/model#variant`，具体变体 UNVERIFIED | `--model` 与 `-c`，实际运行 high UNVERIFIED |
 | 原生与无头 | 原生入口及 `--print`；print 支持 JSON、stream-json，NDJSON 输入须配合 stream-json 输出 | 原生入口，`run --format json`；流式输入 UNVERIFIED | 原生入口，`exec --json`；流式输入 UNVERIFIED |
