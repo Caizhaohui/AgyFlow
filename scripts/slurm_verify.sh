@@ -80,6 +80,23 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         env=environment,
         check=True,
     )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=AgyFlow Fixture",
+            "-c",
+            "user.email=agyflow-fixture@example.invalid",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+        cwd=project,
+        env=environment,
+        check=True,
+    )
 
     def run(*arguments, expected=0):
         result = subprocess.run(
@@ -123,9 +140,22 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
     )
 
     gate_result = run("gate", "--json", expected=2)
+    gate_json = json.loads(gate_result.stdout)
+    check(gate_json["decision"] == "DENY", "gate did not fail closed")
+    blockers = set(gate_json["blockers"])
+    expected_runtime_blockers = {
+        "RUNTIME_PROJECT_UNVERIFIED",
+        "RUNTIME_OWNERSHIP_UNVERIFIED",
+        "RUNTIME_SESSION_UNVERIFIED",
+        "RUNTIME_CONFORMANCE_UNVERIFIED",
+    }
     check(
-        json.loads(gate_result.stdout)["decision"] == "DENY",
-        "gate did not fail closed",
+        expected_runtime_blockers.issubset(blockers),
+        "gate denial did not include all missing Runtime contract blockers",
+    )
+    check(
+        "PROJECT_REVISION_UNAVAILABLE" not in blockers,
+        "fixture Git revision is unavailable",
     )
     for command in ("start", "resume"):
         launch = run(command, "--dry-run", expected=2)

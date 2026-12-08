@@ -128,6 +128,22 @@ impl Fixture {
         fs::write(self.xdg.join("agyflow/config.toml"), text)
     }
 
+    fn init_git(&self) -> io::Result<()> {
+        let output = Command::new("git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(&self.project)
+            .args(["init", "--quiet"])
+            .output()?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "unable to initialize isolated Git fixture",
+            ))
+        }
+    }
+
     fn cli(&self, cwd: &Path, args: &[&str]) -> io::Result<Output> {
         Command::new(env!("CARGO_BIN_EXE_agyflow"))
             .env_clear()
@@ -362,6 +378,7 @@ fn doctor_uses_literal_probe_arguments_and_sanitizes_failed_output()
 fn init_is_idempotent_and_project_configuration_cannot_override_policy()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
+    f.init_git()?;
     assert!(f.run(&["init"])?.status.success());
     let config = f.project.join(".agyflow/project.toml");
     let before = fs::read_to_string(&config)?;
@@ -384,6 +401,7 @@ fn init_is_idempotent_and_project_configuration_cannot_override_policy()
 fn legacy_project_metadata_is_read_and_migrated_with_validation()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
+    f.init_git()?;
     assert!(f.run(&["init"])?.status.success());
     let current = f.project.join(".agyflow");
     let legacy = f.project.join(".agycollab");
