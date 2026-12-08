@@ -9,7 +9,7 @@ mod project_metadata;
 mod runtime;
 mod runtime_adapter;
 
-use std::{ffi::OsStr, process::ExitCode};
+use std::{ffi::OsStr, io::Write, process::ExitCode};
 
 use clap::Parser;
 
@@ -36,7 +36,12 @@ fn main() -> ExitCode {
                     "error": "invalid command line"
                 });
                 println!("{value}");
-            } else if error.print().is_err() {
+            } else if error.print().is_err()
+                || (matches!(
+                    error.kind(),
+                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+                ) && std::io::stdout().flush().is_err())
+            {
                 return ExitCode::from(2);
             }
             return ExitCode::from(exit_code);
