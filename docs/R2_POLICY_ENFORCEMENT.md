@@ -156,4 +156,4 @@ R2 第一次独立审查由 Codex GPT-6.2 Sol HIGH 在独立只读会话执行�
 - `--policy-dir` 跟随目录符号链接，门禁回显未校验输入；
 - 迁移历史首个指纹错误，活动策略仍含 `CANDIDATE_NOT_DEPLOYED`。
 
-修正后的 run 记录在 [R2 独立审查](AGYCOLLAB_R2_INDEPENDENT_REVIEW.md)。第二次审查结果以该文件为准。
+最终 Codex GPT-6.2 Sol HIGH 第十轮结论为 `PASS_WITH_LIMITATIONS`，绑定 code `e28733a` 与 docs `b613b61`。剩余限制为 OMA writer TOCTOU、真实 Runtime 静默与独立 scheduler accounting，均为 `UNVERIFIED`。详见 [R2 独立审查](AGYCOLLAB_R2_INDEPENDENT_REVIEW.md)。

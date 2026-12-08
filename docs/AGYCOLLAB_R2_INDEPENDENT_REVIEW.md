@@ -1,5 +1,7 @@
 # AgyCollab R2 独立审查
 
+**最终结论：`PASS_WITH_LIMITATIONS`**。Codex GPT-6.2 Sol HIGH 第十轮独立只读审查，绑定 code/candidate `e28733a128385e4b453a122de8af45baf6a70225` 与 docs `b613b611c39787622ebfd8ef6e8d9e968302c0fd`。无新增 finding。剩余限制：OMA writer TOCTOU、真实 Runtime 静默、独立 scheduler accounting，均为 `UNVERIFIED`。
+
 ## 审查元数据
 
 | 项目 | 值 |
@@ -499,4 +501,55 @@ Both eighth-pass fixes work for the reported cases. The staging change introduce
 ### Review limits
 
 **UNVERIFIED:** OMA-writer TOCTOU, live Runtime quiescence, independent scheduler accounting.
+```
+
+## 第十轮流（最终）
+
+| 项目 | 值 |
+|---|---|
+| 第十轮审查 docs revision | `b613b611c39787622ebfd8ef6e8d9e968302c0fd` |
+| 第十轮审查 code/candidate revision | `e28733a128385e4b453a122de8af45baf6a70225` |
+| 第十轮结论 | `PASS_WITH_LIMITATIONS` |
+| 第十轮原始输出 SHA-256 | `cfbd2753c54eb41928aaf2eaf87f4cfa63a3733a5fd0730a2e4deebd8b8f2845` |
+
+第十轮确认：
+
+- `Nested-key staging`：PASS（只匹配顶层键，嵌套 `monitoring.activated_at_local` 保持不变；历史记录中已验证 apply 成功）。
+- `Validation evidence table`：PASS（3 列表头、分隔符与 15 行数据）。
+- `Rust/CLI regression`：PASS（Rust/tests/Cargo/config/policy 与第九轮相同；`policy` 4.2/PASS，`gate` DENY + 4 个 Runtime 阻断，`contract` v1 UNIMPLEMENTED，launcher BLOCKED）。
+- `Slurm evidence`：PASS（job 3504329，revision e28733a，10 单元 + 16 集成测试，release，binary SHA-256 e2650518...）。
+- 无新增 finding。
+
+剩余 `UNVERIFIED`：
+
+- OMA writer TOCTOU 保护。
+- 真实 Runtime 静默。
+- 独立 scheduler accounting。
+- 嵌套键 staging/apply 的独立执行（第十轮使用源码检查与历史记录）。
+
+## 第十轮审查器原始输出
+
+```text
+**Verdict: PASS_WITH_LIMITATIONS.** The committed staging fix resolves the ninth-pass Low finding by source inspection. No new findings in the requested scope.
+
+### Reviewed revisions and evidence
+
+- Docs `b613b611c39787622ebfd8ef6e8d9e968302c0fd`
+- Code and candidate `e28733a128385e4b453a122de8af45baf6a70225`
+- Ninth-pass comparison docs `dd12a3a3308a75221a2c6d0aa54b0ddf05114096` and code `7f6cebd5d5c968af22a2a1196e0ec32d5da3732c`
+- R1 baseline `63335c121822d5e0df423358cd57498487a26250`
+
+### Checks and results
+
+| Item | Result | Evidence |
+|---|---|---|
+| 1. Nested-key staging | PASS by source inspection. | `key()` rejects lines with leading whitespace before matching. The staging loop rewrites the existing top-level `activated_at_local` in place and copies `monitoring.activated_at_local` with its indentation and value intact. |
+| 2. Validation evidence table | PASS. | 3 header cells, 3 separator cells, 3 cells in each of 15 data rows; accounting note after the rows. |
+| 3. Rust and CLI regression | PASS. | Git diff from `7f6cebd` to `e28733a` empty for Rust/tests/Cargo/config/policy. `policy` 4.2/PASS; `gate` DENY with four blockers; `contract` v1 UNIMPLEMENTED; launcher BLOCKED. |
+| 4. Slurm evidence | PASS for the local record. | Job 3504329 records revision, 10 unit + 16 integration tests, release completion, and matching binary hash. |
+
+### Limitations
+
+- **UNVERIFIED:** Independent execution of the nested-key staging and apply case.
+- **UNVERIFIED:** OMA-writer TOCTOU protection, live Runtime quiescence, and independent scheduler accounting.
 ```
