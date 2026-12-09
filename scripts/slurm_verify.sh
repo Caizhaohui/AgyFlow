@@ -23,14 +23,10 @@ rustc --version
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-AGYFLOW_RELEASE_BINARY="$(
+CARGO_TARGET_ROOT="$(
 python3 - <<'PY'
 import json
-import os
-import pathlib
 import subprocess
-import sys
-import uuid
 
 metadata = json.loads(
     subprocess.check_output(
@@ -38,10 +34,37 @@ metadata = json.loads(
         text=True,
     )
 )
-release_target_directory = (
-    pathlib.Path(metadata["target_directory"])
-    / f"agyflow-slurm-release-{uuid.uuid4().hex}"
-)
+print(metadata["target_directory"])
+PY
+)"
+mkdir -p -- "$CARGO_TARGET_ROOT"
+AGYFLOW_PRIVATE_TARGET_DIR="$(
+    mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-release.XXXXXX"
+)"
+cleanup_private_target() {
+    case "$AGYFLOW_PRIVATE_TARGET_DIR" in
+        "$CARGO_TARGET_ROOT"/agyflow-slurm-release.*)
+            rm -rf -- "$AGYFLOW_PRIVATE_TARGET_DIR"
+            ;;
+        *)
+            printf '%s\n' "Refusing to remove unexpected private target path" >&2
+            return 1
+            ;;
+    esac
+}
+trap cleanup_private_target EXIT
+export AGYFLOW_PRIVATE_TARGET_DIR
+AGYFLOW_RELEASE_BINARY="$(
+python3 - <<'PY'
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+release_target_directory = pathlib.Path(
+    os.environ["AGYFLOW_PRIVATE_TARGET_DIR"]
+).resolve(strict=True)
 build_environment = os.environ.copy()
 build_environment["CARGO_TARGET_DIR"] = str(release_target_directory)
 build = subprocess.Popen(
@@ -329,5 +352,28 @@ with executable_temporary_directory() as temporary:
         not agy_invocations.exists(),
         "isolated Antigravity stub was unexpectedly executed",
     )
+
+    published_binary = repo / "target/release/agyflow"
+    published_binary.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".agyflow-verified-", dir=published_binary.parent
+    )
+    temporary_binary = pathlib.Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as destination, binary.open("rb") as source:
+            shutil.copyfileobj(source, destination)
+            os.fchmod(destination.fileno(), binary.stat().st_mode & 0o777)
+            destination.flush()
+            os.fsync(destination.fileno())
+        os.replace(temporary_binary, published_binary)
+        directory_fd = os.open(published_binary.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if temporary_binary.exists():
+            temporary_binary.unlink()
+    print(f"published_verified_binary={published_binary}")
 PY
-sha256sum "$AGYFLOW_RELEASE_BINARY"
+sha256sum "$AGYFLOW_RELEASE_BINARY" "$PWD/target/release/agyflow"
