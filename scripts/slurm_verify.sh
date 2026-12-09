@@ -38,6 +38,7 @@ print(metadata["target_directory"])
 PY
 )"
 mkdir -p -- "$CARGO_TARGET_ROOT"
+export CARGO_TARGET_ROOT
 AGYFLOW_PRIVATE_TARGET_DIR="$(
     mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-release.XXXXXX"
 )"
@@ -94,7 +95,7 @@ if binary is None:
     raise SystemExit("Cargo did not report the agyflow release executable")
 binary = pathlib.Path(binary).resolve(strict=True)
 try:
-    binary.relative_to(release_target_directory.resolve())
+    binary_relative_path = binary.relative_to(release_target_directory)
 except ValueError:
     raise SystemExit("release executable is outside the job-private target directory")
 print(binary)
@@ -116,6 +117,13 @@ import tomllib
 
 repo = pathlib.Path.cwd()
 binary = pathlib.Path(os.environ["AGYFLOW_RELEASE_BINARY"]).resolve(strict=True)
+private_target_directory = pathlib.Path(
+    os.environ["AGYFLOW_PRIVATE_TARGET_DIR"]
+).resolve(strict=True)
+try:
+    binary_relative_path = binary.relative_to(private_target_directory)
+except ValueError:
+    raise SystemExit("release executable is outside the job-private target directory")
 source_policy = repo / "policy/v4.2-candidate"
 
 def check(condition, message):
@@ -353,7 +361,10 @@ with executable_temporary_directory() as temporary:
         "isolated Antigravity stub was unexpectedly executed",
     )
 
-    published_binary = repo / "target/release/agyflow"
+    cargo_target_root = pathlib.Path(os.environ["CARGO_TARGET_ROOT"]).resolve(
+        strict=True
+    )
+    published_binary = cargo_target_root / binary_relative_path
     published_binary.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=".agyflow-verified-", dir=published_binary.parent
@@ -376,4 +387,4 @@ with executable_temporary_directory() as temporary:
             temporary_binary.unlink()
     print(f"published_verified_binary={published_binary}")
 PY
-sha256sum "$AGYFLOW_RELEASE_BINARY" "$PWD/target/release/agyflow"
+sha256sum "$AGYFLOW_RELEASE_BINARY"
