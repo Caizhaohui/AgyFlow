@@ -62,7 +62,8 @@ if command -v rustup > /dev/null 2>&1; then
 fi
 AGYFLOW_CARGO_PATH=""
 for tool in cargo rustup rustc cc gcc c++ g++ clang clang++ ar ld; do
-    if TOOL_DIR="$(dirname -- "$(command -v "$tool")")"; then
+    if tool_path="$(command -v "$tool")"; then
+        TOOL_DIR="$(dirname -- "$tool_path")"
         if [[ "$TOOL_DIR" != /* ]]; then
             TOOL_DIR="$REPO_ROOT/$TOOL_DIR"
         fi
