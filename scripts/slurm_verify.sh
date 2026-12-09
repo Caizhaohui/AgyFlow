@@ -39,6 +39,8 @@ PY
 )"
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
+AGYFLOW_VERIFICATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+export AGYFLOW_VERIFICATION_ID
 AGYFLOW_PRIVATE_TARGET_DIR="$(
     mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-release.XXXXXX"
 )"
@@ -104,6 +106,7 @@ PY
 export AGYFLOW_RELEASE_BINARY
 PYTHONOPTIMIZE=1 python3 - <<'PY'
 import errno
+import hashlib
 import json
 import os
 import pathlib
@@ -364,27 +367,46 @@ with executable_temporary_directory() as temporary:
     cargo_target_root = pathlib.Path(os.environ["CARGO_TARGET_ROOT"]).resolve(
         strict=True
     )
-    published_binary = cargo_target_root / binary_relative_path
-    published_binary.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=".agyflow-verified-", dir=published_binary.parent
+    artifact_root = (
+        cargo_target_root
+        / f"agyflow-verified-{os.environ['AGYFLOW_VERIFICATION_ID']}"
     )
-    temporary_binary = pathlib.Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "wb") as destination, binary.open("rb") as source:
-            shutil.copyfileobj(source, destination)
-            os.fchmod(destination.fileno(), binary.stat().st_mode & 0o777)
-            destination.flush()
-            os.fsync(destination.fileno())
-        os.replace(temporary_binary, published_binary)
-        directory_fd = os.open(published_binary.parent, os.O_RDONLY | os.O_DIRECTORY)
+    artifact_root.mkdir()
+    published_binary = artifact_root / binary_relative_path
+    release_alias = cargo_target_root / binary_relative_path
+
+    def atomic_publish(source, destination):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=".agyflow-verified-", dir=destination.parent
+        )
+        temporary_binary = pathlib.Path(temporary_name)
         try:
-            os.fsync(directory_fd)
+            with os.fdopen(descriptor, "wb") as output, source.open("rb") as input_file:
+                shutil.copyfileobj(input_file, output)
+                os.fchmod(output.fileno(), source.stat().st_mode & 0o777)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary_binary, destination)
+            directory_fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
         finally:
-            os.close(directory_fd)
-    finally:
-        if temporary_binary.exists():
-            temporary_binary.unlink()
+            if temporary_binary.exists():
+                temporary_binary.unlink()
+
+    atomic_publish(binary, published_binary)
+    atomic_publish(binary, release_alias)
+    private_digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    published_digest = hashlib.sha256(published_binary.read_bytes()).hexdigest()
+    check(
+        private_digest == published_digest,
+        "job-specific published artifact differs from the smoke-tested binary",
+    )
     print(f"published_verified_binary={published_binary}")
+    print(f"release_alias={release_alias} (convenience only)")
+    print(f"published_verified_sha256={published_digest}")
 PY
 sha256sum "$AGYFLOW_RELEASE_BINARY"
