@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::{
-    fs, io,
+    env, fs, io,
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -188,11 +188,16 @@ impl Fixture {
 }
 
 fn isolated_tempdir() -> io::Result<TempDir> {
-    for parent in [Path::new("/tmp/opencode"), Path::new("/tmp")] {
+    let mut parents = env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect::<Vec<_>>();
+    parents.extend([PathBuf::from("/tmp/opencode"), PathBuf::from("/tmp")]);
+    for parent in parents {
         if !parent.is_dir() {
             continue;
         }
-        let Ok(temp) = tempfile::tempdir_in(parent) else {
+        let Ok(temp) = tempfile::tempdir_in(&parent) else {
             continue;
         };
         let output = Command::new("git")
