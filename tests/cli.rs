@@ -10,6 +10,13 @@ use std::{
 use serde_json::Value;
 use tempfile::TempDir;
 
+fn quoted_path(path: &Path) -> io::Result<String> {
+    let path = path
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "fixture path is not UTF-8"))?;
+    serde_json::to_string(path).map_err(io::Error::other)
+}
+
 const POLICY: &str = "# Collaboration Policy (V4.2)\n\n## Independent Review\n\n- Reviewers must use an independent session.\n- Reviewers must not have participated in implementation.\n- Review evidence must bind to the Git revision.\n- Material changes require review of the new Git revision.\n";
 const ROUTES: &str = r#"
 schema: v4.routing
@@ -76,7 +83,7 @@ impl Fixture {
             policies.join("RUNTIME_BINDING.yaml"),
             format!(
                 "schema: v4.runtime-binding\nversion: 1\nframework_id: ANTIGRAVITY_MULTI_AGENT_V4\ncontroller_policy: STRICT_ANTIGRAVITY_CONTROLLER\ndeployed_runtime_path: {}\n",
-                runtime.display()
+                quoted_path(&runtime)?
             ),
         )?;
         fs::write(policies.join("POLICY_V4.md"), POLICY)?;
@@ -416,11 +423,14 @@ fn status_keeps_missing_or_unqueryable_runtime_unknown() -> Result<(), Box<dyn s
 fn blocked_launch_does_not_execute_configured_path_or_touch_state()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
-    let marker = f.temp.path().join("started");
+    let marker = f.project.join("started");
     let exe = f.temp.path().join("agy; unexpected argument");
-    fs::write(&exe, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))?;
+    fs::write(&exe, "#!/bin/sh\ntouch started\n")?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
-    f.global(&format!("schema = 1\n[cli]\nagy = '{}'\n", exe.display()))?;
+    f.global(&format!(
+        "schema = 1\n[cli]\nagy = {}\n",
+        quoted_path(&exe)?
+    ))?;
     let before = fs::read(f.xdg.join("agyflow/config.toml"))?;
     let output = f.run(&["start", "--dry-run"])?;
     assert_eq!(output.status.code(), Some(2));
@@ -439,8 +449,8 @@ fn doctor_uses_literal_probe_arguments_and_sanitizes_failed_output()
     let f = Fixture::new()?;
     let exe = f.temp.path().join("opencode; echo unexpected");
     f.global(&format!(
-        "schema = 1\n[cli]\nopencode = '{}'\n",
-        exe.display()
+        "schema = 1\n[cli]\nopencode = {}\n",
+        quoted_path(&exe)?
     ))?;
     for (response, expected) in [
         ("printf 'opencode v2.4.4\\n'", "PASS"),
@@ -620,7 +630,10 @@ fn antigravity_help_on_stderr_and_changelog_on_stdout() -> Result<(), Box<dyn st
         "#!/bin/sh\ncase \"$1\" in\n --help) echo '--model --effort --agent --conversation --sandbox models plugin changelog' >&2;;\n changelog) printf '1.5.25:\\nRelease notes\\n';;\n *) exit 11;;\nesac\n",
     )?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
-    f.global(&format!("schema = 1\n[cli]\nagy = '{}'\n", exe.display()))?;
+    f.global(&format!(
+        "schema = 1\n[cli]\nagy = {}\n",
+        quoted_path(&exe)?
+    ))?;
     let output = f.run(&["doctor", "--json"])?;
     let data: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(data["cli"][0]["state"], "UNVERIFIED");
@@ -640,10 +653,7 @@ fn status_cannot_execute_git_from_project_path_or_external_symlink()
     let marker = f.temp.path().join("git-was-executed");
     fs::create_dir(&inner)?;
     fs::create_dir(&alias)?;
-    fs::write(
-        &rogue,
-        format!("#!/bin/sh\ntouch '{}'\nexit 2\n", marker.display()),
-    )?;
+    fs::write(&rogue, "#!/bin/sh\ntouch ../git-was-executed\nexit 2\n")?;
     fs::set_permissions(&rogue, fs::Permissions::from_mode(0o700))?;
     symlink(&rogue, alias.join("git"))?;
     for path in [&f.project, &alias] {
@@ -683,13 +693,14 @@ fn v42_candidate_package_validates_with_explicit_policy_dir()
     let binding = binding
         .lines()
         .map(|line| {
-            if line.starts_with("deployed_runtime_path:") {
-                format!("deployed_runtime_path: {}", f.runtime.display())
+            let line = if line.starts_with("deployed_runtime_path:") {
+                format!("deployed_runtime_path: {}", quoted_path(&f.runtime)?)
             } else {
                 line.to_owned()
-            }
+            };
+            Ok(line)
         })
-        .collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, io::Error>>()?
         .join("\n")
         + "\n";
     fs::write(candidate.join("RUNTIME_BINDING.yaml"), binding)?;
@@ -772,18 +783,15 @@ fn doctor_contains_probe_writes_and_reaps_its_process_group()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
     let exe = f.temp.path().join("opencode");
-    let marker = f.temp.path().join("probe-descendant-was-alive");
+    let marker = f.temp.path().join("home/probe-descendant-was-alive");
     fs::write(
         &exe,
-        format!(
-            "#!/bin/sh\ncase \"$1\" in\n --help) touch \"$HOME/probe-write\"; (sleep 1; touch '{}') & echo '--version models session run';;\n --version) printf 'opencode v2.4.4\\n';;\n *) exit 11;;\nesac\n",
-            marker.display(),
-        ),
+        "#!/bin/sh\ncase \"$1\" in\n --help) touch \"$HOME/probe-write\"; (sleep 1; touch \"$HOME/probe-descendant-was-alive\") & echo '--version models session run';;\n --version) printf 'opencode v2.4.4\\n';;\n *) exit 11;;\nesac\n",
     )?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
     f.global(&format!(
-        "schema = 1\n[cli]\nopencode = '{}'\n",
-        exe.display()
+        "schema = 1\n[cli]\nopencode = {}\n",
+        quoted_path(&exe)?
     ))?;
     let output = f.run(&["doctor", "--json"])?;
     let body: Value = serde_json::from_slice(&output.stdout)?;
