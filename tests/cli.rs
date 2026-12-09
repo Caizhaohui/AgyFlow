@@ -2,7 +2,7 @@
 
 use std::{
     env, fs, io,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -208,35 +208,36 @@ impl Fixture {
 }
 
 fn isolated_tempdir() -> io::Result<TempDir> {
-    let mut parents = env::var_os("TMPDIR")
-        .map(PathBuf::from)
-        .into_iter()
-        .collect::<Vec<_>>();
-    parents.extend([PathBuf::from("/tmp/opencode"), PathBuf::from("/tmp")]);
-    for parent in parents {
-        let Ok(parent) = fs::canonicalize(parent) else {
-            continue;
-        };
-        if !parent.is_dir() || has_git_marker(&parent) {
-            continue;
-        }
-        let Ok(temp) = tempfile::Builder::new()
-            .prefix("agyflow-fixture-'")
-            .tempdir_in(&parent)
-        else {
-            continue;
-        };
+    let parent = Path::new("/tmp");
+    let metadata = fs::symlink_metadata(parent)?;
+    if !metadata.is_dir()
+        || metadata.uid() != 0
+        || metadata.mode() & 0o7002 != 0o1002
+        || fs::canonicalize(parent)? != parent
+    {
+        return Err(io::Error::other(
+            "/tmp is not a trusted root-owned sticky temporary directory",
+        ));
+    }
+    let temp = tempfile::Builder::new()
+        .prefix("agyflow-fixture-'")
+        .tempdir_in(parent)?;
+    {
         let Ok(root) = fs::canonicalize(temp.path()) else {
-            continue;
+            return Err(io::Error::other("unable to canonicalize isolated fixture"));
         };
         if has_git_marker(&root) {
-            continue;
+            return Err(io::Error::other(
+                "isolated fixture is inside an enclosing Git worktree",
+            ));
         }
         let probe = root.join(".agyflow-exec-probe");
         if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_err()
             || fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_err()
         {
-            continue;
+            return Err(io::Error::other(
+                "unable to create isolated fixture executable probe",
+            ));
         }
         let executable = Command::new(&probe)
             .env_clear()
@@ -245,7 +246,9 @@ fn isolated_tempdir() -> io::Result<TempDir> {
             .output()
             .is_ok_and(|output| output.status.success());
         if !executable || fs::remove_file(&probe).is_err() {
-            continue;
+            return Err(io::Error::other(
+                "isolated fixture executable probe failed",
+            ));
         }
         let output = Command::new("git")
             .env_clear()

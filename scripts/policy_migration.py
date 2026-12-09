@@ -170,10 +170,12 @@ def require_executable(path: pathlib.Path) -> pathlib.Path:
     return resolved
 
 
-def validate_inputs(create_state: bool = True) -> None:
+def validate_inputs(
+    create_state: bool = True, binary: pathlib.Path | None = None
+) -> pathlib.Path:
+    selected_binary = require_executable(BIN if binary is None else binary)
     require_canonical_dir(CONFIG_DIR)
     require_canonical_dir(CANDIDATE)
-    require_executable(BIN)
     for base, label in ((CONFIG_DIR, "active"), (CANDIDATE, "candidate")):
         for name in FILES:
             try:
@@ -186,10 +188,11 @@ def validate_inputs(create_state: bool = True) -> None:
         except OSError:
             fail(f"cannot create state directory: {STATE_DIR}")
         require_canonical_dir(STATE_DIR)
+    return selected_binary
 
 
-def run_policy(policy_dir: pathlib.Path | None = None) -> dict:
-    command = [str(BIN), "policy"]
+def run_policy(policy_dir: pathlib.Path | None, binary: pathlib.Path) -> dict:
+    command = [str(binary), "policy"]
     if policy_dir is not None:
         command += ["--policy-dir", str(policy_dir)]
     command.append("--json")
@@ -315,8 +318,8 @@ def binding_state(state: dict) -> str | None:
     return runtime.get("binding") if isinstance(runtime, dict) else None
 
 
-def candidate_state() -> dict:
-    state = run_policy(CANDIDATE)
+def candidate_state(binary: pathlib.Path) -> dict:
+    state = run_policy(CANDIDATE, binary)
     if state.get("version") != "4.2":
         fail(f"candidate version is not 4.2: {state.get('version')}")
     if state.get("validation") != "PASS":
@@ -328,8 +331,8 @@ def candidate_state() -> dict:
     return state
 
 
-def active_state() -> dict:
-    return run_policy(CONFIG_DIR)
+def active_state(binary: pathlib.Path) -> dict:
+    return run_policy(CONFIG_DIR, binary)
 
 
 def print_state(label: str, state: dict) -> None:
@@ -340,10 +343,10 @@ def print_state(label: str, state: dict) -> None:
     )
 
 
-def plan() -> bool:
-    validate_inputs(create_state=False)
-    candidate = candidate_state()
-    active = active_state()
+def plan(binary: pathlib.Path | None = None) -> bool:
+    selected_binary = validate_inputs(create_state=False, binary=binary)
+    candidate = candidate_state(selected_binary)
+    active = active_state(selected_binary)
     if binding_state(active) != "PASS":
         fail("active runtime binding is not PASS")
     candidate_root = (candidate.get("runtime") or {}).get("root")
@@ -514,8 +517,8 @@ def install_files(files: dict[str, bytes]) -> None:
         os.close(config_fd)
 
 
-def verify_state(expected: dict) -> tuple[bool, dict]:
-    state = active_state()
+def verify_state(expected: dict, binary: pathlib.Path) -> tuple[bool, dict]:
+    state = active_state(binary)
     expected_binding = expected.get("binding")
     if expected_binding is None:
         expected_binding = binding_state(expected)
@@ -531,6 +534,20 @@ def verify_state(expected: dict) -> tuple[bool, dict]:
 
 def manifest_path(backup_dir: pathlib.Path) -> pathlib.Path:
     return backup_dir / "MANIFEST.json"
+
+
+def rollback_command(binary: pathlib.Path, backup_dir: pathlib.Path) -> str:
+    return (
+        f"AGYFLOW_BIN={shlex.quote(str(binary))} "
+        + shlex.join(
+            [
+                str(REPO / "scripts/migrate_policy_v42.sh"),
+                "rollback",
+                "--backup",
+                str(backup_dir),
+            ]
+        )
+    )
 
 
 def _git_revision() -> str | None:
@@ -549,6 +566,7 @@ def _git_revision() -> str | None:
 def write_manifest(
     backup_dir: pathlib.Path,
     *,
+    binary: pathlib.Path,
     state: str,
     before: dict,
     before_files: dict[str, str],
@@ -583,7 +601,7 @@ def write_manifest(
             "binding": binding_state(target),
             "files": target_files,
         },
-        "rollback_command": f"{REPO / 'scripts/migrate_policy_v42.sh'} rollback --backup {backup_dir}",
+        "rollback_command": rollback_command(binary, backup_dir),
     }
     if state == "COMPLETE":
         data["after"] = {
@@ -633,7 +651,7 @@ def clear_recovery(backup_dir: pathlib.Path | None = None) -> None:
     RECOVERY.unlink(missing_ok=True)
 
 
-def rollback_from(backup_dir: pathlib.Path) -> None:
+def rollback_from(backup_dir: pathlib.Path, binary: pathlib.Path) -> None:
     manifest_file = manifest_path(backup_dir)
     if not manifest_file.is_file() or manifest_file.is_symlink():
         fail(f"rollback requires a verified manifest: {manifest_file}")
@@ -671,7 +689,7 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
         )
     write_recovery(backup_dir, str(before.get("fingerprint") or ""), "ROLLBACK_IN_PROGRESS")
     install_files(backup_data)
-    ok, state = verify_state(before)
+    ok, state = verify_state(before, binary)
     if not ok:
         fail(
             "restored files do not match the recorded before fingerprint: "
@@ -690,14 +708,13 @@ def rollback_from(backup_dir: pathlib.Path) -> None:
 def apply(confirm: bool) -> None:
     if not confirm:
         fail("apply requires --confirm")
-    validate_inputs()
-    selected_binary = require_executable(BIN)
+    selected_binary = validate_inputs()
     acquire_lock()
     try:
         check_recovery()
-        if not plan():
+        if not plan(selected_binary):
             fail("migration gate is blocked")
-        before = active_state()
+        before = active_state(selected_binary)
         before_version = str(before.get("version") or "unknown")
         active_root = (before.get("runtime") or {}).get("root")
         backup_dir = pathlib.Path(
@@ -710,7 +727,7 @@ def apply(confirm: bool) -> None:
         stage_dir = pathlib.Path(tempfile.mkdtemp(prefix="deploy-v42-", dir=STATE_DIR))
         os.chmod(stage_dir, 0o700)
         target_files = make_stage(stage_dir, before_version)
-        target = run_policy(stage_dir)
+        target = run_policy(stage_dir, selected_binary)
         if target.get("version") != "4.2" or target.get("validation") != "PASS":
             fail("staged policy is not V4.2 PASS")
         if binding_state(target) != "PASS":
@@ -724,6 +741,7 @@ def apply(confirm: bool) -> None:
             fail("staged fingerprint is invalid")
         write_manifest(
             backup_dir,
+            binary=selected_binary,
             state="IN_PROGRESS",
             before=before,
             before_files=before_files,
@@ -738,6 +756,7 @@ def apply(confirm: bool) -> None:
         if not quiet:
             write_manifest(
                 backup_dir,
+                binary=selected_binary,
                 state="ABORTED",
                 before=before,
                 before_files=before_files,
@@ -758,26 +777,27 @@ def apply(confirm: bool) -> None:
             install_files(stage_data)
         except BaseException as error:
             try:
-                rollback_from(backup_dir)
+                rollback_from(backup_dir, selected_binary)
             except BaseException:
                 pass
             fail(f"install failed: {error}; rollback attempted")
         try:
-            ok, state = verify_state(target)
+            ok, state = verify_state(target, selected_binary)
         except BaseException as error:
             try:
-                rollback_from(backup_dir)
+                rollback_from(backup_dir, selected_binary)
             except BaseException:
                 pass
             fail(f"post-migration verification raised: {error}; rollback attempted")
         if not ok:
             try:
-                rollback_from(backup_dir)
+                rollback_from(backup_dir, selected_binary)
             except BaseException:
                 pass
             fail("post-migration verification failed; rollback attempted")
         write_manifest(
             backup_dir,
+            binary=selected_binary,
             state="COMPLETE",
             before=before,
             before_files=before_files,
@@ -790,18 +810,7 @@ def apply(confirm: bool) -> None:
         print(f"backup          : {backup_dir}")
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
-        rollback_command = (
-            f"AGYFLOW_BIN={shlex.quote(str(selected_binary))} "
-            + shlex.join(
-                [
-                    str(REPO / "scripts/migrate_policy_v42.sh"),
-                    "rollback",
-                    "--backup",
-                    str(backup_dir),
-                ]
-            )
-        )
-        print(f"rollback        : {rollback_command}")
+        print(f"rollback        : {rollback_command(selected_binary, backup_dir)}")
     finally:
         release_lock()
 
@@ -809,7 +818,7 @@ def apply(confirm: bool) -> None:
 def rollback(backup: pathlib.Path | None) -> None:
     if backup is None:
         fail("rollback requires --backup; use the path recorded in MANIFEST.json")
-    validate_inputs()
+    selected_binary = validate_inputs()
     acquire_lock()
     try:
         quiet, activity_state, leases, tasks = runtime_quiescent()
@@ -819,18 +828,18 @@ def rollback(backup: pathlib.Path | None) -> None:
                 f"({activity_state} {leases} {tasks})"
             )
         backup = require_canonical_dir(backup)
-        rollback_from(backup)
+        rollback_from(backup, selected_binary)
     finally:
         release_lock()
 
 
 def verify() -> None:
-    validate_inputs(create_state=False)
-    state = active_state()
+    selected_binary = validate_inputs(create_state=False)
+    state = active_state(selected_binary)
     print_state("active state", state)
     print(f"runtime binding  : {state.get('runtime', {}).get('binding')}")
     status = subprocess.run(
-        [str(BIN), "status", "--policy-dir", str(CONFIG_DIR), "--json"],
+        [str(selected_binary), "status", "--policy-dir", str(CONFIG_DIR), "--json"],
         capture_output=True,
         text=True,
         check=False,

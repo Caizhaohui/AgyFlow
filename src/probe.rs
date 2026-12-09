@@ -1,6 +1,7 @@
 use std::{
     fs,
     io::Read,
+    os::unix::fs::MetadataExt,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -96,6 +97,16 @@ pub fn inspect(tool: Tool, exe: Option<PathBuf>) -> Probe {
         return report;
     };
     // OpenCode creates cache and log directories even for metadata commands.
+    let trusted_tmp = fs::symlink_metadata("/tmp").is_ok_and(|metadata| {
+        metadata.is_dir()
+            && metadata.uid() == 0
+            && metadata.mode() & 0o7002 == 0o1002
+            && fs::canonicalize("/tmp").is_ok_and(|path| path == Path::new("/tmp"))
+    });
+    if !trusted_tmp {
+        report.detail = "Unable to create isolated probe directory";
+        return report;
+    }
     let Ok(home) = tempfile::tempdir_in("/tmp") else {
         report.detail = "Unable to create isolated probe directory";
         return report;

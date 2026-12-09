@@ -17,8 +17,15 @@ if sys.version_info < (3, 11):
 PY
 
 hostname
-SOURCE_REVISION="$(git rev-parse --verify HEAD)"
+SOURCE_REVISION="${AGYFLOW_SOURCE_REVISION:?Submit with scripts/submit_slurm_verify.sh to pin the source revision}"
+SOURCE_REVISION="$(git rev-parse --verify "${SOURCE_REVISION}^{commit}")"
 printf 'source_revision=%s\n' "$SOURCE_REVISION"
+CHECKOUT_REVISION="$(git rev-parse --verify HEAD)"
+if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
+    printf 'checkout revision %s differs from submitted revision %s\n' \
+        "$CHECKOUT_REVISION" "$SOURCE_REVISION" >&2
+    exit 1
+fi
 CARGO_TARGET_ROOT="$(
 python3 - <<'PY'
 import json
@@ -35,6 +42,26 @@ PY
 )"
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
+TEMP_ROOT="$(
+python3 - <<'PY'
+import os
+import pathlib
+import stat
+
+temporary_root = pathlib.Path("/tmp")
+metadata = temporary_root.lstat()
+if (
+    not stat.S_ISDIR(metadata.st_mode)
+    or metadata.st_uid != 0
+    or not metadata.st_mode & stat.S_ISVTX
+    or not metadata.st_mode & stat.S_IWOTH
+    or temporary_root.resolve(strict=True) != temporary_root
+):
+    raise SystemExit("/tmp is not a trusted root-owned sticky temporary directory")
+print(temporary_root)
+PY
+)"
+export TMPDIR="$TEMP_ROOT"
 SOURCE_STATUS="$(git status --porcelain --untracked-files=no)"
 printf '%s\n' "$SOURCE_STATUS"
 if [[ -n "$SOURCE_STATUS" ]]; then
@@ -43,39 +70,7 @@ if [[ -n "$SOURCE_STATUS" ]]; then
 fi
 printf '%s\n' "source_snapshot_policy=archive of pinned HEAD; untracked files excluded"
 rustc --version
-SOURCE_SNAPSHOT_DIR="$(
-python3 - <<'PY'
-import os
-import pathlib
-import tempfile
-
-candidates = []
-if os.environ.get("TMPDIR"):
-    candidates.append(pathlib.Path(os.environ["TMPDIR"]))
-candidates.extend((pathlib.Path("/tmp/opencode"), pathlib.Path("/tmp")))
-seen = set()
-for parent in candidates:
-    try:
-        parent = parent.resolve(strict=True)
-    except OSError:
-        continue
-    if parent in seen or not parent.is_dir():
-        continue
-    seen.add(parent)
-    if any(
-        os.path.lexists(directory / ".git")
-        for directory in (parent, *parent.parents)
-    ):
-        continue
-    try:
-        print(tempfile.mkdtemp(prefix="agyflow-source-", dir=parent))
-        break
-    except OSError:
-        continue
-else:
-    raise SystemExit("no isolated temporary directory is available for source snapshot")
-PY
-)"
+SOURCE_SNAPSHOT_DIR="$(mktemp -d "$TEMP_ROOT/agyflow-source.XXXXXX")"
 cleanup_private_resources() {
     local status=$?
     trap - EXIT
@@ -103,6 +98,10 @@ export CARGO_TARGET_DIR="$CARGO_TARGET_ROOT"
 cargo fmt --all --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --check
 cargo clippy --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --all-targets --locked -- -D warnings
 cargo test --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --locked
+python3 -m unittest discover \
+    --start-directory "$SOURCE_SNAPSHOT_DIR/tests" \
+    --pattern 'test_*.py' \
+    -v
 AGYFLOW_VERIFICATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 export AGYFLOW_VERIFICATION_ID
 PRIVATE_TARGET_TO_CLEAN=""
@@ -167,7 +166,6 @@ PY
 )"
 export AGYFLOW_RELEASE_BINARY
 PYTHONOPTIMIZE=1 python3 - <<'PY'
-import errno
 import hashlib
 import json
 import os
@@ -175,6 +173,7 @@ import pathlib
 import re
 import shutil
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -196,53 +195,41 @@ def check(condition, message):
         raise SystemExit(message)
 
 def executable_temporary_directory():
-    candidates = []
-    configured_tmpdir = os.environ.get("TMPDIR")
-    if configured_tmpdir:
-        candidates.append(pathlib.Path(configured_tmpdir))
-    candidates.extend((pathlib.Path("/tmp/opencode"), pathlib.Path("/tmp")))
-    seen = set()
-    for parent in candidates:
-        try:
-            parent = parent.resolve(strict=True)
-        except OSError:
-            continue
-        if parent in seen or not parent.is_dir():
-            continue
-        seen.add(parent)
-        if any(
-            os.path.lexists(directory / ".git")
-            for directory in (parent, *parent.parents)
-        ):
-            continue
-        try:
-            temporary = tempfile.TemporaryDirectory(
-                prefix="agyflow-slurm-verify-", dir=parent
-            )
-        except OSError:
-            continue
-        probe = pathlib.Path(temporary.name) / ".exec-probe"
-        try:
-            probe.write_text("#!/bin/sh\nexit 0\n")
-            probe.chmod(0o700)
-            result = subprocess.run(
-                [str(probe)],
-                env={"PATH": "/usr/bin:/bin"},
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-        except OSError as error:
-            temporary.cleanup()
-            if error.errno in (errno.EACCES, errno.EPERM):
-                continue
-            continue
-        if result.returncode != 0:
-            temporary.cleanup()
-            raise SystemExit("temporary-directory executable probe failed")
-        probe.unlink()
-        return temporary
-    raise SystemExit("no executable isolated temporary directory is available")
+    parent = pathlib.Path(os.environ["TMPDIR"])
+    metadata = parent.lstat()
+    check(
+        parent == pathlib.Path("/tmp")
+        and parent.resolve(strict=True) == parent
+        and stat.S_ISDIR(metadata.st_mode)
+        and metadata.st_uid == 0
+        and metadata.st_mode & 0o7002 == 0o1002,
+        "fixture parent is not a trusted root-owned sticky temporary directory",
+    )
+    try:
+        temporary = tempfile.TemporaryDirectory(
+            prefix="agyflow-slurm-verify-", dir=parent
+        )
+    except OSError as error:
+        raise SystemExit("unable to create fixture in the trusted temporary directory") from error
+    probe = pathlib.Path(temporary.name) / ".exec-probe"
+    try:
+        probe.write_text("#!/bin/sh\nexit 0\n")
+        probe.chmod(0o700)
+        result = subprocess.run(
+            [str(probe)],
+            env={"PATH": "/usr/bin:/bin"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError as error:
+        temporary.cleanup()
+        raise SystemExit("trusted temporary-directory executable probe failed") from error
+    if result.returncode != 0:
+        temporary.cleanup()
+        raise SystemExit("temporary-directory executable probe failed")
+    probe.unlink()
+    return temporary
 
 with executable_temporary_directory() as temporary:
     fixture = pathlib.Path(temporary).resolve(strict=True)
