@@ -7,6 +7,7 @@
 #SBATCH --output=target/slurm-%j.log
 
 set -euo pipefail
+export GIT_NO_REPLACE_OBJECTS=1
 EXPECTED_VERIFIER_SHA256="${AGYFLOW_VERIFIER_SHA256:?Submit with scripts/submit_slurm_verify.sh to pin the verifier}"
 ACTUAL_VERIFIER_SHA256="$(sha256sum "${BASH_SOURCE[0]}" | awk '{print $1}')"
 if [[ "$ACTUAL_VERIFIER_SHA256" != "$EXPECTED_VERIFIER_SHA256" ]]; then
@@ -142,6 +143,9 @@ if [[ -n "$SOURCE_STATUS" ]]; then
     exit 1
 fi
 printf '%s\n' "source_snapshot_policy=archive of pinned HEAD; untracked files excluded"
+PRIVATE_CARGO_HOME_TO_CLEAN=""
+PRIVATE_CHECK_TARGET_TO_CLEAN=""
+PRIVATE_RELEASE_TARGET_TO_CLEAN=""
 SOURCE_SNAPSHOT_DIR="$(mktemp -d "$TEMP_ROOT/agyflow-source.XXXXXX")"
 cleanup_private_resources() {
     local status=$?
@@ -467,25 +471,26 @@ if override_url:
         )
     effective_protocol = derived_protocol
     selected_url = override_url
-else:
-    if effective_protocol is None and configured_url:
+elif configured_url:
+    # An explicitly configured source is honored even when its cache is cold;
+    # the online bootstrap may populate it and offline validation fails closed.
+    if effective_protocol is None:
         effective_protocol = registry_protocol(configured_url)
-    if configured_url and cached(registry_host(configured_url)):
-        selected_url = configured_url
-    else:
-        candidate_registries = [
-            (host, url)
-            for host, url in known_registries.items()
-            if effective_protocol is None or registry_protocol(url) == effective_protocol
-        ]
-        selected_url = next(
-            (
-                url
-                for host, url in candidate_registries
-                if cached(host)
-            ),
-            configured_url,
-        )
+    selected_url = configured_url
+else:
+    candidate_registries = [
+        (host, url)
+        for host, url in known_registries.items()
+        if effective_protocol is None or registry_protocol(url) == effective_protocol
+    ]
+    selected_url = next(
+        (
+            url
+            for host, url in candidate_registries
+            if cached(host)
+        ),
+        None,
+    )
 if effective_protocol is None and selected_url:
     effective_protocol = registry_protocol(selected_url)
 
@@ -640,6 +645,9 @@ CARGO_ENV_BASE=(
     "RUSTUP_HOME=$RUSTUP_HOME"
     "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
+    "GIT_CONFIG_NOSYSTEM=1"
+    "GIT_CONFIG_GLOBAL=/dev/null"
+    "GIT_NO_REPLACE_OBJECTS=1"
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
