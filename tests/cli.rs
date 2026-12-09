@@ -428,7 +428,7 @@ fn status_keeps_missing_or_unqueryable_runtime_unknown() -> Result<(), Box<dyn s
 fn blocked_launch_does_not_execute_configured_path_or_touch_state()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
-    let marker = f.project.join("started");
+    let marker = f.temp.path().join("started");
     let exe = f.temp.path().join("agy; unexpected argument");
     fs::write(&exe, "#!/bin/sh\ntouch \"${0%/*}/started\"\n")?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
@@ -655,7 +655,7 @@ fn status_cannot_execute_git_from_project_path_or_external_symlink()
     let inner = f.project.join("src");
     let rogue = f.project.join("git");
     let alias = f.temp.path().join("external-bin");
-    let marker = f.temp.path().join("git-was-executed");
+    let marker = f.project.join("git-was-executed");
     fs::create_dir(&inner)?;
     fs::create_dir(&alias)?;
     fs::write(&rogue, "#!/bin/sh\ntouch ../git-was-executed\nexit 2\n")?;
