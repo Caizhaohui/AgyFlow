@@ -424,16 +424,6 @@ def toml_string(value):
     encoded.append('"')
     return "".join(encoded)
 
-registry_cache = original_cargo_home / "registry"
-known_registries = {
-    "index.crates.io": "sparse+https://index.crates.io/",
-    "mirrors.tuna.tsinghua.edu.cn": (
-        "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
-    ),
-    "rsproxy.cn": "sparse+https://rsproxy.cn/index/",
-    "github.com": "https://github.com/rust-lang/crates.io-index",
-}
-
 def registry_host(url):
     if not isinstance(url, str):
         return None
@@ -462,21 +452,6 @@ def is_default_crates_io(url):
         parsed.hostname == "github.com"
         and path == "/rust-lang/crates.io-index"
     )
-
-def cached(host):
-    if not host:
-        return False
-    for category in ("index", "cache", "src"):
-        directory = registry_cache / category
-        try:
-            if any(
-                entry.is_dir() and entry.name.startswith(host + "-")
-                for entry in directory.iterdir()
-            ):
-                return True
-        except OSError:
-            continue
-    return False
 
 configured_url = None
 configured_local_source = None
@@ -593,19 +568,9 @@ elif configured_url:
         effective_protocol = registry_protocol(configured_url)
     selected_url = configured_url
 else:
-    candidate_registries = [
-        (host, url)
-        for host, url in known_registries.items()
-        if effective_protocol is None or registry_protocol(url) == effective_protocol
-    ]
-    selected_url = next(
-        (
-            url
-            for host, url in candidate_registries
-            if cached(host)
-        ),
-        None,
-    )
+    # Without an explicit configuration, keep Cargo's default source; stale
+    # cache directory names must not switch the verifier to a guessed mirror.
+    selected_url = None
 if effective_protocol is None and selected_url:
     effective_protocol = registry_protocol(selected_url)
 

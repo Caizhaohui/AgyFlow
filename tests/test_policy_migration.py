@@ -39,6 +39,27 @@ def has_git_marker(path):
     return False
 
 
+def inside_git_repository(directory):
+    result = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=directory,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode == 0:
+        return True
+    return not result.stderr.startswith(b"fatal: not a git repository")
+
+
 class PolicyBinaryBindingTests(unittest.TestCase):
     def setUp(self):
         uid = os.geteuid()
@@ -56,7 +77,11 @@ class PolicyBinaryBindingTests(unittest.TestCase):
             if parent != requested or parent in seen or not parent.is_dir():
                 continue
             seen.add(parent)
-            if not trusted_parent(parent, uid) or has_git_marker(parent):
+            if (
+                not trusted_parent(parent, uid)
+                or has_git_marker(parent)
+                or inside_git_repository(parent)
+            ):
                 continue
             try:
                 temporary = tempfile.TemporaryDirectory(
