@@ -68,14 +68,21 @@ while IFS= read -r path_dir; do
     if [[ -z "$path_dir" || ! -d "$path_dir" ]]; then
         continue
     fi
+    canonical_dir="$(readlink -f -- "$path_dir")" || canonical_dir=""
+    if [[ -z "$canonical_dir" || ! -d "$canonical_dir" ]]; then
+        continue
+    fi
+    case "$canonical_dir" in
+        "$REPO_ROOT"|"$REPO_ROOT"/*)
+            # Live-checkout tools are not pinned inputs.
+            continue
+            ;;
+    esac
     for tool in cargo rustup rustc cc gcc c++ g++ clang clang++ ar ld; do
-        if [[ -x "$path_dir/$tool" ]]; then
-            if [[ "$path_dir" != /* ]]; then
-                path_dir="$REPO_ROOT/$path_dir"
-            fi
+        if [[ -x "$canonical_dir/$tool" ]]; then
             case ":$AGYFLOW_CARGO_PATH:" in
-                *":$path_dir:"*) ;;
-                *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$path_dir" ;;
+                *":$canonical_dir:"*) ;;
+                *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$canonical_dir" ;;
             esac
             break
         fi

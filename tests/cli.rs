@@ -215,15 +215,13 @@ impl Fixture {
 
 fn isolated_tempdir() -> io::Result<TempDir> {
     let current_uid = geteuid().as_raw();
-    let mut candidates = env::var_os("TMPDIR")
-        .map(PathBuf::from)
-        .into_iter()
-        .collect::<Vec<_>>();
-    candidates.extend([
+    // Fixed scratch roots only: inherited TMPDIR may point into production
+    // directories that ownership alone does not authorize for testing.
+    let candidates = [
         PathBuf::from("/tmp/opencode"),
         PathBuf::from("/tmp"),
         PathBuf::from("/var/tmp"),
-    ]);
+    ];
     for candidate in candidates {
         let Ok(parent) = fs::canonicalize(candidate) else {
             continue;

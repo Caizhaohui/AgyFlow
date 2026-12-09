@@ -63,7 +63,9 @@ def inside_git_repository(directory):
 class PolicyBinaryBindingTests(unittest.TestCase):
     def setUp(self):
         uid = os.geteuid()
-        candidates = [os.environ.get("TMPDIR"), "/tmp/opencode", "/tmp"]
+        # Fixed scratch roots only: inherited TMPDIR may point into production
+        # directories that ownership alone does not authorize for testing.
+        candidates = ["/tmp/opencode", "/tmp", "/var/tmp"]
         seen = set()
         self.temporary = None
         for candidate in candidates:

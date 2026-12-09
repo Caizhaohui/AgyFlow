@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime
 import hashlib
 import json
@@ -21,11 +22,13 @@ import os
 import pathlib
 import secrets
 import shlex
+import shutil
 import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import typing
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 CONFIG_DIR = pathlib.Path(
@@ -50,6 +53,45 @@ LOCK_DIR = STATE_DIR / "policy-migration.lock.d"
 RECOVERY = STATE_DIR / "policy-migration-recovery.json"
 FILES = ("POLICY_V4.md", "ROUTING.yaml", "MODEL_REGISTRY.yaml", "RUNTIME_BINDING.yaml")
 RUNTIME_FILES = ("scripts/oma_cli.py", "scripts/oma_runtime.py", "src/oma/lease.py")
+
+
+class VerifiedBinary(typing.NamedTuple):
+    """The Slurm-verified artifact and the private staged copy used for execution."""
+
+    original: pathlib.Path
+    executable: pathlib.Path
+    digest: str
+
+
+_VERIFIED_BIN_DIR: pathlib.Path | None = None
+
+
+def _stage_verified_binary(name: str, data: bytes) -> pathlib.Path:
+    """Copy verified executable bytes to a private location for every subprocess."""
+    global _VERIFIED_BIN_DIR
+    if _VERIFIED_BIN_DIR is None:
+        _VERIFIED_BIN_DIR = pathlib.Path(
+            tempfile.mkdtemp(prefix="agyflow-verified-bin-")
+        )
+        atexit.register(
+            shutil.rmtree, _VERIFIED_BIN_DIR, ignore_errors=True
+        )
+    staged = _VERIFIED_BIN_DIR / name
+    descriptor, temp_name = tempfile.mkstemp(dir=_VERIFIED_BIN_DIR)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temp_name, 0o700)
+        os.replace(temp_name, staged)
+    except BaseException:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
+        raise
+    return staged
 
 
 def fail(message: str) -> None:
@@ -173,7 +215,7 @@ def validate_inputs(
     create_state: bool = True,
     binary: pathlib.Path | None = None,
     digest: str | None = None,
-) -> tuple[pathlib.Path, str]:
+) -> VerifiedBinary:
     selected_override = BIN if binary is None else binary
     if selected_override is None:
         fail(
@@ -191,13 +233,18 @@ def validate_inputs(
         char in "0123456789abcdef" for char in expected_digest
     ):
         fail(f"AGYFLOW_BIN_SHA256 is not a 64-digit hex digest: {expected_digest}")
-    selected_binary = require_executable(selected_override)
-    actual_digest = sha256_bytes(selected_binary.read_bytes())
+    resolved_original = require_executable(selected_override)
+    artifact_bytes = resolved_original.read_bytes()
+    actual_digest = sha256_bytes(artifact_bytes)
     if not secrets.compare_digest(actual_digest, expected_digest):
         fail(
             "executable does not match the Slurm-verified digest: "
             f"expected {expected_digest} got {actual_digest}"
         )
+    staged_binary = _stage_verified_binary(resolved_original.name, artifact_bytes)
+    staged_digest = sha256_bytes(staged_binary.read_bytes())
+    if not secrets.compare_digest(staged_digest, actual_digest):
+        fail("staged executable does not match the Slurm-verified digest")
     require_canonical_dir(CONFIG_DIR)
     require_canonical_dir(CANDIDATE)
     for base, label in ((CONFIG_DIR, "active"), (CANDIDATE, "candidate")):
@@ -212,7 +259,9 @@ def validate_inputs(
         except OSError:
             fail(f"cannot create state directory: {STATE_DIR}")
         require_canonical_dir(STATE_DIR)
-    return selected_binary, actual_digest
+    return VerifiedBinary(
+        original=resolved_original, executable=staged_binary, digest=actual_digest
+    )
 
 
 def run_policy(policy_dir: pathlib.Path | None, binary: pathlib.Path) -> dict:
@@ -370,11 +419,9 @@ def print_state(label: str, state: dict) -> None:
 def plan(
     binary: pathlib.Path | None = None, digest: str | None = None
 ) -> bool:
-    selected_binary, _ = validate_inputs(
-        create_state=False, binary=binary, digest=digest
-    )
-    candidate = candidate_state(selected_binary)
-    active = active_state(selected_binary)
+    verified = validate_inputs(create_state=False, binary=binary, digest=digest)
+    candidate = candidate_state(verified.executable)
+    active = active_state(verified.executable)
     if binding_state(active) != "PASS":
         fail("active runtime binding is not PASS")
     candidate_root = (candidate.get("runtime") or {}).get("root")
@@ -740,13 +787,13 @@ def rollback_from(backup_dir: pathlib.Path, binary: pathlib.Path) -> None:
 def apply(confirm: bool) -> None:
     if not confirm:
         fail("apply requires --confirm")
-    selected_binary, selected_digest = validate_inputs()
+    verified = validate_inputs()
     acquire_lock()
     try:
         check_recovery()
-        if not plan(selected_binary, selected_digest):
+        if not plan(verified.original, verified.digest):
             fail("migration gate is blocked")
-        before = active_state(selected_binary)
+        before = active_state(verified.executable)
         before_version = str(before.get("version") or "unknown")
         active_root = (before.get("runtime") or {}).get("root")
         backup_dir = pathlib.Path(
@@ -759,7 +806,7 @@ def apply(confirm: bool) -> None:
         stage_dir = pathlib.Path(tempfile.mkdtemp(prefix="deploy-v42-", dir=STATE_DIR))
         os.chmod(stage_dir, 0o700)
         target_files = make_stage(stage_dir, before_version)
-        target = run_policy(stage_dir, selected_binary)
+        target = run_policy(stage_dir, verified.executable)
         if target.get("version") != "4.2" or target.get("validation") != "PASS":
             fail("staged policy is not V4.2 PASS")
         if binding_state(target) != "PASS":
@@ -773,8 +820,8 @@ def apply(confirm: bool) -> None:
             fail("staged fingerprint is invalid")
         write_manifest(
             backup_dir,
-            binary=selected_binary,
-            digest=selected_digest,
+            binary=verified.original,
+            digest=verified.digest,
             state="IN_PROGRESS",
             before=before,
             before_files=before_files,
@@ -789,8 +836,8 @@ def apply(confirm: bool) -> None:
         if not quiet:
             write_manifest(
                 backup_dir,
-                binary=selected_binary,
-                digest=selected_digest,
+                binary=verified.original,
+                digest=verified.digest,
                 state="ABORTED",
                 before=before,
                 before_files=before_files,
@@ -811,28 +858,28 @@ def apply(confirm: bool) -> None:
             install_files(stage_data)
         except BaseException as error:
             try:
-                rollback_from(backup_dir, selected_binary)
+                rollback_from(backup_dir, verified.executable)
             except BaseException:
                 pass
             fail(f"install failed: {error}; rollback attempted")
         try:
-            ok, state = verify_state(target, selected_binary)
+            ok, state = verify_state(target, verified.executable)
         except BaseException as error:
             try:
-                rollback_from(backup_dir, selected_binary)
+                rollback_from(backup_dir, verified.executable)
             except BaseException:
                 pass
             fail(f"post-migration verification raised: {error}; rollback attempted")
         if not ok:
             try:
-                rollback_from(backup_dir, selected_binary)
+                rollback_from(backup_dir, verified.executable)
             except BaseException:
                 pass
             fail("post-migration verification failed; rollback attempted")
         write_manifest(
             backup_dir,
-            binary=selected_binary,
-            digest=selected_digest,
+            binary=verified.original,
+            digest=verified.digest,
             state="COMPLETE",
             before=before,
             before_files=before_files,
@@ -846,7 +893,7 @@ def apply(confirm: bool) -> None:
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
         print(
-            f"rollback        : {rollback_command(selected_binary, selected_digest, backup_dir)}"
+            f"rollback        : {rollback_command(verified.original, verified.digest, backup_dir)}"
         )
     finally:
         release_lock()
@@ -855,7 +902,7 @@ def apply(confirm: bool) -> None:
 def rollback(backup: pathlib.Path | None) -> None:
     if backup is None:
         fail("rollback requires --backup; use the path recorded in MANIFEST.json")
-    selected_binary, _ = validate_inputs()
+    verified = validate_inputs()
     acquire_lock()
     try:
         quiet, activity_state, leases, tasks = runtime_quiescent()
@@ -865,18 +912,18 @@ def rollback(backup: pathlib.Path | None) -> None:
                 f"({activity_state} {leases} {tasks})"
             )
         backup = require_canonical_dir(backup)
-        rollback_from(backup, selected_binary)
+        rollback_from(backup, verified.executable)
     finally:
         release_lock()
 
 
 def verify() -> None:
-    selected_binary, _ = validate_inputs(create_state=False)
-    state = active_state(selected_binary)
+    verified = validate_inputs(create_state=False)
+    state = active_state(verified.executable)
     print_state("active state", state)
     print(f"runtime binding  : {state.get('runtime', {}).get('binding')}")
     status = subprocess.run(
-        [str(selected_binary), "status", "--policy-dir", str(CONFIG_DIR), "--json"],
+        [str(verified.executable), "status", "--policy-dir", str(CONFIG_DIR), "--json"],
         capture_output=True,
         text=True,
         check=False,
