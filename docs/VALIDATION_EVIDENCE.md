@@ -21,6 +21,7 @@
 | qfree / vnode1 | 3505378 | 首次修正复验在 `cargo fmt --all --check` 发现新测试排版差异后退出 `1:0`；测试和构建未运行，随后由 commit `b83fd6f` 修复 |
 | qfree / vnode2 | 3505384 | 干净 revision `b83fd6f5b07b4974cedeaff98f479d132299ee22`，Slurm COMPLETED / 0:0；格式、Clippy、10 单元 + 19 CLI、release 和隔离 CLI smoke 全部 PASS |
 | qfree / vnode1 | 3505395 | 干净 revision `173ee0d081dab5bf4680d8db967e8fea1a8dc0ad`，Slurm COMPLETED / 0:0；最终隔离 fixture 修正后格式、Clippy、10 单元 + 19 CLI、release 与 launch-block smoke 全部 PASS |
+| qfree / vnode1 | 3507629 | 干净 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code 测试、release 与隔离 smoke 全部 PASS |
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
@@ -28,7 +29,9 @@
 
 作业 `3505384` 的 release binary SHA-256 为 `297cc1bb90217a47db20bbc59c189e99b61db7d52a678500a54a1d6e4613f9e8`。其 smoke 测试只使用临时 HOME、XDG、项目目录、候选 policy 副本和 mock Runtime。policy validation 与 binding 为 PASS，gate 为 DENY，`start` / `resume` 均为 BLOCKED 且 verified argv 为空。
 
-最终作业 `3505395` 的 release binary SHA-256 为 `6530bcb769682e70b72edc7457b6190a0b7f21dd5fc730a5318a84027618f006`。临时项目位于独立 Git repository，policy binding 指向仅含三个占位入口文件的 mock Runtime。策略校验与 binding PASS；项目 revision、Runtime 项目/所有权/session/conformance 均保持未验证；gate DENY，两个 launch dry-run 均 BLOCKED，verified argv 为空。
+较早的作业 `3505395` 的 release binary SHA-256 为 `6530bcb769682e70b72edc7457b6190a0b7f21dd5fc730a5318a84027618f006`。临时项目位于独立 Git repository，policy binding 指向仅含三个占位入口文件的 mock Runtime。策略校验与 binding PASS；项目 revision、Runtime 项目/所有权/session/conformance 均保持未验证；gate DENY，两个 launch dry-run 均 BLOCKED，verified argv 为空。
+
+作业 `3507629` 验证干净 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a`。测试为 11 个 unit、18 个 `cli.rs` 和 2 个 exit-code 测试；格式、Clippy、release build、隔离 policy/Runtime/Git smoke 与 blocked-launch 检查均通过。Rust 1.89.0。Cargo 有效 target root 为 `/hpcfs/fhome/caizhh/Desktop/03_Tool_Development/06_agyflow/target`。经过 smoke 的 release binary 保存在 `/hpcfs/fhome/caizhh/Desktop/03_Tool_Development/06_agyflow/target/agyflow-verified-8965106479a44d7cadd924e3edf52f55/release/agyflow`，SHA-256 为 `cd7f51e74545cd42c45df4a75f069549f02864ad131050bcceb021d7967c7555`；job-private Cargo build tree 已由 EXIT cleanup 删除。Slurm 日志打印同一路径作为 `verified_binary_for_AGYFLOW_BIN`。后续 policy-migration 命令须显式设置该环境变量，不能依赖共享 Cargo `release/agyflow` 路径。
 
 `e28733a` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,856,392 字节，SHA-256 为 `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26`。该二进制与 `acafa4b`/`0f5707e`/`93634a1`/`371f1b2`/`43528d6`/`7f6cebd` 的构建产物相同，为第九轮审查修正后的构建产物。
 

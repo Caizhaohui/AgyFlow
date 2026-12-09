@@ -48,3 +48,9 @@
 3. 临时路径可能通过 symlink alias 访问。脚本在生成 policy、Runtime 和项目路径前先 canonicalize fixture 根目录。
 
 以上修正由 Slurm job `3505395` 在干净 revision `173ee0d081dab5bf4680d8db967e8fea1a8dc0ad` 验证。最终只读复审状态为 `REVIEW_PENDING`。
+
+### AgyFlow Slurm/provenance follow-up
+
+后续只读审查继续覆盖 rename 分支及验证 harness。修复包括：launch/Git sentinel 与实际写入位置对齐（`706cd30`）；只在 fixture 环境隔离 Git system/global config，且所有 Rust linked-worktree fixture Git 命令共用空 template 与 hooks 目录（`2559049`、`7d42f79`）；尊重 Cargo 配置的 target root，并对 release build 使用 job-private target tree、在退出时清理，仅保留 smoke-tested artifact（`a22866c`、`52f7b52`、`c001b84`、`bb5116b`、`ea2b1ab`）。
+
+Codex 只读审查 `ea2b1ab97b9e1365a4fc966a114d8b489474390a` 时提出一项 P2：迁移说明需明确从 Slurm 日志取得 per-job artifact 并通过 `AGYFLOW_BIN` 显式选择。安装说明和迁移报告已补充该边界。作业 `3507629` 在该 code revision 上通过完整 Slurm 验证；最终文档 revision 的独立复审仍待执行。

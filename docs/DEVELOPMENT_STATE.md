@@ -1,6 +1,6 @@
 # 开发状态
 
-最后复核：2026-12-08。当前分支：`feature/agyflow-rename`。
+最后复核：2026-12-09。当前分支：`feature/agyflow-rename`。
 
 | 范围 | 当前状态 | 证据与边界 |
 |---|---|---|
@@ -12,9 +12,9 @@
 | Runtime conformance | UNVERIFIED | 部署声明的 revision 无法从本地部署目录验证；路由、Registry、租约标签与活动策略仍有已记录差异 |
 | R2-A 全局策略 | HOST_VALIDATED | V4.2 已激活；备份与隔离副本 rollback 证据见迁移报告 |
 | R2-B 门禁与契约 | CONTRACT_ONLY | `gate` 为 DENY；契约 v1 为 UNIMPLEMENTED；生产适配器不可用，Mock 仅用于测试 |
-| 当前代码提交 | `b87f984`、`f9ff866`、`d622de9`、`6eda22d`、`b83fd6f`、`53b302b`、`173ee0d` | Clap exit 修正、rename、legacy metadata 兼容与隔离验证；见 [rename 报告](AGYFLOW_RENAME_MIGRATION_REPORT.md) |
-| 当前树验证 | PASS | Slurm job `3505395`，干净 revision `173ee0d`；Rust 1.89.0，10 单元 + 19 CLI 测试 |
-| 当前独立审查 | REVIEW_PENDING（最终只读复审中） | 两轮 Codex finding 已修复；最终 revision 的审查待完成 |
+| 当前代码提交 | `ea2b1ab97b9e1365a4fc966a114d8b489474390a` | rename、隔离 fixture、Slurm 私有 release artifact 与 `AGYFLOW_BIN` 绑定；见 [rename 报告](AGYFLOW_RENAME_MIGRATION_REPORT.md) |
+| 当前树验证 | PASS | Slurm job `3507629`，干净 revision `ea2b1ab`；Rust 1.89.0，11 单元 + 18 CLI + 2 exit-code 测试 |
+| 当前独立审查 | REVIEW_PENDING（最终只读复审中） | 最新 P2 文档指引已补充；最终文档 revision 的复审待完成 |
 | Production activation | NOT_AUTHORIZED | 不启动 Runtime、不派发模型、不更改生产插件或策略 |
 | 下一阶段 | R2 Runtime 接口实现 | 需单独授权 `allow_oma_patch` 或由 Runtime 维护方提供独立分支 |
 

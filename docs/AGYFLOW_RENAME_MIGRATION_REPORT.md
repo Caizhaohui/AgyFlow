@@ -85,10 +85,20 @@ Git-root isolation, canonical fixture paths, and metadata serialization. Those
 are fixed and the final review remains pending; see
 [R1 review](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md).
 
-- Final clean Slurm job `3505395` validated revision
+- Earlier clean Slurm job `3505395` validated revision
   `173ee0d081dab5bf4680d8db967e8fea1a8dc0ad`, with 10 unit tests and 19 CLI
   tests passing. It also exercised an isolated temporary project, HOME, XDG
   config, candidate policy, and mock Runtime rooted in a standalone Git
   repository. Policy validation/binding passed, gate returned DENY, and both
   launch dry-runs remained BLOCKED with empty verified argv. Release binary
   SHA-256: `6530bcb769682e70b72edc7457b6190a0b7f21dd5fc730a5318a84027618f006`.
+
+## Final code validation
+
+Slurm job `3507629` 在干净 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a` 完成格式、Clippy、11 个单元、18 个 CLI 与 2 个 exit-code 测试、release 构建和隔离 smoke，状态 `COMPLETED / 0:0`。运行节点为 vnode1，Rust 1.89.0。mock policy validation 与 Runtime binding 为 PASS；gate 为 DENY，`start` / `resume` 仍为 BLOCKED、verified argv 为空，stub 未被 dry-run 执行。
+
+release 构建使用 Cargo 解析出的 target root 下的 job-private 构建目录，作业退出时清理该目录。只有通过 smoke 的 binary 被保留在 job-specific 路径：
+`target/agyflow-verified-8965106479a44d7cadd924e3edf52f55/release/agyflow`。
+SHA-256 为 `cd7f51e74545cd42c45df4a75f069549f02864ad131050bcceb021d7967c7555`。日志输出的 `verified_binary_for_AGYFLOW_BIN` 指向该 artifact。后续任何单独授权的 policy migration 必须显式设置 `AGYFLOW_BIN` 为这一路径，不能依赖共享或可能过时的 `release/agyflow`。
+
+该 revision 的只读 Codex 复审发现 Slurm verifier 未在安装/迁移说明中指出如何选用 job-specific artifact；`docs/INSTALLATION_AND_ROLLBACK.md` 现要求显式传入 `AGYFLOW_BIN`。最终文档复审待完成。原始 checkout 仍在 `2d3adc4bcd0263998c0fe1c2338bc892961c7a7a` 且未改动；没有执行 Git push。

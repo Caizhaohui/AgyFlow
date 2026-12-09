@@ -1,12 +1,21 @@
 # 安装与回退
 
-源码构建最低经验证工具链为 Rust 1.89，当前实测平台为 Linux x86_64 与 Git。HPC 构建、测试和 Clippy 在已授权 Slurm 计算节点执行。Windows、macOS、其他架构和非本机文件系统尚未验证。文件身份依赖规范路径与 Git common directory，移动仓库或在不同挂载路径访问可能产生不同项目 ID；跨主机 ID 映射未实现。目录描述符、symlink 拒绝、原子发布和锁语义也需在目标文件系统单独验证。直接试用仓库的 `target/release/agyflow`，或从计算节点安装到单独目录。
+源码构建最低经验证工具链为 Rust 1.89，当前实测平台为 Linux x86_64 与 Git。HPC 构建、测试和 Clippy 在已授权 Slurm 计算节点执行。Windows、macOS、其他架构和非本机文件系统尚未验证。文件身份依赖规范路径与 Git common directory，移动仓库或在不同挂载路径访问可能产生不同项目 ID；跨主机 ID 映射未实现。目录描述符、symlink 拒绝、原子发布和锁语义也需在目标文件系统单独验证。默认 Cargo 配置下可直接试用仓库的 `target/release/agyflow`；如配置了其他 target directory，应使用 Cargo 实际输出路径。
 
 ```bash
 cargo build --release --locked
 cargo install --path . --locked --root "$HOME/.local/agyflow"
 "$HOME/.local/agyflow/bin/agyflow" --version
 ```
+
+`scripts/slurm_verify.sh` 会依据 `cargo metadata` 使用当前有效的 Cargo target directory，在 job-private 目录构建并 smoke-test release binary。成功日志输出 `verified_binary_for_AGYFLOW_BIN=...`，指向保留的、job-specific 验证产物；该路径是验证 provenance 的权威二进制，不是共享 `release/agyflow` alias。任何单独授权的 policy-migration 命令都必须显式选择此日志中的路径，例如：
+
+```bash
+AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
+  python3 scripts/policy_migration.py plan
+```
+
+不要在 Slurm 验证后依赖未绑定 revision 的默认 `target/release/agyflow`。本轮未执行 policy migration 或生产操作；apply、rollback 与 verify 仍须遵循各自授权和 Runtime 保全要求。
 
 可选全局配置示例位于 `config/agyflow.example.toml`。仅把已核实的 CLI 与配置路径填入该示例，再由用户放入 XDG 配置目录。全局配置优先读取 `$XDG_CONFIG_HOME/agyflow/config.toml`；如其不存在，会只读兼容旧的 `agy-collab/config.toml`。现有 Runtime 和官方 CLI 保持其独立安装。插件目录是本地静态校验工件。安装 AgyFlow 可执行文件不会激活 Antigravity 插件。
 
