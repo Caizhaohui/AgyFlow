@@ -478,12 +478,25 @@ def is_default_crates_io(url):
     if not isinstance(url, str):
         return False
     parsed = urllib.parse.urlsplit(url.removeprefix("sparse+"))
+    if (
+        parsed.scheme != "https"
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or not parsed.hostname
+    ):
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port is not None:
+        return False
     path = parsed.path.rstrip("/")
-    return (
-        parsed.hostname == "index.crates.io" and path == ""
-    ) or (
-        parsed.hostname == "github.com"
-        and path == "/rust-lang/crates.io-index"
+    host = parsed.hostname.lower()
+    return (host == "index.crates.io" and path == "") or (
+        host == "github.com" and path == "/rust-lang/crates.io-index"
     )
 
 configured_url = None
