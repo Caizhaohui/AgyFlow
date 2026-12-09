@@ -232,6 +232,23 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         {
             continue;
         }
+        // Reject enclosing (including bare) repositories before writing anything.
+        let discovery = Command::new("git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "C")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
+            .current_dir(&parent)
+            .args(["rev-parse", "--is-inside-work-tree"])
+            .output()?;
+        let no_repository = !discovery.status.success()
+            && discovery.stderr.starts_with(b"fatal: not a git repository");
+        if !no_repository {
+            continue;
+        }
         let Ok(temp) = tempfile::Builder::new()
             .prefix("agyflow-fixture-'")
             .tempdir_in(&parent)
@@ -260,22 +277,7 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         if !executable || !removed_probe {
             continue;
         }
-        let output = Command::new("git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("LC_ALL", "C")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
-            .current_dir(&root)
-            .args(["rev-parse", "--is-inside-work-tree"])
-            .output()?;
-        let no_repository =
-            !output.status.success() && output.stderr.starts_with(b"fatal: not a git repository");
-        if no_repository {
-            return Ok(temp);
-        }
+        return Ok(temp);
     }
     Err(io::Error::other(
         "unable to create an executable fixture in a trusted temporary directory",

@@ -64,18 +64,25 @@ if command -v rustup > /dev/null 2>&1; then
     export AGYFLOW_RUSTUP_TOOLCHAIN
 fi
 AGYFLOW_CARGO_PATH=""
-for tool in cargo rustup rustc cc gcc c++ g++ clang clang++ ar ld; do
-    if tool_path="$(command -v "$tool")"; then
-        TOOL_DIR="$(dirname -- "$tool_path")"
-        if [[ "$TOOL_DIR" != /* ]]; then
-            TOOL_DIR="$REPO_ROOT/$TOOL_DIR"
-        fi
-        case ":$AGYFLOW_CARGO_PATH:" in
-            *":$TOOL_DIR:"*) ;;
-            *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$TOOL_DIR" ;;
-        esac
+while IFS= read -r path_dir; do
+    if [[ -z "$path_dir" || ! -d "$path_dir" ]]; then
+        continue
     fi
-done
+    for tool in cargo rustup rustc cc gcc c++ g++ clang clang++ ar ld; do
+        if [[ -x "$path_dir/$tool" ]]; then
+            if [[ "$path_dir" != /* ]]; then
+                path_dir="$REPO_ROOT/$path_dir"
+            fi
+            case ":$AGYFLOW_CARGO_PATH:" in
+                *":$path_dir:"*) ;;
+                *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$path_dir" ;;
+            esac
+            break
+        fi
+    done
+done <<EOF
+$(printf '%s\n' "$PATH" | tr ':' '\n')
+EOF
 AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME/.cargo/bin:/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
