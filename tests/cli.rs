@@ -216,6 +216,21 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         if has_git_marker {
             continue;
         }
+        let probe = root.join(".agyflow-exec-probe");
+        if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_err()
+            || fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_err()
+        {
+            continue;
+        }
+        let executable = Command::new(&probe)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(&root)
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if !executable || fs::remove_file(&probe).is_err() {
+            continue;
+        }
         let output = Command::new("git")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
