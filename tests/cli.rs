@@ -207,7 +207,10 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         if !parent.is_dir() {
             continue;
         }
-        let Ok(temp) = tempfile::tempdir_in(&parent) else {
+        let Ok(temp) = tempfile::Builder::new()
+            .prefix("agyflow-fixture-'")
+            .tempdir_in(&parent)
+        else {
             continue;
         };
         let Ok(root) = fs::canonicalize(temp.path()) else {
@@ -783,10 +786,10 @@ fn doctor_contains_probe_writes_and_reaps_its_process_group()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
     let exe = f.temp.path().join("opencode");
-    let marker = f.temp.path().join("home/probe-descendant-was-alive");
+    let marker = f.temp.path().join("probe-descendant-was-alive");
     fs::write(
         &exe,
-        "#!/bin/sh\ncase \"$1\" in\n --help) touch \"$HOME/probe-write\"; (sleep 1; touch \"$HOME/probe-descendant-was-alive\") & echo '--version models session run';;\n --version) printf 'opencode v2.4.4\\n';;\n *) exit 11;;\nesac\n",
+        "#!/bin/sh\ncase \"$1\" in\n --help) touch \"$HOME/probe-write\"; (sleep 1; touch \"${0%/*}/probe-descendant-was-alive\") & echo '--version models session run';;\n --version) printf 'opencode v2.4.4\\n';;\n *) exit 11;;\nesac\n",
     )?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
     f.global(&format!(
