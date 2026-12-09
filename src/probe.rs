@@ -84,6 +84,68 @@ fn is_executable(path: &Path) -> bool {
     metadata.is_file()
 }
 
+fn trusted_temp_parent(parent: &Path, current_uid: u32) -> bool {
+    parent.ancestors().all(|directory| {
+        let Ok(metadata) = fs::symlink_metadata(directory) else {
+            return false;
+        };
+        let mode = metadata.mode();
+        let owned_private =
+            (metadata.uid() == 0 || metadata.uid() == current_uid) && mode & 0o022 == 0;
+        let root_sticky = metadata.uid() == 0 && mode & 0o1002 == 0o1002;
+        metadata.is_dir() && (owned_private || root_sticky)
+    })
+}
+
+fn executable_tempdir() -> Option<tempfile::TempDir> {
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let current_uid = fs::metadata(home).ok()?.uid();
+    let mut candidates = std::env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect::<Vec<_>>();
+    candidates.extend([PathBuf::from("/tmp/opencode"), PathBuf::from("/tmp")]);
+    for candidate in candidates {
+        let Ok(parent) = fs::canonicalize(candidate) else {
+            continue;
+        };
+        let enclosing_git = parent.ancestors().any(|directory| {
+            match fs::symlink_metadata(directory.join(".git")) {
+                Ok(_) => true,
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            }
+        });
+        if !parent.is_dir() || !trusted_temp_parent(&parent, current_uid) || enclosing_git {
+            continue;
+        }
+        let Ok(temporary) = tempfile::tempdir_in(&parent) else {
+            continue;
+        };
+        let probe = temporary.path().join(".agyflow-exec-probe");
+        if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_err() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_err() {
+                continue;
+            }
+        }
+        let executable = Command::new(&probe)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(temporary.path())
+            .output()
+            .is_ok_and(|output| output.status.success());
+        let removed_probe = fs::remove_file(&probe).is_ok();
+        if executable && removed_probe {
+            return Some(temporary);
+        }
+    }
+    None
+}
+
 pub fn inspect(tool: Tool, exe: Option<PathBuf>) -> Probe {
     let mut report = Probe {
         cli: tool.name(),
@@ -97,17 +159,7 @@ pub fn inspect(tool: Tool, exe: Option<PathBuf>) -> Probe {
         return report;
     };
     // OpenCode creates cache and log directories even for metadata commands.
-    let trusted_tmp = fs::symlink_metadata("/tmp").is_ok_and(|metadata| {
-        metadata.is_dir()
-            && metadata.uid() == 0
-            && metadata.mode() & 0o7002 == 0o1002
-            && fs::canonicalize("/tmp").is_ok_and(|path| path == Path::new("/tmp"))
-    });
-    if !trusted_tmp {
-        report.detail = "Unable to create isolated probe directory";
-        return report;
-    }
-    let Ok(home) = tempfile::tempdir_in("/tmp") else {
+    let Some(home) = executable_tempdir() else {
         report.detail = "Unable to create isolated probe directory";
         return report;
     };

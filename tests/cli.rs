@@ -208,36 +208,37 @@ impl Fixture {
 }
 
 fn isolated_tempdir() -> io::Result<TempDir> {
-    let parent = Path::new("/tmp");
-    let metadata = fs::symlink_metadata(parent)?;
-    if !metadata.is_dir()
-        || metadata.uid() != 0
-        || metadata.mode() & 0o7002 != 0o1002
-        || fs::canonicalize(parent)? != parent
-    {
-        return Err(io::Error::other(
-            "/tmp is not a trusted root-owned sticky temporary directory",
-        ));
-    }
-    let temp = tempfile::Builder::new()
-        .prefix("agyflow-fixture-'")
-        .tempdir_in(parent)?;
-    {
+    let current_uid = fs::metadata(".")?.uid();
+    let mut candidates = env::var_os("TMPDIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect::<Vec<_>>();
+    candidates.extend([PathBuf::from("/tmp/opencode"), PathBuf::from("/tmp")]);
+    for candidate in candidates {
+        let Ok(parent) = fs::canonicalize(candidate) else {
+            continue;
+        };
+        if !parent.is_dir() || !trusted_temp_parent(&parent, current_uid) || has_git_marker(&parent)
+        {
+            continue;
+        }
+        let Ok(temp) = tempfile::Builder::new()
+            .prefix("agyflow-fixture-'")
+            .tempdir_in(&parent)
+        else {
+            continue;
+        };
         let Ok(root) = fs::canonicalize(temp.path()) else {
-            return Err(io::Error::other("unable to canonicalize isolated fixture"));
+            continue;
         };
         if has_git_marker(&root) {
-            return Err(io::Error::other(
-                "isolated fixture is inside an enclosing Git worktree",
-            ));
+            continue;
         }
         let probe = root.join(".agyflow-exec-probe");
         if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_err()
             || fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_err()
         {
-            return Err(io::Error::other(
-                "unable to create isolated fixture executable probe",
-            ));
+            continue;
         }
         let executable = Command::new(&probe)
             .env_clear()
@@ -245,8 +246,9 @@ fn isolated_tempdir() -> io::Result<TempDir> {
             .current_dir(&root)
             .output()
             .is_ok_and(|output| output.status.success());
-        if !executable || fs::remove_file(&probe).is_err() {
-            return Err(io::Error::other("isolated fixture executable probe failed"));
+        let removed_probe = fs::remove_file(&probe).is_ok();
+        if !executable || !removed_probe {
+            continue;
         }
         let output = Command::new("git")
             .env_clear()
@@ -266,8 +268,21 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         }
     }
     Err(io::Error::other(
-        "unable to create a fixture outside enclosing Git worktrees",
+        "unable to create an executable fixture in a trusted temporary directory",
     ))
+}
+
+fn trusted_temp_parent(parent: &Path, current_uid: u32) -> bool {
+    parent.ancestors().all(|directory| {
+        let Ok(metadata) = fs::symlink_metadata(directory) else {
+            return false;
+        };
+        let mode = metadata.mode();
+        let owned_private = metadata.uid() == 0 || metadata.uid() == current_uid;
+        let owned_private = owned_private && mode & 0o022 == 0;
+        let root_sticky = metadata.uid() == 0 && mode & 0o1002 == 0o1002;
+        metadata.is_dir() && (owned_private || root_sticky)
+    })
 }
 
 fn has_git_marker(path: &Path) -> bool {

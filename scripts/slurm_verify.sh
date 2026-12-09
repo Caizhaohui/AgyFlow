@@ -33,21 +33,70 @@ python3 - <<'PY'
 import os
 import pathlib
 import stat
+import subprocess
+import tempfile
 
-temporary_root = pathlib.Path("/tmp")
-metadata = temporary_root.lstat()
-if (
-    not stat.S_ISDIR(metadata.st_mode)
-    or metadata.st_uid != 0
-    or not metadata.st_mode & stat.S_ISVTX
-    or not metadata.st_mode & stat.S_IWOTH
-    or temporary_root.resolve(strict=True) != temporary_root
-):
-    raise SystemExit("/tmp is not a trusted root-owned sticky temporary directory")
-print(temporary_root)
+uid = os.geteuid()
+candidates = [os.environ.get("TMPDIR"), "/tmp/opencode", "/tmp"]
+seen = set()
+for candidate in candidates:
+    if not candidate:
+        continue
+    requested = pathlib.Path(os.path.abspath(candidate))
+    try:
+        parent = requested.resolve(strict=True)
+    except OSError:
+        continue
+    if parent != requested or parent in seen or not parent.is_dir():
+        continue
+    seen.add(parent)
+    trusted = True
+    for directory in (parent, *parent.parents):
+        try:
+            metadata = directory.lstat()
+        except OSError:
+            trusted = False
+            break
+        mode = metadata.st_mode
+        owned_private = metadata.st_uid in (0, uid) and mode & 0o022 == 0
+        root_sticky = (
+            metadata.st_uid == 0
+            and stat.S_ISDIR(mode)
+            and mode & 0o1002 == 0o1002
+        )
+        if not stat.S_ISDIR(mode) or not (owned_private or root_sticky):
+            trusted = False
+            break
+        if directory == pathlib.Path("/"):
+            break
+    if not trusted or any(
+        os.path.lexists(directory / ".git")
+        for directory in (parent, *parent.parents)
+    ):
+        continue
+    try:
+        with tempfile.TemporaryDirectory(prefix="agyflow-tmp-probe-", dir=parent) as temp:
+            probe = pathlib.Path(temp) / ".exec-probe"
+            probe.write_text("#!/bin/sh\nexit 0\n")
+            probe.chmod(0o700)
+            result = subprocess.run(
+                [str(probe)],
+                env={"PATH": "/usr/bin:/bin"},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if result.returncode == 0:
+                print(parent)
+                break
+    except OSError:
+        continue
+else:
+    raise SystemExit("no trusted executable temporary directory is available")
 PY
 )"
 export TMPDIR="$TEMP_ROOT"
+printf 'temporary_root=%s\n' "$TEMP_ROOT"
 SOURCE_STATUS="$(git status --porcelain --untracked-files=no)"
 printf '%s\n' "$SOURCE_STATUS"
 if [[ -n "$SOURCE_STATUS" ]]; then
@@ -60,17 +109,20 @@ SOURCE_SNAPSHOT_DIR="$(mktemp -d "$TEMP_ROOT/agyflow-source.XXXXXX")"
 cleanup_private_resources() {
     local status=$?
     trap - EXIT
-    if [[ -n "${PRIVATE_TARGET_TO_CLEAN:-}" ]]; then
-        case "$PRIVATE_TARGET_TO_CLEAN" in
-            "$CARGO_TARGET_ROOT"/agyflow-slurm-release.*)
-                rm -rf -- "$PRIVATE_TARGET_TO_CLEAN" || status=$?
+    for private_target in \
+        "${PRIVATE_CHECK_TARGET_TO_CLEAN:-}" \
+        "${PRIVATE_RELEASE_TARGET_TO_CLEAN:-}"; do
+        [[ -z "$private_target" ]] && continue
+        case "$private_target" in
+            "$CARGO_TARGET_ROOT"/agyflow-slurm-check.*|"$CARGO_TARGET_ROOT"/agyflow-slurm-release.*)
+                rm -rf -- "$private_target" || status=$?
                 ;;
             *)
                 printf '%s\n' "Refusing to remove unexpected private target path" >&2
                 status=1
                 ;;
         esac
-    fi
+    done
     if [[ -n "${SOURCE_SNAPSHOT_DIR:-}" ]]; then
         rm -rf -- "$SOURCE_SNAPSHOT_DIR" || status=$?
     fi
@@ -149,7 +201,12 @@ mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
 printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
 printf '%s\n' "cargo_environment=isolated HOME and CARGO_HOME; pinned snapshot config; offline dependencies; inherited flags and wrappers cleared"
-CARGO_BUILD_ENV=("${CARGO_ENV[@]}" "CARGO_TARGET_DIR=$CARGO_TARGET_ROOT")
+PRIVATE_CHECK_TARGET_TO_CLEAN=""
+PRIVATE_CHECK_TARGET_TO_CLEAN="$(
+    mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-check.XXXXXX"
+)"
+export PRIVATE_CHECK_TARGET_TO_CLEAN
+CARGO_BUILD_ENV=("${CARGO_ENV[@]}" "CARGO_TARGET_DIR=$PRIVATE_CHECK_TARGET_TO_CLEAN")
 "${CARGO_BUILD_ENV[@]}" cargo fmt --all --check
 "${CARGO_BUILD_ENV[@]}" cargo clippy --all-targets --locked -- -D warnings
 "${CARGO_BUILD_ENV[@]}" cargo test --locked
@@ -164,11 +221,12 @@ env -i \
     -v
 AGYFLOW_VERIFICATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 export AGYFLOW_VERIFICATION_ID
-PRIVATE_TARGET_TO_CLEAN=""
+PRIVATE_RELEASE_TARGET_TO_CLEAN=""
 AGYFLOW_PRIVATE_TARGET_DIR="$(
     mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-release.XXXXXX"
 )"
-PRIVATE_TARGET_TO_CLEAN="$AGYFLOW_PRIVATE_TARGET_DIR"
+PRIVATE_RELEASE_TARGET_TO_CLEAN="$AGYFLOW_PRIVATE_TARGET_DIR"
+export PRIVATE_RELEASE_TARGET_TO_CLEAN
 export AGYFLOW_PRIVATE_TARGET_DIR
 AGYFLOW_RELEASE_BINARY="$(
 python3 - <<'PY'
