@@ -47,20 +47,8 @@ if [[ "$ORIGINAL_CARGO_HOME" != /* ]]; then
     ORIGINAL_CARGO_HOME="$REPO_ROOT/$ORIGINAL_CARGO_HOME"
 fi
 export AGYFLOW_ORIGINAL_CARGO_HOME="$ORIGINAL_CARGO_HOME"
-AGYFLOW_RUSTUP_TOOLCHAIN=""
-if command -v rustup > /dev/null 2>&1; then
-    if [[ -n "${RUSTUP_TOOLCHAIN:-}" ]]; then
-        ACTIVE_RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN"
-    else
-        ACTIVE_RUSTUP_TOOLCHAIN="$(
-            rustup show active-toolchain | awk 'NR == 1 { print $1; exit }'
-        )"
-    fi
-    if [[ -z "$ACTIVE_RUSTUP_TOOLCHAIN" ]]; then
-        printf '%s\n' "Unable to resolve the active Rust toolchain" >&2
-        exit 1
-    fi
-    AGYFLOW_RUSTUP_TOOLCHAIN="$ACTIVE_RUSTUP_TOOLCHAIN"
+AGYFLOW_RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
+if [[ -n "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
     export AGYFLOW_RUSTUP_TOOLCHAIN
 fi
 AGYFLOW_CARGO_PATH=""
@@ -93,13 +81,7 @@ EOF
 AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME/.cargo/bin:/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
-if [[ -n "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
-    RUSTUP_ENV=("RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN")
-    printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
-else
-    RUSTUP_ENV=()
-    printf '%s\n' "rustup_toolchain=unresolved; isolated builds use cargo and rustc from the isolated path"
-fi
+RUSTUP_ENV=()
 CHECKOUT_REVISION="$(git rev-parse --verify HEAD)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     printf 'checkout revision %s differs from submitted revision %s\n' \
@@ -356,6 +338,31 @@ PY
 CARGO_TEST_HOME_DIR="$SOURCE_SNAPSHOT_DIR/.agyflow-test-home"
 mkdir -p -- "$CARGO_TEST_HOME_DIR"
 export CARGO_TEST_HOME_DIR
+RUSTUP_BIN="$(PATH="$AGYFLOW_CARGO_PATH" command -v rustup || true)"
+if [[ -n "$RUSTUP_BIN" ]]; then
+    if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
+        AGYFLOW_RUSTUP_TOOLCHAIN="$(
+            cd "$SOURCE_SNAPSHOT_DIR"
+            env -i \
+                "HOME=$CARGO_TEST_HOME_DIR" \
+                "PATH=$AGYFLOW_CARGO_PATH" \
+                "RUSTUP_HOME=$RUSTUP_HOME" \
+                "LC_ALL=C" \
+                "$RUSTUP_BIN" show active-toolchain |
+                awk 'NR == 1 { print $1; exit }'
+        )"
+    fi
+    if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
+        printf '%s\n' "Unable to resolve the Rust toolchain from the pinned snapshot" >&2
+        exit 1
+    fi
+    export AGYFLOW_RUSTUP_TOOLCHAIN
+    RUSTUP_ENV=("RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN")
+    printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
+else
+    RUSTUP_ENV=()
+    printf '%s\n' "rustup_toolchain=not-used; isolated PATH provides cargo and rustc directly"
+fi
 CHECKOUT_TARGET_PROBE_ENV=(
     env -i
     "HOME=$CARGO_TEST_HOME_DIR"
@@ -806,7 +813,7 @@ printf '%s\n' "cargo_cache_bootstrap=check locked dependencies offline first; ne
 if "${CARGO_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" fetch --locked --offline; then
     printf 'cargo_cache_bootstrap=warm cache satisfied the locked dependencies\n'
 elif "${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false" \
-    cargo "${CARGO_CONFIG_ARGS[@]}" fetch --locked; then
+    cargo "${CARGO_CONFIG_ARGS[@]}" --config net.offline=false fetch --locked; then
     printf 'cargo_cache_bootstrap=fetched locked dependencies\n'
 else
     printf '%s\n' "cargo fetch failed; validating the warm cache against the lockfile" >&2
