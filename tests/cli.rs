@@ -194,6 +194,9 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         .collect::<Vec<_>>();
     parents.extend([PathBuf::from("/tmp/opencode"), PathBuf::from("/tmp")]);
     for parent in parents {
+        let Ok(parent) = fs::canonicalize(parent) else {
+            continue;
+        };
         if !parent.is_dir() {
             continue;
         }
