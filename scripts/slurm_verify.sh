@@ -373,7 +373,6 @@ with executable_temporary_directory() as temporary:
     )
     artifact_root.mkdir()
     published_binary = artifact_root / binary_relative_path
-    release_alias = cargo_target_root / binary_relative_path
 
     def atomic_publish(source, destination):
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -398,7 +397,6 @@ with executable_temporary_directory() as temporary:
                 temporary_binary.unlink()
 
     atomic_publish(binary, published_binary)
-    atomic_publish(binary, release_alias)
     private_digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     published_digest = hashlib.sha256(published_binary.read_bytes()).hexdigest()
     check(
@@ -406,7 +404,25 @@ with executable_temporary_directory() as temporary:
         "job-specific published artifact differs from the smoke-tested binary",
     )
     print(f"published_verified_binary={published_binary}")
-    print(f"release_alias={release_alias} (convenience only)")
     print(f"published_verified_sha256={published_digest}")
 PY
-sha256sum "$AGYFLOW_RELEASE_BINARY"
+AGYFLOW_BIN="$(
+python3 - <<'PY'
+import os
+import pathlib
+
+binary = pathlib.Path(os.environ["AGYFLOW_RELEASE_BINARY"]).resolve(strict=True)
+private_target = pathlib.Path(
+    os.environ["AGYFLOW_PRIVATE_TARGET_DIR"]
+).resolve(strict=True)
+relative_path = binary.relative_to(private_target)
+artifact_root = pathlib.Path(os.environ["CARGO_TARGET_ROOT"]).resolve(strict=True)
+artifact_root /= f"agyflow-verified-{os.environ['AGYFLOW_VERIFICATION_ID']}"
+print(artifact_root / relative_path)
+PY
+)"
+export AGYFLOW_BIN
+test -x "$AGYFLOW_BIN"
+"$AGYFLOW_BIN" --version
+printf 'verified_binary_for_AGYFLOW_BIN=%s\n' "$AGYFLOW_BIN"
+sha256sum "$AGYFLOW_BIN"
