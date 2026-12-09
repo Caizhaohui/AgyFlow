@@ -89,6 +89,27 @@ import tempfile
 uid = os.geteuid()
 candidates = [os.environ.get("TMPDIR"), "/tmp/opencode", "/tmp"]
 seen = set()
+
+def inside_git_repository(directory):
+    result = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=directory,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode == 0:
+        return True
+    return not result.stderr.startswith(b"fatal: not a git repository")
+
 for candidate in candidates:
     if not candidate:
         continue
@@ -126,7 +147,7 @@ for candidate in candidates:
         os.path.lexists(directory / ".cargo/config.toml")
         or os.path.lexists(directory / ".cargo/config")
         for directory in (parent, *parent.parents)
-    ):
+    ) or inside_git_repository(parent):
         continue
     try:
         with tempfile.TemporaryDirectory(prefix="agyflow-tmp-probe-", dir=parent) as temp:
@@ -395,7 +416,14 @@ def registry_host(url):
     parsed = urllib.parse.urlsplit(url.removeprefix("sparse+"))
     if parsed.scheme != "https" or not parsed.hostname:
         return None
-    if parsed.username or parsed.password or "\n" in url or "\r" in url:
+    if (
+        parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or "\n" in url
+        or "\r" in url
+    ):
         return None
     return parsed.hostname
 
@@ -792,6 +820,26 @@ def check(condition, message):
     if not condition:
         raise SystemExit(message)
 
+def inside_git_repository(directory):
+    result = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=directory,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode == 0:
+        return True
+    return not result.stderr.startswith(b"fatal: not a git repository")
+
 def isolated_temporary_directory():
     parent = pathlib.Path(os.environ["TMPDIR"])
     check(parent.is_absolute() and parent.resolve(strict=True) == parent,
@@ -816,8 +864,8 @@ def isolated_temporary_directory():
         not any(
             os.path.lexists(directory / ".git")
             for directory in (parent, *parent.parents)
-        ),
-        "fixture parent is inside a Git worktree",
+        ) and not inside_git_repository(parent),
+        "fixture parent is inside a Git repository",
     )
     try:
         temporary = tempfile.TemporaryDirectory(
