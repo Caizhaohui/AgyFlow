@@ -50,7 +50,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> io::Result<Self> {
-        let temp = tempfile::tempdir()?;
+        let temp = isolated_tempdir()?;
         let project = temp.path().join("project");
         let xdg = temp.path().join("xdg");
         let home = temp.path().join("home");
@@ -185,6 +185,30 @@ impl Fixture {
         let value = serde_json::from_slice(&output.stdout)?;
         Ok((output, value))
     }
+}
+
+fn isolated_tempdir() -> io::Result<TempDir> {
+    for parent in [Path::new("/tmp/opencode"), Path::new("/tmp")] {
+        if !parent.is_dir() {
+            continue;
+        }
+        let temp = tempfile::tempdir_in(parent)?;
+        let output = Command::new("git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
+            .current_dir(temp.path())
+            .args(["rev-parse", "--show-toplevel"])
+            .output()?;
+        if !output.status.success() {
+            return Ok(temp);
+        }
+    }
+    Err(io::Error::other(
+        "unable to create a fixture outside enclosing Git worktrees",
+    ))
 }
 
 #[test]
