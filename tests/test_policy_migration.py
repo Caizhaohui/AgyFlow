@@ -198,6 +198,68 @@ class PolicyBinaryBindingTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
         self.assertTrue(preflight_calls)
 
+    def test_trusted_staging_root_rejects_alias_and_unsafe_permissions(self):
+        target = self.root / "target"
+        target.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(target, target_is_directory=True)
+        unsafe = self.root / "unsafe"
+        unsafe.mkdir()
+        unsafe.chmod(0o777)
+
+        self.assertFalse(policy_migration.trusted_staging_root(alias))
+        self.assertFalse(policy_migration.trusted_staging_root(unsafe))
+        self.assertTrue(policy_migration.trusted_staging_root(target))
+
+    def test_readable_nonexecutable_artifact_stages_in_first_trusted_root(self):
+        executable = self.root / "verified binary"
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o600)
+        digest = hashlib.sha256(executable.read_bytes()).hexdigest()
+        config_dir = self.root / "config"
+        candidate_dir = self.root / "candidate"
+        config_dir.mkdir()
+        candidate_dir.mkdir()
+        for directory in (config_dir, candidate_dir):
+            for name in policy_migration.FILES:
+                (directory / name).write_text("fixture\n")
+
+        trusted_roots = []
+        staging_roots = []
+        real_mkdtemp = tempfile.mkdtemp
+
+        def trusted_root(path):
+            trusted_roots.append(str(path))
+            return str(path) == "/tmp"
+
+        def staging_mkdtemp(*args, **kwargs):
+            staging_roots.append(kwargs["dir"])
+            kwargs["dir"] = self.root
+            return real_mkdtemp(*args, **kwargs)
+
+        with mock.patch.object(policy_migration, "BIN", executable):
+            with mock.patch.object(policy_migration, "DIGEST_OVERRIDE", digest):
+                with mock.patch.object(policy_migration, "CONFIG_DIR", config_dir):
+                    with mock.patch.object(policy_migration, "CANDIDATE", candidate_dir):
+                        with mock.patch.object(
+                            policy_migration, "trusted_staging_root", trusted_root
+                        ):
+                            with mock.patch.object(
+                                policy_migration.tempfile,
+                                "mkdtemp",
+                                side_effect=staging_mkdtemp,
+                            ):
+                                verified = policy_migration.validate_inputs(
+                                    create_state=False
+                                )
+
+        self.addCleanup(policy_migration._cleanup_verified_bin_dirs)
+        self.assertEqual(trusted_roots, ["/tmp/opencode", "/tmp"])
+        self.assertEqual(staging_roots, ["/tmp"])
+        self.assertEqual(verified.original, executable.resolve())
+        self.assertEqual(verified.executable.read_bytes(), executable.read_bytes())
+        self.assertEqual(stat.S_IMODE(executable.stat().st_mode), 0o600)
+
 
 if __name__ == "__main__":
     unittest.main()

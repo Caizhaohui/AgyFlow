@@ -560,7 +560,10 @@ for config_path in config_paths:
         for source_name, source_config in sources.items():
             if isinstance(source_config, dict):
                 configured_sources.setdefault(source_name, {}).update(source_config)
-                source_origins[source_name] = config_origin
+                origins = source_origins.setdefault(source_name, {})
+                for key in ("directory", "local-registry"):
+                    if isinstance(source_config.get(key), str):
+                        origins[key] = config_origin
     registries = config.get("registries", {})
     crates_io_registry = (
         registries.get("crates-io", {})
@@ -591,15 +594,18 @@ if replacement:
             source_config = configured_sources.get(name)
             if source_config is None:
                 raise SystemExit(f"Cargo source replacement target is undefined: {name}")
-            for key in ("directory", "local-registry"):
-                if isinstance(source_config.get(key), str):
-                    return ("local", key, source_config[key], name)
+            # Cargo follows a replacement before interpreting the terminal
+            # source, so a source with both replace-with and a local path uses
+            # the redirect target.
             next_replacement = source_config.get("replace-with")
             if next_replacement is not None:
                 if not isinstance(next_replacement, str):
                     raise SystemExit("Cargo source replacement must be a source name")
                 name = next_replacement
                 continue
+            for key in ("directory", "local-registry"):
+                if isinstance(source_config.get(key), str):
+                    return ("local", key, source_config[key], name)
             registry_url = source_config.get("registry")
             if isinstance(registry_url, str):
                 return ("registry", None, registry_url, name)
@@ -607,7 +613,9 @@ if replacement:
 
     chain_kind, chain_key, chain_value, chain_name = resolve_source_chain(replacement)
     if chain_kind == "local":
-        source_origin = source_origins.get(chain_name, original_cargo_home.parent)
+        source_origin = source_origins.get(chain_name, {}).get(
+            chain_key, original_cargo_home.parent
+        )
         local_source_path = pathlib.Path(chain_value)
         if not local_source_path.is_absolute():
             local_source_path = source_origin / local_source_path

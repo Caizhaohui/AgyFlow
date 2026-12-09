@@ -25,6 +25,7 @@ import shlex
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -219,6 +220,35 @@ def require_readable_regular(path: pathlib.Path) -> pathlib.Path:
     return resolved
 
 
+def trusted_staging_root(path: pathlib.Path) -> bool:
+    """Mirror the Slurm verifier's trust checks for a staging root."""
+    requested = pathlib.Path(os.path.abspath(path))
+    try:
+        resolved = requested.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    if resolved != requested or not resolved.is_dir():
+        return False
+    uid = os.geteuid()
+    for directory in (resolved, *resolved.parents):
+        try:
+            metadata = directory.lstat()
+        except OSError:
+            return False
+        mode = metadata.st_mode
+        owned_private = metadata.st_uid in (0, uid) and mode & 0o022 == 0
+        root_sticky = (
+            metadata.st_uid == 0
+            and stat.S_ISDIR(mode)
+            and mode & 0o1002 == 0o1002
+        )
+        if not stat.S_ISDIR(mode) or not (owned_private or root_sticky):
+            return False
+        if directory == pathlib.Path("/"):
+            break
+    return True
+
+
 def validate_inputs(
     create_state: bool = True,
     binary: pathlib.Path | None = None,
@@ -252,8 +282,13 @@ def validate_inputs(
     staged_binary: pathlib.Path | None = None
     staging_failure = "no staging root was usable"
     # Explicitly try the scratch roots the Slurm verifier approves, so a noexec
-    # TMPDIR cannot block rollback while an executable root is available.
-    for staging_root in (None, "/tmp", "/var/tmp", "/tmp/opencode"):
+    # TMPDIR cannot block rollback while an executable root is available. Every
+    # root passes the same ownership, permission, and alias checks first.
+    staging_roots = ("/tmp/opencode", "/tmp", "/var/tmp")
+    for staging_root in staging_roots:
+        if not trusted_staging_root(pathlib.Path(staging_root)):
+            staging_failure = f"staging root is not trusted: {staging_root}"
+            continue
         try:
             candidate_binary = _stage_verified_binary(
                 resolved_original.name, artifact_bytes, staging_root
