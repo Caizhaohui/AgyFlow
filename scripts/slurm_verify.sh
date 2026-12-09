@@ -17,12 +17,15 @@ if sys.version_info < (3, 11):
 PY
 
 hostname
-git rev-parse HEAD
-git status --porcelain
+SOURCE_REVISION="$(git rev-parse --verify HEAD)"
+printf 'source_revision=%s\n' "$SOURCE_REVISION"
+SOURCE_STATUS="$(git status --porcelain --untracked-files=all)"
+printf '%s\n' "$SOURCE_STATUS"
+if [[ -n "$SOURCE_STATUS" ]]; then
+    printf '%s\n' "Slurm verification requires a clean checkout" >&2
+    exit 1
+fi
 rustc --version
-cargo fmt --all --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
 CARGO_TARGET_ROOT="$(
 python3 - <<'PY'
 import json
@@ -39,23 +42,71 @@ PY
 )"
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
+SOURCE_SNAPSHOT_DIR="$(
+python3 - <<'PY'
+import os
+import pathlib
+import tempfile
+
+candidates = []
+if os.environ.get("TMPDIR"):
+    candidates.append(pathlib.Path(os.environ["TMPDIR"]))
+candidates.extend((pathlib.Path("/tmp/opencode"), pathlib.Path("/tmp")))
+seen = set()
+for parent in candidates:
+    try:
+        parent = parent.resolve(strict=True)
+    except OSError:
+        continue
+    if parent in seen or not parent.is_dir():
+        continue
+    seen.add(parent)
+    if any(
+        os.path.lexists(directory / ".git")
+        for directory in (parent, *parent.parents)
+    ):
+        continue
+    try:
+        print(tempfile.mkdtemp(prefix="agyflow-source-", dir=parent))
+        break
+    except OSError:
+        continue
+else:
+    raise SystemExit("no isolated temporary directory is available for source snapshot")
+PY
+)"
+cleanup_private_resources() {
+    local status=$?
+    trap - EXIT
+    if [[ -n "${AGYFLOW_PRIVATE_TARGET_DIR:-}" ]]; then
+        case "$AGYFLOW_PRIVATE_TARGET_DIR" in
+            "$CARGO_TARGET_ROOT"/agyflow-slurm-release.*)
+                rm -rf -- "$AGYFLOW_PRIVATE_TARGET_DIR" || status=$?
+                ;;
+            *)
+                printf '%s\n' "Refusing to remove unexpected private target path" >&2
+                status=1
+                ;;
+        esac
+    fi
+    if [[ -n "${SOURCE_SNAPSHOT_DIR:-}" ]]; then
+        rm -rf -- "$SOURCE_SNAPSHOT_DIR" || status=$?
+    fi
+    return "$status"
+}
+trap cleanup_private_resources EXIT
+git archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
+printf 'source_snapshot=%s\n' "$SOURCE_SNAPSHOT_DIR"
+export AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR"
+export CARGO_TARGET_DIR="$CARGO_TARGET_ROOT"
+cargo fmt --all --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --check
+cargo clippy --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --all-targets --locked -- -D warnings
+cargo test --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --locked
 AGYFLOW_VERIFICATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 export AGYFLOW_VERIFICATION_ID
 AGYFLOW_PRIVATE_TARGET_DIR="$(
     mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-release.XXXXXX"
 )"
-cleanup_private_target() {
-    case "$AGYFLOW_PRIVATE_TARGET_DIR" in
-        "$CARGO_TARGET_ROOT"/agyflow-slurm-release.*)
-            rm -rf -- "$AGYFLOW_PRIVATE_TARGET_DIR"
-            ;;
-        *)
-            printf '%s\n' "Refusing to remove unexpected private target path" >&2
-            return 1
-            ;;
-    esac
-}
-trap cleanup_private_target EXIT
 export AGYFLOW_PRIVATE_TARGET_DIR
 AGYFLOW_RELEASE_BINARY="$(
 python3 - <<'PY'
@@ -71,7 +122,15 @@ release_target_directory = pathlib.Path(
 build_environment = os.environ.copy()
 build_environment["CARGO_TARGET_DIR"] = str(release_target_directory)
 build = subprocess.Popen(
-    ["cargo", "build", "--release", "--locked", "--message-format=json"],
+    [
+        "cargo",
+        "build",
+        "--manifest-path",
+        str(pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"]) / "Cargo.toml"),
+        "--release",
+        "--locked",
+        "--message-format=json",
+    ],
     stdout=subprocess.PIPE,
     text=True,
     env=build_environment,
@@ -118,7 +177,7 @@ import sys
 import tempfile
 import tomllib
 
-repo = pathlib.Path.cwd()
+repo = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"]).resolve(strict=True)
 binary = pathlib.Path(os.environ["AGYFLOW_RELEASE_BINARY"]).resolve(strict=True)
 private_target_directory = pathlib.Path(
     os.environ["AGYFLOW_PRIVATE_TARGET_DIR"]

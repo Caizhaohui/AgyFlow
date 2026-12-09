@@ -20,6 +20,7 @@ import json
 import os
 import pathlib
 import secrets
+import shlex
 import socket
 import sqlite3
 import subprocess
@@ -788,10 +789,18 @@ def apply(confirm: bool) -> None:
         print(f"backup          : {backup_dir}")
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
-        print(
-            f"rollback        : {REPO / 'scripts/migrate_policy_v42.sh'} "
-            f"rollback --backup {backup_dir}"
+        rollback_command = (
+            f"AGYFLOW_BIN={shlex.quote(str(require_executable(BIN)))} "
+            + shlex.join(
+                [
+                    str(REPO / "scripts/migrate_policy_v42.sh"),
+                    "rollback",
+                    "--backup",
+                    str(backup_dir),
+                ]
+            )
         )
+        print(f"rollback        : {rollback_command}")
     finally:
         release_lock()
 
