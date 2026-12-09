@@ -117,6 +117,13 @@ class PolicyBinaryBindingTests(unittest.TestCase):
         self.assertEqual(words[-2:], ["--backup", str(backup)])
         self.assertEqual(words[1], str(policy_migration.REPO / "scripts/migrate_policy_v42.sh"))
 
+    def test_migration_requires_an_explicit_verified_binary(self):
+        with mock.patch.object(policy_migration, "BIN", None):
+            with self.assertRaises(SystemExit) as raised:
+                policy_migration.validate_inputs(create_state=False)
+
+        self.assertEqual(raised.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

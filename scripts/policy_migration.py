@@ -37,12 +37,8 @@ CANDIDATE = pathlib.Path(
         os.environ.get("AGYCOLLAB_CANDIDATE_DIR", REPO / "policy/v4.2-candidate"),
     )
 )
-BIN = pathlib.Path(
-    os.environ.get(
-        "AGYFLOW_BIN",
-        os.environ.get("AGYCOLLAB_BIN", REPO / "target/release/agyflow"),
-    )
-)
+BINARY_OVERRIDE = os.environ.get("AGYFLOW_BIN") or os.environ.get("AGYCOLLAB_BIN")
+BIN = pathlib.Path(BINARY_OVERRIDE) if BINARY_OVERRIDE else None
 # Keep the original state root so prior migration locks and recovery markers remain visible.
 STATE_DIR = pathlib.Path(
     os.environ.get("XDG_STATE_HOME", pathlib.Path.home() / ".local/state")
@@ -173,7 +169,13 @@ def require_executable(path: pathlib.Path) -> pathlib.Path:
 def validate_inputs(
     create_state: bool = True, binary: pathlib.Path | None = None
 ) -> pathlib.Path:
-    selected_binary = require_executable(BIN if binary is None else binary)
+    selected_override = BIN if binary is None else binary
+    if selected_override is None:
+        fail(
+            "set AGYFLOW_BIN to the job-specific verified executable "
+            "(AGYCOLLAB_BIN is accepted as a legacy alias)"
+        )
+    selected_binary = require_executable(selected_override)
     require_canonical_dir(CONFIG_DIR)
     require_canonical_dir(CANDIDATE)
     for base, label in ((CONFIG_DIR, "active"), (CANDIDATE, "candidate")):

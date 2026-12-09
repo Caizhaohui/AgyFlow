@@ -21,6 +21,7 @@ PY
 hostname
 SOURCE_REVISION="${AGYFLOW_SOURCE_REVISION:?Submit with scripts/submit_slurm_verify.sh to pin the source revision}"
 SOURCE_REVISION="$(git rev-parse --verify "${SOURCE_REVISION}^{commit}")"
+export AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION"
 printf 'source_revision=%s\n' "$SOURCE_REVISION"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 export AGYFLOW_REPO_ROOT="$REPO_ROOT"
@@ -168,9 +169,96 @@ export AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR"
 python3 - <<'PY'
 import os
 import pathlib
+import subprocess
 import stat
 
 snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
+repository = os.environ["AGYFLOW_REPO_ROOT"]
+revision = os.environ["AGYFLOW_SOURCE_REVISION"]
+tree = subprocess.run(
+    ["git", "ls-tree", "-rz", "--full-tree", revision],
+    cwd=repository,
+    check=True,
+    stdout=subprocess.PIPE,
+).stdout
+expected_files = {}
+expected_directories = set()
+for record in tree.split(b"\0"):
+    if not record:
+        continue
+    metadata, relative = record.split(b"\t", 1)
+    mode, kind, object_id = metadata.decode("ascii").split(" ")
+    if kind != "blob":
+        raise SystemExit(f"unsupported non-blob tree entry: {os.fsdecode(relative)}")
+    if mode not in ("100644", "100755", "120000"):
+        raise SystemExit(f"unsupported Git file mode {mode}: {os.fsdecode(relative)}")
+    expected_files[relative] = (mode, object_id)
+    components = relative.split(b"/")
+    for index in range(1, len(components)):
+        expected_directories.add(b"/".join(components[:index]))
+
+actual_files = {}
+actual_directories = set()
+for root, directories, files in os.walk(snapshot, followlinks=False):
+    root_path = pathlib.Path(root)
+    for name in list(directories):
+        path = root_path / name
+        relative = os.fsencode(path.relative_to(snapshot).as_posix())
+        if path.is_symlink():
+            actual_files[relative] = path
+            directories.remove(name)
+        else:
+            actual_directories.add(relative)
+    for name in files:
+        path = root_path / name
+        actual_files[os.fsencode(path.relative_to(snapshot).as_posix())] = path
+
+if set(actual_files) != set(expected_files):
+    missing = set(expected_files) - set(actual_files)
+    extra = set(actual_files) - set(expected_files)
+    raise SystemExit(
+        "snapshot paths differ from the pinned Git tree "
+        f"(missing={len(missing)}, extra={len(extra)})"
+    )
+if actual_directories != expected_directories:
+    missing = expected_directories - actual_directories
+    extra = actual_directories - expected_directories
+    raise SystemExit(
+        "snapshot directories differ from the pinned Git tree "
+        f"(missing={len(missing)}, extra={len(extra)})"
+    )
+
+for relative, (mode, object_id) in expected_files.items():
+    path = actual_files[relative]
+    metadata = path.lstat()
+    content = subprocess.run(
+        ["git", "cat-file", "blob", object_id],
+        cwd=repository,
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout
+    if mode == "120000":
+        if (
+            not stat.S_ISLNK(metadata.st_mode)
+            or os.fsencode(os.readlink(path)) != content
+        ):
+            raise SystemExit(
+                f"snapshot symlink differs from the Git blob: {os.fsdecode(relative)}"
+            )
+    else:
+        expected_executable = mode == "100755"
+        actual_executable = bool(metadata.st_mode & 0o111)
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or actual_executable != expected_executable
+            or path.read_bytes() != content
+        ):
+            raise SystemExit(
+                f"snapshot file differs from the Git blob: {os.fsdecode(relative)}"
+            )
+
+print("source_snapshot_integrity=exact pinned Git tree")
+
 config_dir = snapshot / ".cargo"
 if os.path.lexists(config_dir):
     metadata = config_dir.lstat()
@@ -268,7 +356,9 @@ def cached(host):
     return False
 
 configured_url = None
+configured_local_source = None
 configured_target_dir = None
+configured_sources = {}
 for config_path in (
     original_cargo_home / "config.toml",
     original_cargo_home / "config",
@@ -278,18 +368,44 @@ for config_path in (
     except (OSError, tomllib.TOMLDecodeError):
         continue
     sources = config.get("source", {})
-    crates_io = sources.get("crates-io", {})
+    if isinstance(sources, dict):
+        for source_name, source_config in sources.items():
+            if isinstance(source_config, dict):
+                configured_sources.setdefault(source_name, {}).update(source_config)
     build_config = config.get("build", {})
     if configured_target_dir is None and isinstance(build_config, dict):
         target_dir = build_config.get("target-dir")
         if isinstance(target_dir, str):
             configured_target_dir = pathlib.Path(target_dir)
-    configured_url = crates_io.get("registry")
-    replacement = crates_io.get("replace-with")
-    if replacement:
-        configured_url = sources.get(replacement, {}).get("registry") or configured_url
-    if configured_url:
-        break
+
+crates_io = configured_sources.get("crates-io", {})
+configured_url = crates_io.get("registry")
+replacement = crates_io.get("replace-with")
+if replacement:
+    replacement_config = configured_sources.get(replacement, {})
+    local_source_key = next(
+        (
+            key
+            for key in ("directory", "local-registry")
+            if isinstance(replacement_config.get(key), str)
+        ),
+        None,
+    )
+    if local_source_key is not None:
+        local_source_path = pathlib.Path(replacement_config[local_source_key])
+        if not local_source_path.is_absolute():
+            local_source_path = original_cargo_home.parent / local_source_path
+        try:
+            local_source_path = local_source_path.resolve(strict=True)
+        except OSError as error:
+            raise SystemExit(
+                "configured local Cargo source is unavailable"
+            ) from error
+        if not local_source_path.is_dir():
+            raise SystemExit("configured local Cargo source is not a directory")
+        configured_local_source = (local_source_key, local_source_path)
+    else:
+        configured_url = replacement_config.get("registry") or configured_url
 
 override_url = os.environ.get("AGYFLOW_CARGO_REGISTRY_URL")
 if override_url:
@@ -308,7 +424,22 @@ else:
 
 lines = ["[net]", "git-fetch-with-cli = true", "offline = true", ""]
 label = "crates.io default"
-if selected_url and not is_default_crates_io(selected_url):
+if configured_local_source is not None:
+    source_key, source_path = configured_local_source
+    lines = [
+        "[source.crates-io]",
+        'replace-with = "agyflow-configured-local-source"',
+        "",
+        "[source.agyflow-configured-local-source]",
+        f"{source_key} = {json.dumps(str(source_path))}",
+        "",
+        "[net]",
+        "git-fetch-with-cli = true",
+        "offline = true",
+        "",
+    ]
+    label = f"local {source_key}"
+elif selected_url and not is_default_crates_io(selected_url):
     host = registry_host(selected_url)
     if host is None:
         raise SystemExit("selected Cargo registry must be a credential-free HTTPS URL")

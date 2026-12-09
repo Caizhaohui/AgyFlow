@@ -23,6 +23,11 @@
 
 迁移实现为 [`scripts/policy_migration.py`](../scripts/policy_migration.py)，入口为 [`scripts/migrate_policy_v42.sh`](../scripts/migrate_policy_v42.sh)。脚本只替换四个策略文档，不执行 Runtime 代码。
 
+AgyFlow rename 后，`plan`、`apply`、`rollback` 与 `verify` 都要求显式设置
+`AGYFLOW_BIN` 为 Slurm 日志中的 job-specific verified artifact；旧变量
+`AGYCOLLAB_BIN` 仅作为兼容别名。不会再默认选择可能过期的
+`target/release/agyflow`。
+
 `plan` 门禁：
 
 1. 活动目录、候选目录、状态目录、CLI 二进制均为绝对规范路径，目录不是符号链接。
@@ -123,21 +128,24 @@
 回滚到最初 V4.0：
 
 ```bash
-scripts/migrate_policy_v42.sh rollback \
+AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
+  scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z
 ```
 
 回滚到绑定说明修正前的 V4.2（指纹 `7c11d3...`）：
 
 ```bash
-scripts/migrate_policy_v42.sh rollback \
+AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
+  scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v42-20261208T060111Z
 ```
 
 回滚到加固前的 V4.2（指纹 `5c7ec2...`）：
 
 ```bash
-scripts/migrate_policy_v42.sh rollback \
+AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
+  scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v42-akg0agwv
 ```
 
