@@ -649,6 +649,15 @@ if override_url:
         raise SystemExit(
             "AGYFLOW_CARGO_REGISTRY_URL conflicts with a configured local Cargo source"
         )
+    if (
+        configured_url
+        and not is_default_crates_io(configured_url)
+        and is_default_crates_io(override_url)
+    ):
+        raise SystemExit(
+            "AGYFLOW_CARGO_REGISTRY_URL selects crates.io but the pinned Cargo "
+            "configuration redirects crates.io to a different registry"
+        )
     derived_protocol = registry_protocol(override_url)
     if effective_protocol is not None and effective_protocol != derived_protocol:
         raise SystemExit(
@@ -793,8 +802,10 @@ CARGO_ENV_BASE=(
 )
 CARGO_ENV=("${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=true")
 "${CARGO_ENV[@]}" rustc --version
-printf '%s\n' "cargo_cache_bootstrap=locked fetch attempted with network access; isolated checks stay offline"
-if "${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false" \
+printf '%s\n' "cargo_cache_bootstrap=check locked dependencies offline first; network is used only on cache miss"
+if "${CARGO_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" fetch --locked --offline; then
+    printf 'cargo_cache_bootstrap=warm cache satisfied the locked dependencies\n'
+elif "${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false" \
     cargo "${CARGO_CONFIG_ARGS[@]}" fetch --locked; then
     printf 'cargo_cache_bootstrap=fetched locked dependencies\n'
 else
