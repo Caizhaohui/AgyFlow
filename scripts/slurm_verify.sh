@@ -19,13 +19,6 @@ PY
 hostname
 SOURCE_REVISION="$(git rev-parse --verify HEAD)"
 printf 'source_revision=%s\n' "$SOURCE_REVISION"
-SOURCE_STATUS="$(git status --porcelain --untracked-files=all)"
-printf '%s\n' "$SOURCE_STATUS"
-if [[ -n "$SOURCE_STATUS" ]]; then
-    printf '%s\n' "Slurm verification requires a clean checkout" >&2
-    exit 1
-fi
-rustc --version
 CARGO_TARGET_ROOT="$(
 python3 - <<'PY'
 import json
@@ -42,6 +35,14 @@ PY
 )"
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
+SOURCE_STATUS="$(git status --porcelain --untracked-files=no)"
+printf '%s\n' "$SOURCE_STATUS"
+if [[ -n "$SOURCE_STATUS" ]]; then
+    printf '%s\n' "Slurm verification requires no tracked checkout changes" >&2
+    exit 1
+fi
+printf '%s\n' "source_snapshot_policy=archive of pinned HEAD; untracked files excluded"
+rustc --version
 SOURCE_SNAPSHOT_DIR="$(
 python3 - <<'PY'
 import os
@@ -78,10 +79,10 @@ PY
 cleanup_private_resources() {
     local status=$?
     trap - EXIT
-    if [[ -n "${AGYFLOW_PRIVATE_TARGET_DIR:-}" ]]; then
-        case "$AGYFLOW_PRIVATE_TARGET_DIR" in
+    if [[ -n "${PRIVATE_TARGET_TO_CLEAN:-}" ]]; then
+        case "$PRIVATE_TARGET_TO_CLEAN" in
             "$CARGO_TARGET_ROOT"/agyflow-slurm-release.*)
-                rm -rf -- "$AGYFLOW_PRIVATE_TARGET_DIR" || status=$?
+                rm -rf -- "$PRIVATE_TARGET_TO_CLEAN" || status=$?
                 ;;
             *)
                 printf '%s\n' "Refusing to remove unexpected private target path" >&2
@@ -104,9 +105,11 @@ cargo clippy --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --all-targets --l
 cargo test --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --locked
 AGYFLOW_VERIFICATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 export AGYFLOW_VERIFICATION_ID
+PRIVATE_TARGET_TO_CLEAN=""
 AGYFLOW_PRIVATE_TARGET_DIR="$(
     mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-release.XXXXXX"
 )"
+PRIVATE_TARGET_TO_CLEAN="$AGYFLOW_PRIVATE_TARGET_DIR"
 export AGYFLOW_PRIVATE_TARGET_DIR
 AGYFLOW_RELEASE_BINARY="$(
 python3 - <<'PY'

@@ -691,6 +691,7 @@ def apply(confirm: bool) -> None:
     if not confirm:
         fail("apply requires --confirm")
     validate_inputs()
+    selected_binary = require_executable(BIN)
     acquire_lock()
     try:
         check_recovery()
@@ -790,7 +791,7 @@ def apply(confirm: bool) -> None:
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
         rollback_command = (
-            f"AGYFLOW_BIN={shlex.quote(str(require_executable(BIN)))} "
+            f"AGYFLOW_BIN={shlex.quote(str(selected_binary))} "
             + shlex.join(
                 [
                     str(REPO / "scripts/migrate_policy_v42.sh"),
