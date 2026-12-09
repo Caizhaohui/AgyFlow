@@ -119,13 +119,14 @@ impl Project {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Output, Error> {
-    git_command(root)?
+    let isolate_configuration = env::var_os("AGYFLOW_TEST_ISOLATE_GIT_CONFIG").is_some();
+    git_command(root, isolate_configuration)?
         .args(args)
         .output()
         .map_err(|_| Error::Git)
 }
 
-fn git_command(root: &Path) -> Result<Command, Error> {
+fn git_command(root: &Path, isolate_configuration: bool) -> Result<Command, Error> {
     let binary = [
         "/usr/bin/git",
         "/bin/git",
@@ -141,10 +142,13 @@ fn git_command(root: &Path) -> Result<Command, Error> {
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .current_dir(root)
         .stdin(Stdio::null());
+    if isolate_configuration {
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    }
     Ok(command)
 }
 
@@ -155,8 +159,8 @@ mod tests {
     use super::{Path, git_command};
 
     #[test]
-    fn git_command_ignores_system_and_global_configuration() -> Result<(), super::Error> {
-        let command = git_command(Path::new("/"))?;
+    fn git_configuration_is_isolated_only_for_fixtures() -> Result<(), super::Error> {
+        let command = git_command(Path::new("/"), true)?;
         for (name, expected) in [
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -168,6 +172,13 @@ mod tests {
                 "missing isolated Git setting {name}"
             );
         }
+        let normal_command = git_command(Path::new("/"), false)?;
+        assert!(
+            normal_command
+                .get_envs()
+                .all(|(key, _)| key != OsStr::new("GIT_CONFIG_NOSYSTEM")
+                    && key != OsStr::new("GIT_CONFIG_GLOBAL"))
+        );
         Ok(())
     }
 }

@@ -186,6 +186,7 @@ with executable_temporary_directory() as temporary:
         "LC_ALL": "C",
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
+        "AGYFLOW_TEST_ISOLATE_GIT_CONFIG": "1",
         "GIT_TEMPLATE_DIR": str(git_template),
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "core.hooksPath",

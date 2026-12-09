@@ -178,6 +178,7 @@ impl Fixture {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.temp.path().join("home"))
             .env("XDG_CONFIG_HOME", &self.xdg)
+            .env("AGYFLOW_TEST_ISOLATE_GIT_CONFIG", "1")
             .current_dir(cwd)
             .args(args)
             .output()
@@ -666,6 +667,7 @@ fn status_cannot_execute_git_from_project_path_or_external_symlink()
             .env_clear()
             .env("HOME", f.temp.path().join("home"))
             .env("XDG_CONFIG_HOME", &f.xdg)
+            .env("AGYFLOW_TEST_ISOLATE_GIT_CONFIG", "1")
             .env(
                 "PATH",
                 std::env::join_paths([path.as_path(), Path::new("/usr/bin")])?,
