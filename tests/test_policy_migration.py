@@ -133,19 +133,29 @@ class PolicyBinaryBindingTests(unittest.TestCase):
 
     def test_rollback_command_binds_and_quotes_selected_binary(self):
         binary = self.root / "verified binary"
+        digest = "a" * 64
         backup = self.root / "policy backup"
 
-        command = policy_migration.rollback_command(binary, backup)
+        command = policy_migration.rollback_command(binary, digest, backup)
         words = shlex.split(command)
 
         self.assertEqual(words[0], f"AGYFLOW_BIN={binary}")
+        self.assertEqual(words[1], f"AGYFLOW_BIN_SHA256={digest}")
         self.assertEqual(words[-2:], ["--backup", str(backup)])
-        self.assertEqual(words[1], str(policy_migration.REPO / "scripts/migrate_policy_v42.sh"))
+        self.assertEqual(words[2], str(policy_migration.REPO / "scripts/migrate_policy_v42.sh"))
 
     def test_migration_requires_an_explicit_verified_binary(self):
         with mock.patch.object(policy_migration, "BIN", None):
             with self.assertRaises(SystemExit) as raised:
                 policy_migration.validate_inputs(create_state=False)
+
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_migration_requires_the_verified_digest(self):
+        with mock.patch.object(policy_migration, "BIN", self.root / "binary"):
+            with mock.patch.object(policy_migration, "DIGEST_OVERRIDE", None):
+                with self.assertRaises(SystemExit) as raised:
+                    policy_migration.validate_inputs(create_state=False)
 
         self.assertEqual(raised.exception.code, 2)
 

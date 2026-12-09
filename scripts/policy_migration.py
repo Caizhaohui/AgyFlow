@@ -38,6 +38,9 @@ CANDIDATE = pathlib.Path(
     )
 )
 BINARY_OVERRIDE = os.environ.get("AGYFLOW_BIN") or os.environ.get("AGYCOLLAB_BIN")
+DIGEST_OVERRIDE = os.environ.get("AGYFLOW_BIN_SHA256") or os.environ.get(
+    "AGYCOLLAB_BIN_SHA256"
+)
 BIN = pathlib.Path(BINARY_OVERRIDE) if BINARY_OVERRIDE else None
 # Keep the original state root so prior migration locks and recovery markers remain visible.
 STATE_DIR = pathlib.Path(
@@ -167,15 +170,34 @@ def require_executable(path: pathlib.Path) -> pathlib.Path:
 
 
 def validate_inputs(
-    create_state: bool = True, binary: pathlib.Path | None = None
-) -> pathlib.Path:
+    create_state: bool = True,
+    binary: pathlib.Path | None = None,
+    digest: str | None = None,
+) -> tuple[pathlib.Path, str]:
     selected_override = BIN if binary is None else binary
     if selected_override is None:
         fail(
             "set AGYFLOW_BIN to the job-specific verified executable "
             "(AGYCOLLAB_BIN is accepted as a legacy alias)"
         )
+    expected_digest = (digest or DIGEST_OVERRIDE or "").strip().lower() or None
+    if expected_digest is None:
+        fail(
+            "set AGYFLOW_BIN_SHA256 to the published_verified_sha256 from the "
+            "Slurm verification log (AGYCOLLAB_BIN_SHA256 is accepted as a "
+            "legacy alias)"
+        )
+    if len(expected_digest) != 64 or not all(
+        char in "0123456789abcdef" for char in expected_digest
+    ):
+        fail(f"AGYFLOW_BIN_SHA256 is not a 64-digit hex digest: {expected_digest}")
     selected_binary = require_executable(selected_override)
+    actual_digest = sha256_bytes(selected_binary.read_bytes())
+    if not secrets.compare_digest(actual_digest, expected_digest):
+        fail(
+            "executable does not match the Slurm-verified digest: "
+            f"expected {expected_digest} got {actual_digest}"
+        )
     require_canonical_dir(CONFIG_DIR)
     require_canonical_dir(CANDIDATE)
     for base, label in ((CONFIG_DIR, "active"), (CANDIDATE, "candidate")):
@@ -190,7 +212,7 @@ def validate_inputs(
         except OSError:
             fail(f"cannot create state directory: {STATE_DIR}")
         require_canonical_dir(STATE_DIR)
-    return selected_binary
+    return selected_binary, actual_digest
 
 
 def run_policy(policy_dir: pathlib.Path | None, binary: pathlib.Path) -> dict:
@@ -345,8 +367,12 @@ def print_state(label: str, state: dict) -> None:
     )
 
 
-def plan(binary: pathlib.Path | None = None) -> bool:
-    selected_binary = validate_inputs(create_state=False, binary=binary)
+def plan(
+    binary: pathlib.Path | None = None, digest: str | None = None
+) -> bool:
+    selected_binary, _ = validate_inputs(
+        create_state=False, binary=binary, digest=digest
+    )
     candidate = candidate_state(selected_binary)
     active = active_state(selected_binary)
     if binding_state(active) != "PASS":
@@ -538,9 +564,12 @@ def manifest_path(backup_dir: pathlib.Path) -> pathlib.Path:
     return backup_dir / "MANIFEST.json"
 
 
-def rollback_command(binary: pathlib.Path, backup_dir: pathlib.Path) -> str:
+def rollback_command(
+    binary: pathlib.Path, digest: str, backup_dir: pathlib.Path
+) -> str:
     return (
         f"AGYFLOW_BIN={shlex.quote(str(binary))} "
+        f"AGYFLOW_BIN_SHA256={shlex.quote(digest)} "
         + shlex.join(
             [
                 str(REPO / "scripts/migrate_policy_v42.sh"),
@@ -569,6 +598,7 @@ def write_manifest(
     backup_dir: pathlib.Path,
     *,
     binary: pathlib.Path,
+    digest: str,
     state: str,
     before: dict,
     before_files: dict[str, str],
@@ -603,7 +633,7 @@ def write_manifest(
             "binding": binding_state(target),
             "files": target_files,
         },
-        "rollback_command": rollback_command(binary, backup_dir),
+        "rollback_command": rollback_command(binary, digest, backup_dir),
     }
     if state == "COMPLETE":
         data["after"] = {
@@ -710,11 +740,11 @@ def rollback_from(backup_dir: pathlib.Path, binary: pathlib.Path) -> None:
 def apply(confirm: bool) -> None:
     if not confirm:
         fail("apply requires --confirm")
-    selected_binary = validate_inputs()
+    selected_binary, selected_digest = validate_inputs()
     acquire_lock()
     try:
         check_recovery()
-        if not plan(selected_binary):
+        if not plan(selected_binary, selected_digest):
             fail("migration gate is blocked")
         before = active_state(selected_binary)
         before_version = str(before.get("version") or "unknown")
@@ -744,6 +774,7 @@ def apply(confirm: bool) -> None:
         write_manifest(
             backup_dir,
             binary=selected_binary,
+            digest=selected_digest,
             state="IN_PROGRESS",
             before=before,
             before_files=before_files,
@@ -759,6 +790,7 @@ def apply(confirm: bool) -> None:
             write_manifest(
                 backup_dir,
                 binary=selected_binary,
+                digest=selected_digest,
                 state="ABORTED",
                 before=before,
                 before_files=before_files,
@@ -800,6 +832,7 @@ def apply(confirm: bool) -> None:
         write_manifest(
             backup_dir,
             binary=selected_binary,
+            digest=selected_digest,
             state="COMPLETE",
             before=before,
             before_files=before_files,
@@ -812,7 +845,9 @@ def apply(confirm: bool) -> None:
         print(f"backup          : {backup_dir}")
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
-        print(f"rollback        : {rollback_command(selected_binary, backup_dir)}")
+        print(
+            f"rollback        : {rollback_command(selected_binary, selected_digest, backup_dir)}"
+        )
     finally:
         release_lock()
 
@@ -820,7 +855,7 @@ def apply(confirm: bool) -> None:
 def rollback(backup: pathlib.Path | None) -> None:
     if backup is None:
         fail("rollback requires --backup; use the path recorded in MANIFEST.json")
-    selected_binary = validate_inputs()
+    selected_binary, _ = validate_inputs()
     acquire_lock()
     try:
         quiet, activity_state, leases, tasks = runtime_quiescent()
@@ -836,7 +871,7 @@ def rollback(backup: pathlib.Path | None) -> None:
 
 
 def verify() -> None:
-    selected_binary = validate_inputs(create_state=False)
+    selected_binary, _ = validate_inputs(create_state=False)
     state = active_state(selected_binary)
     print_state("active state", state)
     print(f"runtime binding  : {state.get('runtime', {}).get('binding')}")

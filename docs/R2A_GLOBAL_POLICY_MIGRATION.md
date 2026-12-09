@@ -129,6 +129,7 @@ AgyFlow rename 后，`plan`、`apply`、`rollback` 与 `verify` 都要求显式�
 
 ```bash
 AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
+AGYFLOW_BIN_SHA256="<published_verified_sha256>" \
   scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v40-20261208T055601Z
 ```
@@ -137,6 +138,7 @@ AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
 
 ```bash
 AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
+AGYFLOW_BIN_SHA256="<published_verified_sha256>" \
   scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v42-20261208T060111Z
 ```
@@ -145,6 +147,7 @@ AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
 
 ```bash
 AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
+AGYFLOW_BIN_SHA256="<published_verified_sha256>" \
   scripts/migrate_policy_v42.sh rollback \
   --backup ~/.config/ai-collaboration-v4/backup-v42-akg0agwv
 ```

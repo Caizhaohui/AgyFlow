@@ -108,7 +108,9 @@ import subprocess
 import tempfile
 
 uid = os.geteuid()
-candidates = [os.environ.get("TMPDIR"), "/tmp/opencode", "/tmp", "/var/tmp"]
+# Use only fixed, well-known scratch roots; inherited TMPDIR may point into
+# production directories that mere ownership does not authorize for testing.
+candidates = ["/tmp/opencode", "/tmp", "/var/tmp"]
 seen = set()
 
 def inside_git_repository(directory):

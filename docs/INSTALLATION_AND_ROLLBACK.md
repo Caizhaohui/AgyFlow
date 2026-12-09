@@ -12,8 +12,11 @@ cargo install --path . --locked --root "$HOME/.local/agyflow"
 
 ```bash
 AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
+AGYFLOW_BIN_SHA256="<published_verified_sha256>" \
   python3 scripts/policy_migration.py plan
 ```
+
+`AGYFLOW_BIN_SHA256` 必须与 Slurm 日志中的 `published_verified_sha256` 一致；脚本会重新计算所选可执行文件的哈希并拒绝不匹配的输入。
 
 不要在 Slurm 验证后依赖未绑定 revision 的默认 `target/release/agyflow`。本轮未执行 policy migration 或生产操作；apply、rollback 与 verify 仍须遵循各自授权和 Runtime 保全要求。
 
