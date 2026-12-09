@@ -190,10 +190,47 @@ if [[ -n "$SOURCE_STATUS" ]]; then
     exit 1
 fi
 printf '%s\n' "source_snapshot_policy=archive of pinned HEAD; untracked files excluded"
+SOURCE_SNAPSHOT_PARENT="$(
+    "$PYTHON_BIN" -I - <<'PY'
+import os
+import pathlib
+import stat
+
+repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"])
+requested = pathlib.Path(os.path.abspath(repository.parent))
+try:
+    resolved = requested.resolve(strict=True)
+except OSError as error:
+    raise SystemExit(f"source snapshot parent is unavailable: {requested}") from error
+if resolved != requested or not resolved.is_dir():
+    raise SystemExit("source snapshot parent must be a canonical directory")
+uid = os.geteuid()
+for directory in (resolved, *resolved.parents):
+    try:
+        metadata = directory.lstat()
+    except OSError as error:
+        raise SystemExit(f"unable to inspect source snapshot parent: {directory}") from error
+    mode = metadata.st_mode
+    if (
+        not stat.S_ISDIR(mode)
+        or metadata.st_uid not in (0, uid)
+        or mode & 0o022
+    ):
+        raise SystemExit(
+            f"source snapshot ancestors must be non-writable by other users: {directory}"
+        )
+    if directory == pathlib.Path("/"):
+        break
+print(resolved)
+PY
+)"
+printf 'source_snapshot_parent=%s\n' "$SOURCE_SNAPSHOT_PARENT"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CHECK_TARGET_TO_CLEAN=""
 PRIVATE_RELEASE_TARGET_TO_CLEAN=""
-SOURCE_SNAPSHOT_DIR="$(mktemp -d "$TEMP_ROOT/agyflow-source.XXXXXX")"
+SOURCE_SNAPSHOT_DIR="$(
+    mktemp -d "$SOURCE_SNAPSHOT_PARENT/agyflow-source.XXXXXX"
+)"
 cleanup_private_resources() {
     local status=$?
     trap - EXIT
@@ -212,7 +249,15 @@ cleanup_private_resources() {
         esac
     done
     if [[ -n "${SOURCE_SNAPSHOT_DIR:-}" ]]; then
-        rm -rf -- "$SOURCE_SNAPSHOT_DIR" || status=$?
+        case "$SOURCE_SNAPSHOT_DIR" in
+            "$SOURCE_SNAPSHOT_PARENT"/agyflow-source.*)
+                rm -rf -- "$SOURCE_SNAPSHOT_DIR" || status=$?
+                ;;
+            *)
+                printf '%s\n' "Refusing to remove unexpected source snapshot path" >&2
+                status=1
+                ;;
+        esac
     fi
     if [[ -n "${PRIVATE_CARGO_HOME_TO_CLEAN:-}" ]]; then
         case "$PRIVATE_CARGO_HOME_TO_CLEAN" in
@@ -374,7 +419,7 @@ else
     RUSTUP_ENV=()
     printf '%s\n' "rustup_toolchain=not-needed; selected cargo and rustc are standalone binaries"
 fi
-CHECKOUT_TARGET_PROBE_ENV=(
+CARGO_CONFIG_TARGET_PROBE_ENV=(
     env -i
     "HOME=$CARGO_TEST_HOME_DIR"
     "PATH=$AGYFLOW_CARGO_PATH"
@@ -387,27 +432,27 @@ CHECKOUT_TARGET_PROBE_ENV=(
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
-if CHECKOUT_METADATA="$(
+if CARGO_CONFIG_METADATA="$(
     (
-        cd "$REPO_ROOT" &&
-            "${CHECKOUT_TARGET_PROBE_ENV[@]}" cargo metadata \
+        cd "$SOURCE_SNAPSHOT_DIR" &&
+            "${CARGO_CONFIG_TARGET_PROBE_ENV[@]}" cargo metadata \
                 --no-deps --locked --offline --format-version 1
     ) 2>/dev/null
 )"; then
-    CHECKOUT_TARGET_DIR="$(
-        CHECKOUT_METADATA="$CHECKOUT_METADATA" "$PYTHON_BIN" -I - <<'PY'
+    CARGO_CONFIG_TARGET_DIR="$(
+        CARGO_CONFIG_METADATA="$CARGO_CONFIG_METADATA" "$PYTHON_BIN" -I - <<'PY'
 import json
 import os
 import pathlib
 
-metadata = json.loads(os.environ["CHECKOUT_METADATA"])
+metadata = json.loads(os.environ["CARGO_CONFIG_METADATA"])
 print(pathlib.Path(metadata["target_directory"]).resolve())
 PY
     )"
-    printf 'checkout_target_probe=%s\n' "$CHECKOUT_TARGET_DIR"
+    printf 'pinned_snapshot_target_probe=%s\n' "$CARGO_CONFIG_TARGET_DIR"
 else
-    CHECKOUT_TARGET_DIR=""
-    printf '%s\n' "checkout_target_probe=failed; falling back to snapshot metadata resolution" >&2
+    CARGO_CONFIG_TARGET_DIR=""
+    printf '%s\n' "pinned_snapshot_target_probe=failed; later metadata will resolve target_dir" >&2
 fi
 cd "$SOURCE_SNAPSHOT_DIR"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
@@ -788,8 +833,8 @@ for TARGET_ENV_NAME in CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR; do
         TARGET_METADATA_ENV+=("$TARGET_ENV_NAME=$TARGET_METADATA_VALUE")
     fi
 done
-if [[ -z "${CARGO_BUILD_TARGET_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" && -n "$CHECKOUT_TARGET_DIR" ]]; then
-    TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$CHECKOUT_TARGET_DIR")
+if [[ -z "${CARGO_BUILD_TARGET_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" && -n "$CARGO_CONFIG_TARGET_DIR" ]]; then
+    TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$CARGO_CONFIG_TARGET_DIR")
 fi
 CARGO_METADATA="$(
     "${TARGET_METADATA_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" metadata \
@@ -812,7 +857,7 @@ except ValueError:
 print(target)
 PY
 )"
-printf '%s\n' "cargo_target_resolution=checkout-context cargo metadata; environment overrides take precedence over parent, repository and Cargo-home target-dir settings"
+printf '%s\n' "cargo_target_resolution=pinned-snapshot metadata; environment overrides take precedence over Cargo configuration"
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
 printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
@@ -1272,8 +1317,8 @@ PY
 export AGYFLOW_BIN
 # The published copy is only written, never executed: smoke testing ran the
 # identical bytes from the job-private executable scratch target.
-PUBLISHED_DIGEST="$(sha256sum "$AGYFLOW_BIN" | awk '{print $1}')"
-SMOKED_DIGEST="$(sha256sum "$AGYFLOW_RELEASE_BINARY" | awk '{print $1}')"
+PUBLISHED_DIGEST="$(sha256sum < "$AGYFLOW_BIN" | awk '{print $1}')"
+SMOKED_DIGEST="$(sha256sum < "$AGYFLOW_RELEASE_BINARY" | awk '{print $1}')"
 if [[ "$PUBLISHED_DIGEST" != "$SMOKED_DIGEST" ]]; then
     printf '%s\n' "published artifact differs from the smoke-tested binary" >&2
     exit 1
