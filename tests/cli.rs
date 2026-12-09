@@ -203,17 +203,6 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         let Ok(root) = fs::canonicalize(temp.path()) else {
             continue;
         };
-        let output = Command::new("git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("LC_ALL", "C")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
-            .current_dir(&root)
-            .args(["rev-parse", "--is-inside-work-tree"])
-            .output()?;
-        let no_repository =
-            !output.status.success() && output.stderr.starts_with(b"fatal: not a git repository");
         let has_git_marker =
             root.ancestors().any(
                 |directory| match fs::symlink_metadata(directory.join(".git")) {
@@ -221,7 +210,23 @@ fn isolated_tempdir() -> io::Result<TempDir> {
                     Err(error) => error.kind() != io::ErrorKind::NotFound,
                 },
             );
-        if no_repository && !has_git_marker {
+        if has_git_marker {
+            continue;
+        }
+        let output = Command::new("git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "C")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
+            .current_dir(&root)
+            .args(["rev-parse", "--is-inside-work-tree"])
+            .output()?;
+        let no_repository =
+            !output.status.success() && output.stderr.starts_with(b"fatal: not a git repository");
+        if no_repository {
             return Ok(temp);
         }
     }
