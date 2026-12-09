@@ -123,7 +123,7 @@ fn inside_git_repository(directory: &Path) -> bool {
     }
 }
 
-fn trusted_tempdir() -> Option<tempfile::TempDir> {
+fn trusted_tempdir(project: &Path) -> Option<tempfile::TempDir> {
     let current_uid = geteuid().as_raw();
     let mut candidates = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
@@ -137,6 +137,7 @@ fn trusted_tempdir() -> Option<tempfile::TempDir> {
         if !parent.is_dir()
             || !trusted_temp_parent(&parent, current_uid)
             || inside_git_repository(&parent)
+            || parent.starts_with(project)
         {
             continue;
         }
@@ -147,7 +148,7 @@ fn trusted_tempdir() -> Option<tempfile::TempDir> {
     None
 }
 
-pub fn inspect(tool: Tool, exe: Option<PathBuf>) -> Probe {
+pub fn inspect(tool: Tool, exe: Option<PathBuf>, project: &Path) -> Probe {
     let mut report = Probe {
         cli: tool.name(),
         executable: exe,
@@ -160,7 +161,7 @@ pub fn inspect(tool: Tool, exe: Option<PathBuf>) -> Probe {
         return report;
     };
     // OpenCode creates cache and log directories even for metadata commands.
-    let Some(home) = trusted_tempdir() else {
+    let Some(home) = trusted_tempdir(project) else {
         report.detail = "Unable to create isolated probe directory";
         return report;
     };

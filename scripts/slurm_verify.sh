@@ -57,6 +57,21 @@ if [[ -z "$ACTIVE_RUSTUP_TOOLCHAIN" ]]; then
     exit 1
 fi
 export AGYFLOW_RUSTUP_TOOLCHAIN="$ACTIVE_RUSTUP_TOOLCHAIN"
+AGYFLOW_CARGO_PATH=""
+for tool in cargo rustup; do
+    if TOOL_DIR="$(dirname -- "$(command -v "$tool")")"; then
+        if [[ "$TOOL_DIR" != /* ]]; then
+            TOOL_DIR="$REPO_ROOT/$TOOL_DIR"
+        fi
+        case ":$AGYFLOW_CARGO_PATH:" in
+            *":$TOOL_DIR:"*) ;;
+            *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$TOOL_DIR" ;;
+        esac
+    fi
+done
+AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME/.cargo/bin:/usr/bin:/bin"
+export AGYFLOW_CARGO_PATH
+printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
 CHECKOUT_REVISION="$(git rev-parse --verify HEAD)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     printf 'checkout revision %s differs from submitted revision %s\n' \
@@ -287,6 +302,44 @@ for name in ("config.toml", "config"):
     if os.path.lexists(path) and not stat.S_ISREG(path.lstat().st_mode):
         raise SystemExit(f"pinned Cargo configuration must be a regular file: {path}")
 PY
+CARGO_TEST_HOME_DIR="$SOURCE_SNAPSHOT_DIR/.agyflow-test-home"
+mkdir -p -- "$CARGO_TEST_HOME_DIR"
+export CARGO_TEST_HOME_DIR
+CHECKOUT_TARGET_PROBE_ENV=(
+    env -i
+    "HOME=$CARGO_TEST_HOME_DIR"
+    "PATH=$AGYFLOW_CARGO_PATH"
+    "RUSTUP_HOME=$RUSTUP_HOME"
+    "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
+    "CARGO_HOME=$ORIGINAL_CARGO_HOME"
+    "CARGO_NET_OFFLINE=true"
+    "GIT_CONFIG_NOSYSTEM=1"
+    "GIT_CONFIG_GLOBAL=/dev/null"
+    "TMPDIR=$TEMP_ROOT"
+    "LC_ALL=C"
+)
+if CHECKOUT_METADATA="$(
+    (
+        cd "$REPO_ROOT" &&
+            "${CHECKOUT_TARGET_PROBE_ENV[@]}" cargo metadata \
+                --no-deps --locked --offline --format-version 1
+    ) 2>/dev/null
+)"; then
+    CHECKOUT_TARGET_DIR="$(
+        CHECKOUT_METADATA="$CHECKOUT_METADATA" "$PYTHON_BIN" -I - <<'PY'
+import json
+import os
+import pathlib
+
+metadata = json.loads(os.environ["CHECKOUT_METADATA"])
+print(pathlib.Path(metadata["target_directory"]).resolve())
+PY
+    )"
+    printf 'checkout_target_probe=%s\n' "$CHECKOUT_TARGET_DIR"
+else
+    CHECKOUT_TARGET_DIR=""
+    printf '%s\n' "checkout_target_probe=failed; falling back to snapshot metadata resolution" >&2
+fi
 cd "$SOURCE_SNAPSHOT_DIR"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CARGO_HOME_TO_CLEAN="$(mktemp -d "$TEMP_ROOT/agyflow-cargo-home.XXXXXX")"
@@ -375,7 +428,6 @@ def cached(host):
 
 configured_url = None
 configured_local_source = None
-configured_target_dir = None
 configured_protocol = None
 configured_sources = {}
 legacy_config = original_cargo_home / "config"
@@ -397,11 +449,6 @@ for config_path in config_paths:
         for source_name, source_config in sources.items():
             if isinstance(source_config, dict):
                 configured_sources.setdefault(source_name, {}).update(source_config)
-    build_config = config.get("build", {})
-    if configured_target_dir is None and isinstance(build_config, dict):
-        target_dir = build_config.get("target-dir")
-        if isinstance(target_dir, str):
-            configured_target_dir = pathlib.Path(target_dir)
     registries = config.get("registries", {})
     crates_io_registry = (
         registries.get("crates-io", {})
@@ -535,16 +582,6 @@ if effective_protocol is not None:
         "",
         *lines,
     ]
-if configured_target_dir is not None:
-    if not configured_target_dir.is_absolute():
-        configured_target_dir = original_cargo_home.parent / configured_target_dir
-    configured_target_dir = configured_target_dir.resolve()
-    lines = [
-        "[build]",
-        f"target-dir = {json.dumps(str(configured_target_dir))}",
-        "",
-        *lines,
-    ]
 (cargo_home / "config.toml").write_text("\n".join(lines))
 print(label)
 if effective_protocol:
@@ -559,12 +596,6 @@ else
 fi
 printf 'cargo_registry_source=%s\n' "$CARGO_REGISTRY_LABEL"
 printf 'cargo_registry_protocol=%s\n' "$CARGO_REGISTRY_PROTOCOL"
-AGYFLOW_CARGO_PATH="$HOME/.cargo/bin:/usr/bin:/bin"
-export AGYFLOW_CARGO_PATH
-RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-CARGO_TEST_HOME_DIR="$SOURCE_SNAPSHOT_DIR/.agyflow-test-home"
-mkdir -p -- "$CARGO_TEST_HOME_DIR"
-export PRIVATE_CARGO_HOME_TO_CLEAN RUSTUP_HOME CARGO_TEST_HOME_DIR
 TARGET_METADATA_ENV=(
     env -i
     "HOME=$CARGO_TEST_HOME_DIR"
@@ -573,38 +604,11 @@ TARGET_METADATA_ENV=(
     "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
     "CARGO_NET_OFFLINE=true"
+    "GIT_CONFIG_NOSYSTEM=1"
+    "GIT_CONFIG_GLOBAL=/dev/null"
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
-if [[ -z "${CARGO_BUILD_TARGET_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" ]]; then
-    PROJECT_TARGET_METADATA_DIR="$("$PYTHON_BIN" -I - <<'PY'
-import os
-import pathlib
-import tomllib
-
-snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
-repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"])
-config_dir = snapshot / ".cargo"
-legacy_config = config_dir / "config"
-config_path = legacy_config if os.path.lexists(legacy_config) else config_dir / "config.toml"
-if os.path.lexists(config_path):
-    try:
-        config = tomllib.loads(config_path.read_text())
-    except (OSError, tomllib.TOMLDecodeError) as error:
-        raise SystemExit("unable to parse pinned project Cargo configuration") from error
-    build_config = config.get("build", {})
-    target_dir = build_config.get("target-dir") if isinstance(build_config, dict) else None
-    if isinstance(target_dir, str):
-        target_path = pathlib.Path(target_dir)
-        if not target_path.is_absolute():
-            target_path = repository / target_path
-        print(target_path.resolve())
-PY
-)"
-    if [[ -n "$PROJECT_TARGET_METADATA_DIR" ]]; then
-        TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$PROJECT_TARGET_METADATA_DIR")
-    fi
-fi
 for TARGET_ENV_NAME in CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR; do
     TARGET_METADATA_VALUE="${!TARGET_ENV_NAME:-}"
     if [[ -n "$TARGET_METADATA_VALUE" ]]; then
@@ -614,6 +618,9 @@ for TARGET_ENV_NAME in CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR; do
         TARGET_METADATA_ENV+=("$TARGET_ENV_NAME=$TARGET_METADATA_VALUE")
     fi
 done
+if [[ -z "${CARGO_BUILD_TARGET_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" && -n "$CHECKOUT_TARGET_DIR" ]]; then
+    TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$CHECKOUT_TARGET_DIR")
+fi
 CARGO_METADATA="$("${TARGET_METADATA_ENV[@]}" cargo metadata --no-deps --format-version 1)"
 CARGO_TARGET_ROOT="$(
     CARGO_METADATA="$CARGO_METADATA" "$PYTHON_BIN" -I - <<'PY'
@@ -632,7 +639,7 @@ except ValueError:
 print(target)
 PY
 )"
-printf '%s\n' "cargo_target_resolution=metadata from pinned snapshot; Cargo target-dir environment overrides and Cargo-home build.target-dir are carried into isolated build"
+printf '%s\n' "cargo_target_resolution=checkout-context cargo metadata; environment overrides take precedence over parent, repository and Cargo-home target-dir settings"
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
 printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"

@@ -209,6 +209,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
                 probe::inspect(
                     tool,
                     probe::resolve(tool, path.as_deref(), &project.root, &config.home),
+                    &project.root,
                 )
             });
             let fail = policy.validation != "PASS"
