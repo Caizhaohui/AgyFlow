@@ -47,10 +47,7 @@ if [[ "$ORIGINAL_CARGO_HOME" != /* ]]; then
     ORIGINAL_CARGO_HOME="$REPO_ROOT/$ORIGINAL_CARGO_HOME"
 fi
 export AGYFLOW_ORIGINAL_CARGO_HOME="$ORIGINAL_CARGO_HOME"
-AGYFLOW_RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
-if [[ -n "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
-    export AGYFLOW_RUSTUP_TOOLCHAIN
-fi
+unset AGYFLOW_RUSTUP_TOOLCHAIN
 AGYFLOW_CARGO_PATH=""
 while IFS= read -r path_dir; do
     if [[ -z "$path_dir" || ! -d "$path_dir" ]]; then
@@ -66,7 +63,9 @@ while IFS= read -r path_dir; do
             continue
             ;;
     esac
-    for tool in cargo rustup rustc cc gcc c++ g++ clang clang++ ar ld; do
+    for tool in \
+        cargo cargo-clippy cargo-fmt rustup rustc rustdoc rustfmt clippy-driver \
+        cc gcc c++ g++ clang clang++ ar ld; do
         if [[ -x "$canonical_dir/$tool" ]]; then
             case ":$AGYFLOW_CARGO_PATH:" in
                 *":$canonical_dir:"*) ;;
@@ -338,8 +337,19 @@ PY
 CARGO_TEST_HOME_DIR="$SOURCE_SNAPSHOT_DIR/.agyflow-test-home"
 mkdir -p -- "$CARGO_TEST_HOME_DIR"
 export CARGO_TEST_HOME_DIR
-RUSTUP_BIN="$(PATH="$AGYFLOW_CARGO_PATH" command -v rustup || true)"
-if [[ -n "$RUSTUP_BIN" ]]; then
+RUSTUP_BIN="$(PATH="$AGYFLOW_CARGO_PATH" type -P rustup || true)"
+CARGO_BIN="$(PATH="$AGYFLOW_CARGO_PATH" type -P cargo || true)"
+RUSTC_BIN="$(PATH="$AGYFLOW_CARGO_PATH" type -P rustc || true)"
+USES_RUSTUP_PROXY=false
+for selected_binary in "$CARGO_BIN" "$RUSTC_BIN"; do
+    if [[ -n "$RUSTUP_BIN" && -n "$selected_binary" && \
+        "$RUSTUP_BIN" -ef "$selected_binary" ]]; then
+        USES_RUSTUP_PROXY=true
+        break
+    fi
+done
+if [[ "$USES_RUSTUP_PROXY" == true ]]; then
+    AGYFLOW_RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
     if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
         AGYFLOW_RUSTUP_TOOLCHAIN="$(
             cd "$SOURCE_SNAPSHOT_DIR"
@@ -360,8 +370,9 @@ if [[ -n "$RUSTUP_BIN" ]]; then
     RUSTUP_ENV=("RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN")
     printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
 else
+    unset AGYFLOW_RUSTUP_TOOLCHAIN
     RUSTUP_ENV=()
-    printf '%s\n' "rustup_toolchain=not-used; isolated PATH provides cargo and rustc directly"
+    printf '%s\n' "rustup_toolchain=not-needed; selected cargo and rustc are standalone binaries"
 fi
 CHECKOUT_TARGET_PROBE_ENV=(
     env -i
@@ -521,14 +532,27 @@ configured_protocol = None
 configured_sources = {}
 source_origins = {}
 
-def effective_config_file(directory):
-    """Return the Cargo config file Cargo would read in this directory."""
+def effective_config_file(directory, allow_config_symlinks):
+    """Return a config path Cargo would read; pinned snapshot links fail closed."""
     legacy = directory / ".cargo/config"
-    if os.path.lexists(legacy) and not os.path.islink(legacy):
-        return legacy
     toml_path = directory / ".cargo/config.toml"
-    if os.path.lexists(toml_path) and not os.path.islink(toml_path):
-        return toml_path
+    for candidate in (legacy, toml_path):
+        if not os.path.lexists(candidate):
+            continue
+        if allow_config_symlinks:
+            try:
+                resolved = candidate.resolve(strict=True)
+            except OSError as error:
+                raise SystemExit(
+                    f"unable to resolve an ancestor Cargo configuration: {candidate}"
+                ) from error
+            if not resolved.is_file():
+                raise SystemExit(
+                    f"ancestor Cargo configuration is not a regular file: {candidate}"
+                )
+            return candidate
+        if not candidate.is_symlink() and candidate.is_file():
+            return candidate
     return None
 
 # Cargo home settings have the lowest precedence; each checkout ancestor
@@ -545,11 +569,13 @@ config_paths = [preferred_config] if os.path.lexists(preferred_config) else []
 snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
 repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"])
 checkout_directories = [
-    *reversed(list(repository.parents)),
-    snapshot,
+    *((directory, True) for directory in reversed(list(repository.parents))),
+    (snapshot, False),
 ]
-for checkout_directory in checkout_directories:
-    checkout_config = effective_config_file(checkout_directory)
+for checkout_directory, allow_config_symlinks in checkout_directories:
+    checkout_config = effective_config_file(
+        checkout_directory, allow_config_symlinks
+    )
     if checkout_config is not None:
         config_paths.append(checkout_config)
 for config_path in config_paths:
@@ -557,11 +583,9 @@ for config_path in config_paths:
     try:
         config = tomllib.loads(config_path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as error:
-        if config_path.is_relative_to(original_cargo_home):
-            raise SystemExit(
-                f"unable to read the Cargo configuration Cargo would use: {config_path}"
-            ) from error
-        continue
+        raise SystemExit(
+            f"unable to read the Cargo configuration Cargo would use: {config_path}"
+        ) from error
     sources = config.get("source", {})
     if isinstance(sources, dict):
         for source_name, source_config in sources.items():
