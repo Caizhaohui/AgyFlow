@@ -717,6 +717,8 @@ if effective_protocol:
 PY
 )"
 CARGO_REGISTRY_LABEL="${CARGO_REGISTRY_SETTINGS%%$'\n'*}"
+CARGO_CONFIG_FILE="$PRIVATE_CARGO_HOME_TO_CLEAN/config.toml"
+CARGO_CONFIG_ARGS=(--config "$CARGO_CONFIG_FILE")
 if [[ "$CARGO_REGISTRY_SETTINGS" == *$'\n'* ]]; then
     CARGO_REGISTRY_PROTOCOL="${CARGO_REGISTRY_SETTINGS#*$'\n'}"
 else
@@ -749,7 +751,10 @@ done
 if [[ -z "${CARGO_BUILD_TARGET_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" && -n "$CHECKOUT_TARGET_DIR" ]]; then
     TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$CHECKOUT_TARGET_DIR")
 fi
-CARGO_METADATA="$("${TARGET_METADATA_ENV[@]}" cargo metadata --no-deps --format-version 1)"
+CARGO_METADATA="$(
+    "${TARGET_METADATA_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" metadata \
+        --no-deps --format-version 1
+)"
 CARGO_TARGET_ROOT="$(
     CARGO_METADATA="$CARGO_METADATA" "$PYTHON_BIN" -I - <<'PY'
 import json
@@ -789,11 +794,13 @@ CARGO_ENV_BASE=(
 CARGO_ENV=("${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=true")
 "${CARGO_ENV[@]}" rustc --version
 printf '%s\n' "cargo_cache_bootstrap=locked fetch attempted with network access; isolated checks stay offline"
-if "${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false" cargo fetch --locked; then
+if "${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false" \
+    cargo "${CARGO_CONFIG_ARGS[@]}" fetch --locked; then
     printf 'cargo_cache_bootstrap=fetched locked dependencies\n'
 else
     printf '%s\n' "cargo fetch failed; validating the warm cache against the lockfile" >&2
-    if ! "${CARGO_ENV[@]}" cargo tree --locked --offline > /dev/null; then
+    if ! "${CARGO_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" tree \
+        --locked --offline > /dev/null; then
         printf '%s\n' "locked dependencies are neither cached nor fetchable; verification blocked" >&2
         exit 1
     fi
@@ -805,9 +812,10 @@ PRIVATE_CHECK_TARGET_TO_CLEAN="$(
 )"
 export PRIVATE_CHECK_TARGET_TO_CLEAN
 CARGO_BUILD_ENV=("${CARGO_ENV[@]}" "CARGO_TARGET_DIR=$PRIVATE_CHECK_TARGET_TO_CLEAN")
-"${CARGO_BUILD_ENV[@]}" cargo fmt --all --check
-"${CARGO_BUILD_ENV[@]}" cargo clippy --all-targets --locked -- -D warnings
-"${CARGO_BUILD_ENV[@]}" cargo test --locked
+"${CARGO_BUILD_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" fmt --all --check
+"${CARGO_BUILD_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" clippy \
+    --all-targets --locked -- -D warnings
+"${CARGO_BUILD_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" test --locked
 env -i \
     "HOME=$CARGO_TEST_HOME_DIR" \
     "PATH=/usr/bin:/bin" \
@@ -857,6 +865,8 @@ if os.environ.get("AGYFLOW_RUSTUP_TOOLCHAIN"):
 build = subprocess.Popen(
     [
         "cargo",
+        "--config",
+        str(pathlib.Path(os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"]) / "config.toml"),
         "build",
         "--release",
         "--locked",

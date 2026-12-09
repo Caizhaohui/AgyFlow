@@ -24,8 +24,10 @@
 迁移实现为 [`scripts/policy_migration.py`](../scripts/policy_migration.py)，入口为 [`scripts/migrate_policy_v42.sh`](../scripts/migrate_policy_v42.sh)。脚本只替换四个策略文档，不执行 Runtime 代码。
 
 AgyFlow rename 后，`plan`、`apply`、`rollback` 与 `verify` 都要求显式设置
-`AGYFLOW_BIN` 为 Slurm 日志中的 job-specific verified artifact；旧变量
-`AGYCOLLAB_BIN` 仅作为兼容别名。不会再默认选择可能过期的
+`AGYFLOW_BIN` 为 Slurm 日志中的 job-specific verified artifact，并设置
+`AGYFLOW_BIN_SHA256` 为同一作业 `published_verified_sha256` 行的值。两者
+必须来自同一 Slurm 作业；旧变量 `AGYCOLLAB_BIN` 与
+`AGYCOLLAB_BIN_SHA256` 仅作为兼容别名。不会再默认选择可能过期的
 `target/release/agyflow`。
 
 `plan` 门禁：
