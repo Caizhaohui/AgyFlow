@@ -17,6 +17,9 @@ fi
 printf 'verifier_script_sha256=%s\n' "$ACTUAL_VERIFIER_SHA256"
 export PATH="$HOME/.cargo/bin:$PATH"
 RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+if [[ "$RUSTUP_HOME" != /* ]]; then
+    RUSTUP_HOME="$PWD/$RUSTUP_HOME"
+fi
 export RUSTUP_HOME
 
 if ! PYTHON_BIN="$(command -v python3)"; then
@@ -98,7 +101,7 @@ import subprocess
 import tempfile
 
 uid = os.geteuid()
-candidates = [os.environ.get("TMPDIR"), "/tmp/opencode", "/tmp"]
+candidates = [os.environ.get("TMPDIR"), "/tmp/opencode", "/tmp", "/var/tmp"]
 seen = set()
 
 def inside_git_repository(directory):
