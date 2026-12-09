@@ -63,21 +63,27 @@ class VerifiedBinary(typing.NamedTuple):
     digest: str
 
 
-_VERIFIED_BIN_DIR: pathlib.Path | None = None
+_VERIFIED_BIN_DIRS: list[pathlib.Path] = []
 
 
-def _stage_verified_binary(name: str, data: bytes) -> pathlib.Path:
+def _cleanup_verified_bin_dirs() -> None:
+    for directory in _VERIFIED_BIN_DIRS:
+        shutil.rmtree(directory, ignore_errors=True)
+    _VERIFIED_BIN_DIRS.clear()
+
+
+def _stage_verified_binary(
+    name: str, data: bytes, root: str | None
+) -> pathlib.Path:
     """Copy verified executable bytes to a private location for every subprocess."""
-    global _VERIFIED_BIN_DIR
-    if _VERIFIED_BIN_DIR is None:
-        _VERIFIED_BIN_DIR = pathlib.Path(
-            tempfile.mkdtemp(prefix="agyflow-verified-bin-")
-        )
-        atexit.register(
-            shutil.rmtree, _VERIFIED_BIN_DIR, ignore_errors=True
-        )
-    staged = _VERIFIED_BIN_DIR / name
-    descriptor, temp_name = tempfile.mkstemp(dir=_VERIFIED_BIN_DIR)
+    directory = pathlib.Path(
+        tempfile.mkdtemp(prefix="agyflow-verified-bin-", dir=root)
+    )
+    _VERIFIED_BIN_DIRS.append(directory)
+    if len(_VERIFIED_BIN_DIRS) == 1:
+        atexit.register(_cleanup_verified_bin_dirs)
+    staged = directory / name
+    descriptor, temp_name = tempfile.mkstemp(dir=directory)
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
@@ -241,23 +247,44 @@ def validate_inputs(
             "executable does not match the Slurm-verified digest: "
             f"expected {expected_digest} got {actual_digest}"
         )
-    staged_binary = _stage_verified_binary(resolved_original.name, artifact_bytes)
-    staged_digest = sha256_bytes(staged_binary.read_bytes())
-    if not secrets.compare_digest(staged_digest, actual_digest):
-        fail("staged executable does not match the Slurm-verified digest")
-    try:
-        preflight = subprocess.run(
-            [str(staged_binary), "--version"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError as error:
-        fail(f"staged executable could not be launched: {error}")
-    if preflight.returncode != 0:
+    staged_binary: pathlib.Path | None = None
+    staging_failure = "no staging root was usable"
+    for staging_root in (None, "/var/tmp"):
+        try:
+            candidate_binary = _stage_verified_binary(
+                resolved_original.name, artifact_bytes, staging_root
+            )
+        except OSError as error:
+            staging_failure = f"cannot stage: {error}"
+            continue
+        staged_digest = sha256_bytes(candidate_binary.read_bytes())
+        if not secrets.compare_digest(staged_digest, actual_digest):
+            shutil.rmtree(candidate_binary.parent, ignore_errors=True)
+            fail("staged executable does not match the Slurm-verified digest")
+        try:
+            preflight = subprocess.run(
+                [str(candidate_binary), "--version"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as error:
+            staging_failure = f"cannot launch staged copy: {error}"
+            shutil.rmtree(candidate_binary.parent, ignore_errors=True)
+            continue
+        if preflight.returncode != 0:
+            staging_failure = (
+                f"staged executable failed its preflight run "
+                f"(exit {preflight.returncode})"
+            )
+            shutil.rmtree(candidate_binary.parent, ignore_errors=True)
+            continue
+        staged_binary = candidate_binary
+        break
+    if staged_binary is None:
         fail(
-            "staged executable failed its preflight run "
-            f"(exit {preflight.returncode}); no policy files were modified"
+            "no executable staging location is available; no policy files were "
+            f"modified ({staging_failure})"
         )
     require_canonical_dir(CONFIG_DIR)
     require_canonical_dir(CANDIDATE)

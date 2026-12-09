@@ -1,3 +1,4 @@
+import hashlib
 import os
 import pathlib
 import shlex
@@ -158,6 +159,23 @@ class PolicyBinaryBindingTests(unittest.TestCase):
             with mock.patch.object(policy_migration, "DIGEST_OVERRIDE", None):
                 with self.assertRaises(SystemExit) as raised:
                     policy_migration.validate_inputs(create_state=False)
+
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_migration_fails_closed_when_staged_binary_cannot_execute(self):
+        executable = self.root / "verified binary"
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        digest = hashlib.sha256(executable.read_bytes()).hexdigest()
+
+        with mock.patch.object(policy_migration, "BIN", executable):
+            with mock.patch.object(policy_migration, "DIGEST_OVERRIDE", digest):
+                with mock.patch.object(
+                    policy_migration.subprocess,
+                    "run",
+                    side_effect=OSError(13, "Permission denied"),
+                ):
+                    with self.assertRaises(SystemExit) as raised:
+                        policy_migration.validate_inputs(create_state=False)
 
         self.assertEqual(raised.exception.code, 2)
 
