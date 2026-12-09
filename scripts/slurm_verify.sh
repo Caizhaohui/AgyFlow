@@ -9,6 +9,8 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 export PATH="$HOME/.cargo/bin:$PATH"
+RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+export RUSTUP_HOME
 
 python3 - <<'PY'
 import sys
@@ -27,6 +29,18 @@ if [[ "$ORIGINAL_CARGO_HOME" != /* ]]; then
     ORIGINAL_CARGO_HOME="$REPO_ROOT/$ORIGINAL_CARGO_HOME"
 fi
 export AGYFLOW_ORIGINAL_CARGO_HOME="$ORIGINAL_CARGO_HOME"
+if [[ -n "${RUSTUP_TOOLCHAIN:-}" ]]; then
+    ACTIVE_RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN"
+else
+    ACTIVE_RUSTUP_TOOLCHAIN="$(
+        rustup show active-toolchain | awk 'NR == 1 { print $1; exit }'
+    )"
+fi
+if [[ -z "$ACTIVE_RUSTUP_TOOLCHAIN" ]]; then
+    printf '%s\n' "Unable to resolve the active Rust toolchain" >&2
+    exit 1
+fi
+export AGYFLOW_RUSTUP_TOOLCHAIN="$ACTIVE_RUSTUP_TOOLCHAIN"
 CHECKOUT_REVISION="$(git rev-parse --verify HEAD)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     printf 'checkout revision %s differs from submitted revision %s\n' \
@@ -113,7 +127,6 @@ if [[ -n "$SOURCE_STATUS" ]]; then
     exit 1
 fi
 printf '%s\n' "source_snapshot_policy=archive of pinned HEAD; untracked files excluded"
-rustc --version
 SOURCE_SNAPSHOT_DIR="$(mktemp -d "$TEMP_ROOT/agyflow-source.XXXXXX")"
 cleanup_private_resources() {
     local status=$?
@@ -172,11 +185,30 @@ cd "$SOURCE_SNAPSHOT_DIR"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CARGO_HOME_TO_CLEAN="$(mktemp -d "$TEMP_ROOT/agyflow-cargo-home.XXXXXX")"
 mkdir -p -- "$PRIVATE_CARGO_HOME_TO_CLEAN"
-for cache in registry git; do
-    if [[ -d "$ORIGINAL_CARGO_HOME/$cache" ]]; then
-        ln -s -- "$ORIGINAL_CARGO_HOME/$cache" "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
+SHARED_CARGO_CACHE_LOCKS=true
+for lock in .package-cache .package-cache-mutate; do
+    if [[ ! -f "$ORIGINAL_CARGO_HOME/$lock" || -L "$ORIGINAL_CARGO_HOME/$lock" ]]; then
+        SHARED_CARGO_CACHE_LOCKS=false
     fi
 done
+if [[ "$SHARED_CARGO_CACHE_LOCKS" == true ]]; then
+    for cache in registry git; do
+        if [[ -d "$ORIGINAL_CARGO_HOME/$cache" ]]; then
+            ln -s -- "$ORIGINAL_CARGO_HOME/$cache" "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
+        fi
+    done
+    for lock in .package-cache .package-cache-mutate; do
+        ln -s -- "$ORIGINAL_CARGO_HOME/$lock" "$PRIVATE_CARGO_HOME_TO_CLEAN/$lock"
+    done
+    CARGO_CACHE_MODE="shared cache with common Cargo lock files"
+else
+    for cache in registry git; do
+        if [[ -d "$ORIGINAL_CARGO_HOME/$cache" ]]; then
+            cp -a -- "$ORIGINAL_CARGO_HOME/$cache" "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
+        fi
+    done
+    CARGO_CACHE_MODE="job-private cache copy (shared Cargo lock files unavailable)"
+fi
 export PRIVATE_CARGO_HOME_TO_CLEAN
 CARGO_REGISTRY_LABEL="$(
     python3 - <<'PY'
@@ -319,6 +351,7 @@ TARGET_METADATA_ENV=(
     "HOME=$CARGO_TEST_HOME_DIR"
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
+    "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
     "CARGO_NET_OFFLINE=true"
     "TMPDIR=$TEMP_ROOT"
@@ -353,17 +386,21 @@ printf '%s\n' "cargo_target_resolution=metadata from pinned snapshot; only CARGO
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
 printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
+printf 'cargo_cache_mode=%s\n' "$CARGO_CACHE_MODE"
 printf '%s\n' "cargo_environment=isolated HOME and CARGO_HOME; pinned snapshot config; offline dependencies; inherited flags and wrappers cleared"
 CARGO_ENV=(
     env -i
     "HOME=$CARGO_TEST_HOME_DIR"
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
+    "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
     "CARGO_NET_OFFLINE=true"
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
+printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
+"${CARGO_ENV[@]}" rustc --version
 PRIVATE_CHECK_TARGET_TO_CLEAN=""
 PRIVATE_CHECK_TARGET_TO_CLEAN="$(
     mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-check.XXXXXX"
@@ -408,6 +445,7 @@ build_environment = {
     "RUSTUP_HOME": os.environ.get(
         "RUSTUP_HOME", f"{pathlib.Path.home() / '.rustup'}"
     ),
+    "RUSTUP_TOOLCHAIN": os.environ["AGYFLOW_RUSTUP_TOOLCHAIN"],
     "CARGO_HOME": os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"],
     "CARGO_NET_OFFLINE": "true",
     "CARGO_TARGET_DIR": str(release_target_directory),
