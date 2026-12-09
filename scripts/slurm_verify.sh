@@ -31,6 +31,7 @@ import os
 import pathlib
 import re
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -71,7 +72,8 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         directory.mkdir(parents=True)
 
     agy_stub.write_text(
-        '#!/bin/sh\nprintf "%s\\n" invoked >> "$AGYFLOW_STUB_MARKER"\n'
+        '#!/bin/sh\nprintf "%s\\n" invoked >> '
+        f"{shlex.quote(str(agy_invocations))}\n"
     )
     agy_stub.chmod(0o700)
     (xdg_agyflow / "config.toml").write_text(
@@ -105,7 +107,6 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "core.hooksPath",
         "GIT_CONFIG_VALUE_0": str(git_hooks),
-        "AGYFLOW_STUB_MARKER": str(agy_invocations),
     }
     subprocess.run(
         ["git", "init", "--quiet"],
