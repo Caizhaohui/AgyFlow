@@ -192,7 +192,9 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         if !parent.is_dir() {
             continue;
         }
-        let temp = tempfile::tempdir_in(parent)?;
+        let Ok(temp) = tempfile::tempdir_in(parent) else {
+            continue;
+        };
         let output = Command::new("git")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
