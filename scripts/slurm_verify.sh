@@ -23,9 +23,9 @@ if ! PYTHON_BIN="$(command -v python3)"; then
     printf '%s\n' "Python 3.11+ is required for Slurm verification" >&2
     exit 1
 fi
-PYTHON_BIN="$("$PYTHON_BIN" -c 'import os, sys; print(os.path.realpath(sys.executable))')"
+PYTHON_BIN="$("$PYTHON_BIN" -I -c 'import os, sys; print(os.path.realpath(sys.executable))')"
 export AGYFLOW_PYTHON_BIN="$PYTHON_BIN"
-"$PYTHON_BIN" - <<'PY'
+"$PYTHON_BIN" -I - <<'PY'
 import sys
 if sys.version_info < (3, 11):
     raise SystemExit("Slurm verification requires Python 3.11+ (tomllib)")
@@ -63,7 +63,7 @@ if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     exit 1
 fi
 TEMP_ROOT="$(
-"$PYTHON_BIN" - <<'PY'
+"$PYTHON_BIN" -I - <<'PY'
 import os
 import pathlib
 import stat
@@ -180,7 +180,7 @@ trap cleanup_private_resources EXIT
 git archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
 printf 'source_snapshot=%s\n' "$SOURCE_SNAPSHOT_DIR"
 export AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR"
-"$PYTHON_BIN" - <<'PY'
+"$PYTHON_BIN" -I - <<'PY'
 import os
 import pathlib
 import subprocess
@@ -313,7 +313,7 @@ else
 fi
 export PRIVATE_CARGO_HOME_TO_CLEAN
 CARGO_REGISTRY_SETTINGS="$(
-    "$PYTHON_BIN" - <<'PY'
+    "$PYTHON_BIN" -I - <<'PY'
 import json
 import os
 import pathlib
@@ -556,6 +556,35 @@ TARGET_METADATA_ENV=(
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
+if [[ -z "${CARGO_BUILD_TARGET_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" ]]; then
+    PROJECT_TARGET_METADATA_DIR="$("$PYTHON_BIN" -I - <<'PY'
+import os
+import pathlib
+import tomllib
+
+snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
+repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"])
+config_dir = snapshot / ".cargo"
+legacy_config = config_dir / "config"
+config_path = legacy_config if os.path.lexists(legacy_config) else config_dir / "config.toml"
+if os.path.lexists(config_path):
+    try:
+        config = tomllib.loads(config_path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise SystemExit("unable to parse pinned project Cargo configuration") from error
+    build_config = config.get("build", {})
+    target_dir = build_config.get("target-dir") if isinstance(build_config, dict) else None
+    if isinstance(target_dir, str):
+        target_path = pathlib.Path(target_dir)
+        if not target_path.is_absolute():
+            target_path = repository / target_path
+        print(target_path.resolve())
+PY
+)"
+    if [[ -n "$PROJECT_TARGET_METADATA_DIR" ]]; then
+        TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$PROJECT_TARGET_METADATA_DIR")
+    fi
+fi
 for TARGET_ENV_NAME in CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR; do
     TARGET_METADATA_VALUE="${!TARGET_ENV_NAME:-}"
     if [[ -n "$TARGET_METADATA_VALUE" ]]; then
@@ -567,7 +596,7 @@ for TARGET_ENV_NAME in CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR; do
 done
 CARGO_METADATA="$("${TARGET_METADATA_ENV[@]}" cargo metadata --no-deps --format-version 1)"
 CARGO_TARGET_ROOT="$(
-    CARGO_METADATA="$CARGO_METADATA" "$PYTHON_BIN" - <<'PY'
+    CARGO_METADATA="$CARGO_METADATA" "$PYTHON_BIN" -I - <<'PY'
 import json
 import os
 import pathlib
@@ -630,7 +659,7 @@ PRIVATE_RELEASE_TARGET_TO_CLEAN="$AGYFLOW_PRIVATE_TARGET_DIR"
 export PRIVATE_RELEASE_TARGET_TO_CLEAN
 export AGYFLOW_PRIVATE_TARGET_DIR
 AGYFLOW_RELEASE_BINARY="$(
-"$PYTHON_BIN" - <<'PY'
+"$PYTHON_BIN" -I - <<'PY'
 import json
 import os
 import pathlib
@@ -693,7 +722,7 @@ print(binary)
 PY
 )"
 export AGYFLOW_RELEASE_BINARY
-PYTHONOPTIMIZE=1 "$PYTHON_BIN" - <<'PY'
+PYTHONOPTIMIZE=1 "$PYTHON_BIN" -I -O - <<'PY'
 import hashlib
 import json
 import os
@@ -982,7 +1011,7 @@ with isolated_temporary_directory() as temporary:
     print(f"published_verified_sha256={published_digest}")
 PY
 AGYFLOW_BIN="$(
-"$PYTHON_BIN" - <<'PY'
+"$PYTHON_BIN" -I - <<'PY'
 import os
 import pathlib
 
