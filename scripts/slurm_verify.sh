@@ -38,6 +38,10 @@ build = subprocess.Popen(
 binary = None
 for line in build.stdout:
     message = json.loads(line)
+    if message.get("reason") == "compiler-message":
+        rendered = message.get("message", {}).get("rendered")
+        if rendered:
+            print(rendered, end="", file=sys.stderr)
     target = message.get("target", {})
     if (
         message.get("reason") == "compiler-artifact"
@@ -55,6 +59,7 @@ PY
 )"
 export AGYFLOW_RELEASE_BINARY
 PYTHONOPTIMIZE=1 python3 - <<'PY'
+import errno
 import json
 import os
 import pathlib
@@ -74,7 +79,56 @@ def check(condition, message):
     if not condition:
         raise SystemExit(message)
 
-with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
+def executable_temporary_directory():
+    candidates = []
+    configured_tmpdir = os.environ.get("TMPDIR")
+    if configured_tmpdir:
+        candidates.append(pathlib.Path(configured_tmpdir))
+    candidates.extend((pathlib.Path("/tmp/opencode"), pathlib.Path("/tmp")))
+    seen = set()
+    for parent in candidates:
+        try:
+            parent = parent.resolve(strict=True)
+        except OSError:
+            continue
+        if parent in seen or not parent.is_dir():
+            continue
+        seen.add(parent)
+        if any(
+            os.path.lexists(directory / ".git")
+            for directory in (parent, *parent.parents)
+        ):
+            continue
+        try:
+            temporary = tempfile.TemporaryDirectory(
+                prefix="agyflow-slurm-verify-", dir=parent
+            )
+        except OSError:
+            continue
+        probe = pathlib.Path(temporary.name) / ".exec-probe"
+        try:
+            probe.write_text("#!/bin/sh\nexit 0\n")
+            probe.chmod(0o700)
+            result = subprocess.run(
+                [str(probe)],
+                env={"PATH": "/usr/bin:/bin"},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        except OSError as error:
+            temporary.cleanup()
+            if error.errno in (errno.EACCES, errno.EPERM):
+                continue
+            continue
+        if result.returncode != 0:
+            temporary.cleanup()
+            raise SystemExit("temporary-directory executable probe failed")
+        probe.unlink()
+        return temporary
+    raise SystemExit("no executable isolated temporary directory is available")
+
+with executable_temporary_directory() as temporary:
     fixture = pathlib.Path(temporary).resolve(strict=True)
     project = fixture / "project"
     home = fixture / "home"
