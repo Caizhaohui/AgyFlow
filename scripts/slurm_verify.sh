@@ -361,8 +361,9 @@ done
 if [[ "$USES_RUSTUP_PROXY" == true ]]; then
     AGYFLOW_RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
     if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
+        # rustup path overrides are keyed to the checkout, not the scratch snapshot.
         AGYFLOW_RUSTUP_TOOLCHAIN="$(
-            cd "$SOURCE_SNAPSHOT_DIR"
+            cd "$REPO_ROOT"
             env -i \
                 "HOME=$CARGO_TEST_HOME_DIR" \
                 "PATH=$AGYFLOW_CARGO_PATH" \
@@ -373,7 +374,7 @@ if [[ "$USES_RUSTUP_PROXY" == true ]]; then
         )"
     fi
     if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
-        printf '%s\n' "Unable to resolve the Rust toolchain from the pinned snapshot" >&2
+        printf '%s\n' "Unable to resolve the selected checkout Rust toolchain" >&2
         exit 1
     fi
     export AGYFLOW_RUSTUP_TOOLCHAIN
@@ -397,9 +398,11 @@ CARGO_CONFIG_TARGET_PROBE_ENV=(
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
+# Query only Cargo's resolved artifact path in the checkout hierarchy. All
+# actual builds and tests use the filtered snapshot and private target dirs.
 if CARGO_CONFIG_METADATA="$(
     (
-        cd "$SOURCE_SNAPSHOT_DIR" &&
+        cd "$REPO_ROOT" &&
             "${CARGO_CONFIG_TARGET_PROBE_ENV[@]}" cargo metadata \
                 --no-deps --locked --offline --format-version 1
     ) 2>/dev/null
@@ -414,10 +417,10 @@ metadata = json.loads(os.environ["CARGO_CONFIG_METADATA"])
 print(pathlib.Path(metadata["target_directory"]).resolve())
 PY
     )"
-    printf 'pinned_snapshot_target_probe=%s\n' "$CARGO_CONFIG_TARGET_DIR"
+    printf 'checkout_target_probe=%s\n' "$CARGO_CONFIG_TARGET_DIR"
 else
     CARGO_CONFIG_TARGET_DIR=""
-    printf '%s\n' "pinned_snapshot_target_probe=failed; later metadata will resolve target_dir" >&2
+    printf '%s\n' "checkout_target_probe=failed; later isolated metadata will resolve target_dir" >&2
 fi
 cd "$SOURCE_SNAPSHOT_DIR"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
