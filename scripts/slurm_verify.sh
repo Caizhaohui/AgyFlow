@@ -574,6 +574,7 @@ def is_default_crates_io(url):
 configured_url = None
 configured_local_source = None
 configured_protocol = None
+configured_source_name = None
 configured_sources = {}
 source_origins = {}
 
@@ -654,6 +655,8 @@ for config_path in config_paths:
 
 crates_io = configured_sources.get("crates-io", {})
 configured_url = crates_io.get("registry")
+if isinstance(configured_url, str):
+    configured_source_name = "crates-io"
 if configured_url is not None and not isinstance(configured_url, str):
     raise SystemExit("Cargo source registry must be a URL string")
 replacement = crates_io.get("replace-with")
@@ -706,6 +709,7 @@ if replacement:
         configured_local_source = (chain_key, local_source_path)
     else:
         configured_url = chain_value
+        configured_source_name = chain_name
 
 protocol_override = os.environ.get("CARGO_REGISTRIES_CRATES_IO_PROTOCOL")
 effective_protocol = protocol_override or configured_protocol
@@ -771,22 +775,36 @@ if configured_local_source is not None:
         "",
     ]
     label = f"local {source_key}"
-elif selected_url and not is_default_crates_io(selected_url):
+elif selected_url and (
+    not is_default_crates_io(selected_url) or override_url
+):
     host = registry_host(selected_url)
     if host is None:
         raise SystemExit("selected Cargo registry must be a credential-free HTTPS URL")
-    lines = [
-        "[source.crates-io]",
-        'replace-with = "agyflow-selected-registry"',
-        "",
-        "[source.agyflow-selected-registry]",
-        f"registry = {toml_string(selected_url)}",
-        "",
-        "[net]",
-        "git-fetch-with-cli = true",
-        "offline = true",
-        "",
-    ]
+    source_name = configured_source_name or "agyflow-selected-registry"
+    if source_name == "crates-io":
+        lines = [
+            "[source.crates-io]",
+            f"registry = {toml_string(selected_url)}",
+            "",
+            "[net]",
+            "git-fetch-with-cli = true",
+            "offline = true",
+            "",
+        ]
+    else:
+        lines = [
+            "[source.crates-io]",
+            f"replace-with = {toml_string(source_name)}",
+            "",
+            f"[source.{toml_string(source_name)}]",
+            f"registry = {toml_string(selected_url)}",
+            "",
+            "[net]",
+            "git-fetch-with-cli = true",
+            "offline = true",
+            "",
+        ]
     label = host
 if effective_protocol is not None:
     lines = [
