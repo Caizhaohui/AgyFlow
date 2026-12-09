@@ -221,7 +221,7 @@ cleanup_private_resources() {
         "${PRIVATE_RELEASE_TARGET_TO_CLEAN:-}"; do
         [[ -z "$private_target" ]] && continue
         case "$private_target" in
-            "$CARGO_TARGET_ROOT"/agyflow-slurm-check.*|"$CARGO_TARGET_ROOT"/agyflow-slurm-release.*)
+            "$TEMP_ROOT"/agyflow-slurm-check.*|"$TEMP_ROOT"/agyflow-slurm-release.*)
                 rm -rf -- "$private_target" || status=$?
                 ;;
             *)
@@ -533,10 +533,13 @@ preferred_config = (
     else original_cargo_home / "config.toml"
 )
 config_paths = [preferred_config] if os.path.lexists(preferred_config) else []
+# Repository-level settings come from the verified snapshot; ancestor
+# directories are host-level inputs the checkout build would also inherit.
+snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
 repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"])
 checkout_directories = [
     *reversed(list(repository.parents)),
-    repository,
+    snapshot,
 ]
 for checkout_directory in checkout_directories:
     checkout_config = effective_config_file(checkout_directory)
@@ -790,7 +793,7 @@ else
 fi
 PRIVATE_CHECK_TARGET_TO_CLEAN=""
 PRIVATE_CHECK_TARGET_TO_CLEAN="$(
-    mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-check.XXXXXX"
+    mktemp -d "$TEMP_ROOT/agyflow-slurm-check.XXXXXX"
 )"
 export PRIVATE_CHECK_TARGET_TO_CLEAN
 CARGO_BUILD_ENV=("${CARGO_ENV[@]}" "CARGO_TARGET_DIR=$PRIVATE_CHECK_TARGET_TO_CLEAN")
@@ -810,7 +813,7 @@ AGYFLOW_VERIFICATION_ID="$("$PYTHON_BIN" -I -c 'import uuid; print(uuid.uuid4().
 export AGYFLOW_VERIFICATION_ID
 PRIVATE_RELEASE_TARGET_TO_CLEAN=""
 AGYFLOW_PRIVATE_TARGET_DIR="$(
-    mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-release.XXXXXX"
+    mktemp -d "$TEMP_ROOT/agyflow-slurm-release.XXXXXX"
 )"
 PRIVATE_RELEASE_TARGET_TO_CLEAN="$AGYFLOW_PRIVATE_TARGET_DIR"
 export PRIVATE_RELEASE_TARGET_TO_CLEAN
@@ -835,6 +838,9 @@ build_environment = {
     "CARGO_HOME": os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"],
     "CARGO_NET_OFFLINE": "true",
     "CARGO_TARGET_DIR": str(release_target_directory),
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_NO_REPLACE_OBJECTS": "1",
     "TMPDIR": os.environ["TMPDIR"],
     "LC_ALL": "C",
 }
@@ -1204,7 +1210,13 @@ print(artifact_root / relative_path)
 PY
 )"
 export AGYFLOW_BIN
-test -x "$AGYFLOW_BIN"
-"$AGYFLOW_BIN" --version
+# The published copy is only written, never executed: smoke testing ran the
+# identical bytes from the job-private executable scratch target.
+PUBLISHED_DIGEST="$(sha256sum "$AGYFLOW_BIN" | awk '{print $1}')"
+SMOKED_DIGEST="$(sha256sum "$AGYFLOW_RELEASE_BINARY" | awk '{print $1}')"
+if [[ "$PUBLISHED_DIGEST" != "$SMOKED_DIGEST" ]]; then
+    printf '%s\n' "published artifact differs from the smoke-tested binary" >&2
+    exit 1
+fi
 printf 'verified_binary_for_AGYFLOW_BIN=%s\n' "$AGYFLOW_BIN"
-sha256sum "$AGYFLOW_BIN"
+printf 'published_verified_sha256=%s\n' "$PUBLISHED_DIGEST"
