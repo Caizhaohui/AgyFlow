@@ -392,7 +392,6 @@ fi
 export PRIVATE_CARGO_HOME_TO_CLEAN
 CARGO_REGISTRY_SETTINGS="$(
     "$PYTHON_BIN" -I - <<'PY'
-import json
 import os
 import pathlib
 import tomllib
@@ -400,6 +399,31 @@ import urllib.parse
 
 original_cargo_home = pathlib.Path(os.environ["AGYFLOW_ORIGINAL_CARGO_HOME"])
 cargo_home = pathlib.Path(os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"])
+
+def toml_string(value):
+    encoded = ['"']
+    for char in value:
+        if char == '"':
+            encoded.append('\\"')
+        elif char == "\\":
+            encoded.append("\\\\")
+        elif char == "\b":
+            encoded.append("\\b")
+        elif char == "\t":
+            encoded.append("\\t")
+        elif char == "\n":
+            encoded.append("\\n")
+        elif char == "\f":
+            encoded.append("\\f")
+        elif char == "\r":
+            encoded.append("\\r")
+        elif ord(char) < 0x20 or char == "\x7f":
+            encoded.append(f"\\u{ord(char):04X}")
+        else:
+            encoded.append(char)
+    encoded.append('"')
+    return "".join(encoded)
+
 registry_cache = original_cargo_home / "registry"
 known_registries = {
     "index.crates.io": "sparse+https://index.crates.io/",
@@ -496,17 +520,33 @@ replacement = crates_io.get("replace-with")
 if replacement is not None and not isinstance(replacement, str):
     raise SystemExit("Cargo source replacement must be a source name")
 if replacement:
-    replacement_config = configured_sources.get(replacement, {})
-    local_source_key = next(
-        (
-            key
-            for key in ("directory", "local-registry")
-            if isinstance(replacement_config.get(key), str)
-        ),
-        None,
-    )
-    if local_source_key is not None:
-        local_source_path = pathlib.Path(replacement_config[local_source_key])
+    def resolve_source_chain(start_name):
+        visited = set()
+        name = start_name
+        while True:
+            if name in visited:
+                raise SystemExit("Cargo source replacement chain contains a cycle")
+            visited.add(name)
+            source_config = configured_sources.get(name)
+            if source_config is None:
+                raise SystemExit(f"Cargo source replacement target is undefined: {name}")
+            for key in ("directory", "local-registry"):
+                if isinstance(source_config.get(key), str):
+                    return ("local", key, source_config[key])
+            next_replacement = source_config.get("replace-with")
+            if next_replacement is not None:
+                if not isinstance(next_replacement, str):
+                    raise SystemExit("Cargo source replacement must be a source name")
+                name = next_replacement
+                continue
+            registry_url = source_config.get("registry")
+            if isinstance(registry_url, str):
+                return ("registry", None, registry_url)
+            raise SystemExit(f"Cargo source replacement target defines no usable source: {name}")
+
+    chain_kind, chain_key, chain_value = resolve_source_chain(replacement)
+    if chain_kind == "local":
+        local_source_path = pathlib.Path(chain_value)
         if not local_source_path.is_absolute():
             local_source_path = original_cargo_home.parent / local_source_path
         try:
@@ -517,9 +557,9 @@ if replacement:
             ) from error
         if not local_source_path.is_dir():
             raise SystemExit("configured local Cargo source is not a directory")
-        configured_local_source = (local_source_key, local_source_path)
+        configured_local_source = (chain_key, local_source_path)
     else:
-        configured_url = replacement_config.get("registry") or configured_url
+        configured_url = chain_value
 
 protocol_override = os.environ.get("CARGO_REGISTRIES_CRATES_IO_PROTOCOL")
 effective_protocol = protocol_override or configured_protocol
@@ -578,7 +618,7 @@ if configured_local_source is not None:
         'replace-with = "agyflow-configured-local-source"',
         "",
         "[source.agyflow-configured-local-source]",
-        f"{source_key} = {json.dumps(str(source_path))}",
+        f"{source_key} = {toml_string(str(source_path))}",
         "",
         "[net]",
         "git-fetch-with-cli = true",
@@ -595,7 +635,7 @@ elif selected_url and not is_default_crates_io(selected_url):
         'replace-with = "agyflow-selected-registry"',
         "",
         "[source.agyflow-selected-registry]",
-        f"registry = {json.dumps(selected_url)}",
+        f"registry = {toml_string(selected_url)}",
         "",
         "[net]",
         "git-fetch-with-cli = true",
@@ -606,7 +646,7 @@ elif selected_url and not is_default_crates_io(selected_url):
 if effective_protocol is not None:
     lines = [
         "[registries.crates-io]",
-        f"protocol = {json.dumps(effective_protocol)}",
+        f"protocol = {toml_string(effective_protocol)}",
         "",
         *lines,
     ]
