@@ -13,5 +13,14 @@ fi
 
 SOURCE_REVISION="$(git rev-parse --verify HEAD)"
 mkdir -p -- "$REPO_ROOT/target"
+SUBMIT_SCRIPT="$(mktemp "${TMPDIR:-/tmp}/agyflow-slurm-verify.XXXXXX")"
+cleanup_submit_script() {
+    rm -f -- "$SUBMIT_SCRIPT"
+}
+trap cleanup_submit_script EXIT
+git show "$SOURCE_REVISION:scripts/slurm_verify.sh" > "$SUBMIT_SCRIPT"
+chmod 700 "$SUBMIT_SCRIPT"
+VERIFIER_SHA256="$(sha256sum "$SUBMIT_SCRIPT" | awk '{print $1}')"
 AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
-    sbatch --export=ALL "$SCRIPT_DIR/slurm_verify.sh"
+AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
+    sbatch --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"

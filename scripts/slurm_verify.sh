@@ -7,16 +7,30 @@
 #SBATCH --output=target/slurm-%j.log
 
 set -euo pipefail
+EXPECTED_VERIFIER_SHA256="${AGYFLOW_VERIFIER_SHA256:?Submit with scripts/submit_slurm_verify.sh to pin the verifier}"
+ACTUAL_VERIFIER_SHA256="$(sha256sum "${BASH_SOURCE[0]}" | awk '{print $1}')"
+if [[ "$ACTUAL_VERIFIER_SHA256" != "$EXPECTED_VERIFIER_SHA256" ]]; then
+    printf '%s\n' "submitted verifier bytes differ from the pinned verifier" >&2
+    exit 1
+fi
+printf 'verifier_script_sha256=%s\n' "$ACTUAL_VERIFIER_SHA256"
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 export PATH="$HOME/.cargo/bin:$PATH"
 RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export RUSTUP_HOME
 
-python3 - <<'PY'
+if ! PYTHON_BIN="$(command -v python3)"; then
+    printf '%s\n' "Python 3.11+ is required for Slurm verification" >&2
+    exit 1
+fi
+PYTHON_BIN="$("$PYTHON_BIN" -c 'import os, sys; print(os.path.realpath(sys.executable))')"
+export AGYFLOW_PYTHON_BIN="$PYTHON_BIN"
+"$PYTHON_BIN" - <<'PY'
 import sys
 if sys.version_info < (3, 11):
     raise SystemExit("Slurm verification requires Python 3.11+ (tomllib)")
 PY
+printf 'python_interpreter=%s\n' "$PYTHON_BIN"
 
 hostname
 SOURCE_REVISION="${AGYFLOW_SOURCE_REVISION:?Submit with scripts/submit_slurm_verify.sh to pin the source revision}"
@@ -49,7 +63,7 @@ if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     exit 1
 fi
 TEMP_ROOT="$(
-python3 - <<'PY'
+"$PYTHON_BIN" - <<'PY'
 import os
 import pathlib
 import stat
@@ -166,7 +180,7 @@ trap cleanup_private_resources EXIT
 git archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
 printf 'source_snapshot=%s\n' "$SOURCE_SNAPSHOT_DIR"
 export AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR"
-python3 - <<'PY'
+"$PYTHON_BIN" - <<'PY'
 import os
 import pathlib
 import subprocess
@@ -298,8 +312,8 @@ else
     CARGO_CACHE_MODE="job-private cache copy (shared Cargo lock files unavailable)"
 fi
 export PRIVATE_CARGO_HOME_TO_CLEAN
-CARGO_REGISTRY_LABEL="$(
-    python3 - <<'PY'
+CARGO_REGISTRY_SETTINGS="$(
+    "$PYTHON_BIN" - <<'PY'
 import json
 import os
 import pathlib
@@ -358,6 +372,7 @@ def cached(host):
 configured_url = None
 configured_local_source = None
 configured_target_dir = None
+configured_protocol = None
 configured_sources = {}
 legacy_config = original_cargo_home / "config"
 preferred_config = (
@@ -383,10 +398,24 @@ for config_path in config_paths:
         target_dir = build_config.get("target-dir")
         if isinstance(target_dir, str):
             configured_target_dir = pathlib.Path(target_dir)
+    registries = config.get("registries", {})
+    crates_io_registry = (
+        registries.get("crates-io", {})
+        if isinstance(registries, dict)
+        else {}
+    )
+    if configured_protocol is None and isinstance(crates_io_registry, dict):
+        protocol = crates_io_registry.get("protocol")
+        if isinstance(protocol, str):
+            configured_protocol = protocol
 
 crates_io = configured_sources.get("crates-io", {})
 configured_url = crates_io.get("registry")
+if configured_url is not None and not isinstance(configured_url, str):
+    raise SystemExit("Cargo source registry must be a URL string")
 replacement = crates_io.get("replace-with")
+if replacement is not None and not isinstance(replacement, str):
+    raise SystemExit("Cargo source replacement must be a source name")
 if replacement:
     replacement_config = configured_sources.get(replacement, {})
     local_source_key = next(
@@ -413,20 +442,37 @@ if replacement:
     else:
         configured_url = replacement_config.get("registry") or configured_url
 
+protocol_override = os.environ.get("CARGO_REGISTRIES_CRATES_IO_PROTOCOL")
+effective_protocol = protocol_override or configured_protocol
+if effective_protocol not in (None, "git", "sparse"):
+    raise SystemExit("crates.io protocol must be either 'git' or 'sparse'")
+if effective_protocol is None and configured_url:
+    effective_protocol = "sparse" if configured_url.startswith("sparse+") else "git"
+
+def registry_protocol(url):
+    return "sparse" if url.startswith("sparse+") else "git"
+
 override_url = os.environ.get("AGYFLOW_CARGO_REGISTRY_URL")
 if override_url:
     selected_url = override_url
 elif configured_url and cached(registry_host(configured_url)):
     selected_url = configured_url
 else:
+    candidate_registries = [
+        (host, url)
+        for host, url in known_registries.items()
+        if effective_protocol is None or registry_protocol(url) == effective_protocol
+    ]
     selected_url = next(
         (
             url
-            for host, url in known_registries.items()
+            for host, url in candidate_registries
             if cached(host)
         ),
         configured_url,
     )
+if effective_protocol is None and selected_url:
+    effective_protocol = registry_protocol(selected_url)
 
 lines = ["[net]", "git-fetch-with-cli = true", "offline = true", ""]
 label = "crates.io default"
@@ -462,19 +508,13 @@ elif selected_url and not is_default_crates_io(selected_url):
         "",
     ]
     label = host
-elif (
-    selected_url
-    and not selected_url.startswith("sparse+")
-    and registry_host(selected_url) == "github.com"
-    and is_default_crates_io(selected_url)
-):
+if effective_protocol is not None:
     lines = [
         "[registries.crates-io]",
-        'protocol = "git"',
+        f"protocol = {json.dumps(effective_protocol)}",
         "",
         *lines,
     ]
-    label = "crates.io Git index"
 if configured_target_dir is not None:
     if not configured_target_dir.is_absolute():
         configured_target_dir = original_cargo_home.parent / configured_target_dir
@@ -487,9 +527,18 @@ if configured_target_dir is not None:
     ]
 (cargo_home / "config.toml").write_text("\n".join(lines))
 print(label)
+if effective_protocol:
+    print(effective_protocol)
 PY
 )"
+CARGO_REGISTRY_LABEL="${CARGO_REGISTRY_SETTINGS%%$'\n'*}"
+if [[ "$CARGO_REGISTRY_SETTINGS" == *$'\n'* ]]; then
+    CARGO_REGISTRY_PROTOCOL="${CARGO_REGISTRY_SETTINGS#*$'\n'}"
+else
+    CARGO_REGISTRY_PROTOCOL="unspecified"
+fi
 printf 'cargo_registry_source=%s\n' "$CARGO_REGISTRY_LABEL"
+printf 'cargo_registry_protocol=%s\n' "$CARGO_REGISTRY_PROTOCOL"
 AGYFLOW_CARGO_PATH="$HOME/.cargo/bin:/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
@@ -518,7 +567,7 @@ for TARGET_ENV_NAME in CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR; do
 done
 CARGO_METADATA="$("${TARGET_METADATA_ENV[@]}" cargo metadata --no-deps --format-version 1)"
 CARGO_TARGET_ROOT="$(
-    CARGO_METADATA="$CARGO_METADATA" python3 - <<'PY'
+    CARGO_METADATA="$CARGO_METADATA" "$PYTHON_BIN" - <<'PY'
 import json
 import os
 import pathlib
@@ -567,11 +616,11 @@ env -i \
     "PATH=/usr/bin:/bin" \
     "TMPDIR=$TEMP_ROOT" \
     "LC_ALL=C" \
-    python3 -m unittest discover \
+    "$PYTHON_BIN" -I -m unittest discover \
     --start-directory "$SOURCE_SNAPSHOT_DIR/tests" \
     --pattern 'test_*.py' \
     -v
-AGYFLOW_VERIFICATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+AGYFLOW_VERIFICATION_ID="$("$PYTHON_BIN" -I -c 'import uuid; print(uuid.uuid4().hex)')"
 export AGYFLOW_VERIFICATION_ID
 PRIVATE_RELEASE_TARGET_TO_CLEAN=""
 AGYFLOW_PRIVATE_TARGET_DIR="$(
@@ -581,7 +630,7 @@ PRIVATE_RELEASE_TARGET_TO_CLEAN="$AGYFLOW_PRIVATE_TARGET_DIR"
 export PRIVATE_RELEASE_TARGET_TO_CLEAN
 export AGYFLOW_PRIVATE_TARGET_DIR
 AGYFLOW_RELEASE_BINARY="$(
-python3 - <<'PY'
+"$PYTHON_BIN" - <<'PY'
 import json
 import os
 import pathlib
@@ -644,7 +693,7 @@ print(binary)
 PY
 )"
 export AGYFLOW_RELEASE_BINARY
-PYTHONOPTIMIZE=1 python3 - <<'PY'
+PYTHONOPTIMIZE=1 "$PYTHON_BIN" - <<'PY'
 import hashlib
 import json
 import os
@@ -933,7 +982,7 @@ with isolated_temporary_directory() as temporary:
     print(f"published_verified_sha256={published_digest}")
 PY
 AGYFLOW_BIN="$(
-python3 - <<'PY'
+"$PYTHON_BIN" - <<'PY'
 import os
 import pathlib
 
