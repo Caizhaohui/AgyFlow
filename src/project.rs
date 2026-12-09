@@ -119,6 +119,13 @@ impl Project {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Output, Error> {
+    git_command(root)?
+        .args(args)
+        .output()
+        .map_err(|_| Error::Git)
+}
+
+fn git_command(root: &Path) -> Result<Command, Error> {
     let binary = [
         "/usr/bin/git",
         "/bin/git",
@@ -128,14 +135,39 @@ fn git(root: &Path, args: &[&str]) -> Result<Output, Error> {
     .into_iter()
     .find_map(|path| fs::canonicalize(path).ok().filter(|exe| exe.is_file()))
     .ok_or(Error::Git)?;
-    Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .current_dir(root)
-        .stdin(Stdio::null())
-        .args(args)
-        .output()
-        .map_err(|_| Error::Git)
+        .stdin(Stdio::null());
+    Ok(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::{Path, git_command};
+
+    #[test]
+    fn git_command_ignores_system_and_global_configuration() -> Result<(), super::Error> {
+        let command = git_command(Path::new("/"))?;
+        for (name, expected) in [
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ] {
+            assert!(
+                command.get_envs().any(|(key, value)| {
+                    key == OsStr::new(name) && value == Some(OsStr::new(expected))
+                }),
+                "missing isolated Git setting {name}"
+            );
+        }
+        Ok(())
+    }
 }
