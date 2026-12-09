@@ -136,28 +136,20 @@ impl Fixture {
     }
 
     fn init_git(&self) -> io::Result<()> {
-        let template = self.temp.path().join("git-template");
-        fs::create_dir_all(&template)?;
-        let output = Command::new("git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TEMPLATE_DIR", template)
-            .current_dir(&self.project)
-            .args(["init", "--quiet"])
-            .output()?;
+        let output = self.git(&self.project, &["init", "--quiet"])?;
         if output.status.success() {
             let worktree = fs::canonicalize(&self.project)?;
-            let output = Command::new("git")
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .current_dir(&self.project)
-                .args(["config", "--local", "core.worktree"])
-                .arg(worktree)
-                .output()?;
+            let output = self.git(
+                &self.project,
+                &[
+                    "config",
+                    "--local",
+                    "core.worktree",
+                    worktree.to_str().ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "fixture path is not UTF-8")
+                    })?,
+                ],
+            )?;
             if output.status.success() {
                 Ok(())
             } else {
@@ -170,6 +162,26 @@ impl Fixture {
                 "unable to initialize isolated Git fixture",
             ))
         }
+    }
+
+    fn git(&self, cwd: &Path, args: &[&str]) -> io::Result<Output> {
+        let template = self.temp.path().join("git-template");
+        let hooks = self.temp.path().join("git-hooks");
+        fs::create_dir_all(&template)?;
+        fs::create_dir_all(&hooks)?;
+        Command::new("git")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "C")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+            .env("GIT_CONFIG_VALUE_0", &hooks)
+            .env("GIT_TEMPLATE_DIR", template)
+            .current_dir(cwd)
+            .args(args)
+            .output()
     }
 
     fn cli(&self, cwd: &Path, args: &[&str]) -> io::Result<Output> {
@@ -573,36 +585,34 @@ fn linked_worktrees_share_project_id_but_metadata_stays_local()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
     let worktree = f.temp.path().join("worktree");
-    let git = |args: &[&str]| -> io::Result<Output> {
-        Command::new("git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .current_dir(&f.project)
-            .args(args)
-            .output()
-    };
-    assert!(git(&["init", "-b", "main"])?.status.success());
+    assert!(f.git(&f.project, &["init", "-b", "main"])?.status.success());
     assert!(
-        git(&[
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@localhost",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "fixture"
-        ])?
+        f.git(
+            &f.project,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@localhost",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "fixture"
+            ],
+        )?
         .status
         .success()
     );
     assert!(
-        git(&[
-            "worktree",
-            "add",
-            "--detach",
-            worktree.to_str().ok_or("fixture path")?
-        ])?
+        f.git(
+            &f.project,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                worktree.to_str().ok_or("fixture path")?,
+            ],
+        )?
         .status
         .success()
     );
