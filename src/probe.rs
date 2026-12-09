@@ -144,7 +144,7 @@ fn trusted_tempdir(project: &Path) -> Option<tempfile::TempDir> {
         PathBuf::from("/tmp"),
         PathBuf::from("/var/tmp"),
     ];
-    for candidate in candidates {
+    for candidate in &candidates {
         let Ok(parent) = fs::canonicalize(candidate) else {
             continue;
         };
