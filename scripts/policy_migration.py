@@ -500,6 +500,10 @@ def plan(
     binary: pathlib.Path | None = None, digest: str | None = None
 ) -> bool:
     verified = validate_inputs(create_state=False, binary=binary, digest=digest)
+    return _plan_verified(verified)
+
+
+def _plan_verified(verified: VerifiedBinary) -> bool:
     candidate = candidate_state(verified.executable)
     active = active_state(verified.executable)
     if binding_state(active) != "PASS":
@@ -871,7 +875,7 @@ def apply(confirm: bool) -> None:
     acquire_lock()
     try:
         check_recovery()
-        if not plan(verified.original, verified.digest):
+        if not _plan_verified(verified):
             fail("migration gate is blocked")
         before = active_state(verified.executable)
         before_version = str(before.get("version") or "unknown")

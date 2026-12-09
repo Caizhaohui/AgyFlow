@@ -190,46 +190,11 @@ if [[ -n "$SOURCE_STATUS" ]]; then
     exit 1
 fi
 printf '%s\n' "source_snapshot_policy=archive of pinned HEAD; untracked files excluded"
-SOURCE_SNAPSHOT_PARENT="$(
-    "$PYTHON_BIN" -I - <<'PY'
-import os
-import pathlib
-import stat
-
-repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"])
-requested = pathlib.Path(os.path.abspath(repository.parent))
-try:
-    resolved = requested.resolve(strict=True)
-except OSError as error:
-    raise SystemExit(f"source snapshot parent is unavailable: {requested}") from error
-if resolved != requested or not resolved.is_dir():
-    raise SystemExit("source snapshot parent must be a canonical directory")
-uid = os.geteuid()
-for directory in (resolved, *resolved.parents):
-    try:
-        metadata = directory.lstat()
-    except OSError as error:
-        raise SystemExit(f"unable to inspect source snapshot parent: {directory}") from error
-    mode = metadata.st_mode
-    if (
-        not stat.S_ISDIR(mode)
-        or metadata.st_uid not in (0, uid)
-        or mode & 0o022
-    ):
-        raise SystemExit(
-            f"source snapshot ancestors must be non-writable by other users: {directory}"
-        )
-    if directory == pathlib.Path("/"):
-        break
-print(resolved)
-PY
-)"
-printf 'source_snapshot_parent=%s\n' "$SOURCE_SNAPSHOT_PARENT"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CHECK_TARGET_TO_CLEAN=""
 PRIVATE_RELEASE_TARGET_TO_CLEAN=""
 SOURCE_SNAPSHOT_DIR="$(
-    mktemp -d "$SOURCE_SNAPSHOT_PARENT/agyflow-source.XXXXXX"
+    mktemp -d "$TEMP_ROOT/agyflow-source.XXXXXX"
 )"
 cleanup_private_resources() {
     local status=$?
@@ -250,7 +215,7 @@ cleanup_private_resources() {
     done
     if [[ -n "${SOURCE_SNAPSHOT_DIR:-}" ]]; then
         case "$SOURCE_SNAPSHOT_DIR" in
-            "$SOURCE_SNAPSHOT_PARENT"/agyflow-source.*)
+            "$TEMP_ROOT"/agyflow-source.*)
                 rm -rf -- "$SOURCE_SNAPSHOT_DIR" || status=$?
                 ;;
             *)
@@ -822,6 +787,17 @@ PY
 CARGO_REGISTRY_LABEL="${CARGO_REGISTRY_SETTINGS%%$'\n'*}"
 CARGO_CONFIG_FILE="$PRIVATE_CARGO_HOME_TO_CLEAN/config.toml"
 CARGO_CONFIG_ARGS=(--config "$CARGO_CONFIG_FILE")
+for pinned_cargo_config in \
+    "$SOURCE_SNAPSHOT_DIR/.cargo/config" \
+    "$SOURCE_SNAPSHOT_DIR/.cargo/config.toml"; do
+    if [[ -e "$pinned_cargo_config" || -L "$pinned_cargo_config" ]]; then
+        rm -- "$pinned_cargo_config"
+    fi
+done
+if [[ -d "$SOURCE_SNAPSHOT_DIR/.cargo" ]]; then
+    rmdir --ignore-fail-on-non-empty "$SOURCE_SNAPSHOT_DIR/.cargo"
+fi
+printf '%s\n' "cargo_configuration_policy=isolated home; only selected registry and target-directory settings retained"
 if [[ "$CARGO_REGISTRY_SETTINGS" == *$'\n'* ]]; then
     CARGO_REGISTRY_PROTOCOL="${CARGO_REGISTRY_SETTINGS#*$'\n'}"
 else

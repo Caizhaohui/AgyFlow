@@ -198,6 +198,31 @@ class PolicyBinaryBindingTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
         self.assertTrue(preflight_calls)
 
+    def test_apply_reuses_verified_binary_for_planning(self):
+        verified = policy_migration.VerifiedBinary(
+            original=self.root / "published",
+            executable=self.root / "staged",
+            digest="a" * 64,
+        )
+        plan_inputs = []
+
+        with mock.patch.object(
+            policy_migration, "validate_inputs", return_value=verified
+        ) as validate:
+            with mock.patch.object(policy_migration, "acquire_lock"):
+                with mock.patch.object(policy_migration, "check_recovery"):
+                    with mock.patch.object(
+                        policy_migration,
+                        "_plan_verified",
+                        side_effect=lambda item: plan_inputs.append(item) or False,
+                    ):
+                        with self.assertRaises(SystemExit) as raised:
+                            policy_migration.apply(confirm=True)
+
+        self.assertEqual(raised.exception.code, 2)
+        validate.assert_called_once_with()
+        self.assertEqual(plan_inputs, [verified])
+
     def test_trusted_staging_root_rejects_alias_and_unsafe_permissions(self):
         target = self.root / "target"
         target.mkdir()
