@@ -7,6 +7,7 @@ use std::{
     process::{Command, Output},
 };
 
+use rustix::process::geteuid;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -190,6 +191,11 @@ impl Fixture {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.temp.path().join("home"))
             .env("XDG_CONFIG_HOME", &self.xdg)
+            .env(
+                "TMPDIR",
+                env::var_os("TMPDIR")
+                    .unwrap_or_else(|| PathBuf::from("/tmp/opencode").into_os_string()),
+            )
             .env("AGYFLOW_TEST_ISOLATE_GIT_CONFIG", "1")
             .current_dir(cwd)
             .args(args)
@@ -208,7 +214,7 @@ impl Fixture {
 }
 
 fn isolated_tempdir() -> io::Result<TempDir> {
-    let current_uid = fs::metadata(".")?.uid();
+    let current_uid = geteuid().as_raw();
     let mut candidates = env::var_os("TMPDIR")
         .map(PathBuf::from)
         .into_iter()

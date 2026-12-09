@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, geteuid, kill_process_group, waitid};
 use serde::Serialize;
 
 #[derive(Clone, Copy)]
@@ -97,9 +97,8 @@ fn trusted_temp_parent(parent: &Path, current_uid: u32) -> bool {
     })
 }
 
-fn executable_tempdir() -> Option<tempfile::TempDir> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    let current_uid = fs::metadata(home).ok()?.uid();
+fn trusted_tempdir() -> Option<tempfile::TempDir> {
+    let current_uid = geteuid().as_raw();
     let mut candidates = std::env::var_os("TMPDIR")
         .map(PathBuf::from)
         .into_iter()
@@ -118,28 +117,7 @@ fn executable_tempdir() -> Option<tempfile::TempDir> {
         if !parent.is_dir() || !trusted_temp_parent(&parent, current_uid) || enclosing_git {
             continue;
         }
-        let Ok(temporary) = tempfile::tempdir_in(&parent) else {
-            continue;
-        };
-        let probe = temporary.path().join(".agyflow-exec-probe");
-        if fs::write(&probe, "#!/bin/sh\nexit 0\n").is_err() {
-            continue;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if fs::set_permissions(&probe, fs::Permissions::from_mode(0o700)).is_err() {
-                continue;
-            }
-        }
-        let executable = Command::new(&probe)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .current_dir(temporary.path())
-            .output()
-            .is_ok_and(|output| output.status.success());
-        let removed_probe = fs::remove_file(&probe).is_ok();
-        if executable && removed_probe {
+        if let Ok(temporary) = tempfile::tempdir_in(&parent) {
             return Some(temporary);
         }
     }
@@ -159,7 +137,7 @@ pub fn inspect(tool: Tool, exe: Option<PathBuf>) -> Probe {
         return report;
     };
     // OpenCode creates cache and log directories even for metadata commands.
-    let Some(home) = executable_tempdir() else {
+    let Some(home) = trusted_tempdir() else {
         report.detail = "Unable to create isolated probe directory";
         return report;
     };

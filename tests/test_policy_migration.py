@@ -2,6 +2,7 @@ import os
 import pathlib
 import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,22 +12,83 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 import policy_migration
 
 
+def trusted_parent(parent, uid):
+    for directory in (parent, *parent.parents):
+        try:
+            metadata = directory.lstat()
+        except OSError:
+            return False
+        mode = metadata.st_mode
+        owned_private = metadata.st_uid in (0, uid) and mode & 0o022 == 0
+        root_sticky = (
+            metadata.st_uid == 0
+            and stat.S_ISDIR(mode)
+            and mode & 0o1002 == 0o1002
+        )
+        if not stat.S_ISDIR(mode) or not (owned_private or root_sticky):
+            return False
+        if directory == pathlib.Path("/"):
+            break
+    return True
+
+
+def has_git_marker(path):
+    for directory in (path, *path.parents):
+        if os.path.lexists(directory / ".git"):
+            return True
+    return False
+
+
 class PolicyBinaryBindingTests(unittest.TestCase):
     def setUp(self):
-        temporary_root = pathlib.Path("/tmp")
-        metadata = temporary_root.lstat()
-        if (
-            not stat.S_ISDIR(metadata.st_mode)
-            or metadata.st_uid != 0
-            or metadata.st_mode & 0o7002 != 0o1002
-            or temporary_root.resolve(strict=True) != temporary_root
-        ):
-            self.fail("/tmp is not a trusted root-owned sticky temporary directory")
-        self.temporary = tempfile.TemporaryDirectory(
-            prefix="agyflow-policy-test-", dir=temporary_root
-        )
-        self.addCleanup(self.temporary.cleanup)
-        self.root = pathlib.Path(self.temporary.name)
+        uid = os.geteuid()
+        candidates = [os.environ.get("TMPDIR"), "/tmp/opencode", "/tmp"]
+        seen = set()
+        self.temporary = None
+        for candidate in candidates:
+            if not candidate:
+                continue
+            requested = pathlib.Path(os.path.abspath(candidate))
+            try:
+                parent = requested.resolve(strict=True)
+            except OSError:
+                continue
+            if parent != requested or parent in seen or not parent.is_dir():
+                continue
+            seen.add(parent)
+            if not trusted_parent(parent, uid) or has_git_marker(parent):
+                continue
+            try:
+                temporary = tempfile.TemporaryDirectory(
+                    prefix="agyflow-policy-test-", dir=parent
+                )
+            except OSError:
+                continue
+            self.temporary = temporary
+            self.root = pathlib.Path(temporary.name)
+            probe = self.root / ".exec-probe"
+            try:
+                probe.write_text("#!/bin/sh\nexit 0\n")
+                probe.chmod(0o700)
+                result = subprocess.run(
+                    [str(probe)],
+                    env={"PATH": "/usr/bin:/bin"},
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+            except OSError:
+                temporary.cleanup()
+                self.temporary = None
+                continue
+            probe.unlink(missing_ok=True)
+            if result.returncode == 0:
+                self.addCleanup(temporary.cleanup)
+                break
+            temporary.cleanup()
+            self.temporary = None
+        if self.temporary is None:
+            self.fail("no trusted executable temporary directory is available")
 
     def test_policy_call_uses_selected_binary_not_path_lookup(self):
         selected = self.root / "selected binary"

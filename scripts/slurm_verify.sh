@@ -22,6 +22,11 @@ SOURCE_REVISION="$(git rev-parse --verify "${SOURCE_REVISION}^{commit}")"
 printf 'source_revision=%s\n' "$SOURCE_REVISION"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 export AGYFLOW_REPO_ROOT="$REPO_ROOT"
+ORIGINAL_CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+if [[ "$ORIGINAL_CARGO_HOME" != /* ]]; then
+    ORIGINAL_CARGO_HOME="$REPO_ROOT/$ORIGINAL_CARGO_HOME"
+fi
+export AGYFLOW_ORIGINAL_CARGO_HOME="$ORIGINAL_CARGO_HOME"
 CHECKOUT_REVISION="$(git rev-parse --verify HEAD)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     printf 'checkout revision %s differs from submitted revision %s\n' \
@@ -148,21 +153,112 @@ PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CARGO_HOME_TO_CLEAN="$(mktemp -d "$TEMP_ROOT/agyflow-cargo-home.XXXXXX")"
 mkdir -p -- "$PRIVATE_CARGO_HOME_TO_CLEAN"
 for cache in registry git; do
-    if [[ -d "$HOME/.cargo/$cache" ]]; then
-        ln -s -- "$HOME/.cargo/$cache" "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
+    if [[ -d "$ORIGINAL_CARGO_HOME/$cache" ]]; then
+        ln -s -- "$ORIGINAL_CARGO_HOME/$cache" "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
     fi
 done
-cat > "$PRIVATE_CARGO_HOME_TO_CLEAN/config.toml" <<'TOML'
-[source.crates-io]
-replace-with = "tuna"
+export PRIVATE_CARGO_HOME_TO_CLEAN
+CARGO_REGISTRY_LABEL="$(
+    python3 - <<'PY'
+import json
+import os
+import pathlib
+import tomllib
+import urllib.parse
 
-[source.tuna]
-    registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
+original_cargo_home = pathlib.Path(os.environ["AGYFLOW_ORIGINAL_CARGO_HOME"])
+cargo_home = pathlib.Path(os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"])
+registry_cache = original_cargo_home / "registry"
+known_registries = {
+    "index.crates.io": "sparse+https://index.crates.io/",
+    "mirrors.tuna.tsinghua.edu.cn": (
+        "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
+    ),
+    "rsproxy.cn": "sparse+https://rsproxy.cn/index/",
+    "github.com": "https://github.com/rust-lang/crates.io-index",
+}
 
-[net]
-offline = true
-git-fetch-with-cli = true
-TOML
+def registry_host(url):
+    if not isinstance(url, str):
+        return None
+    parsed = urllib.parse.urlsplit(url.removeprefix("sparse+"))
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    if parsed.username or parsed.password or "\n" in url or "\r" in url:
+        return None
+    return parsed.hostname
+
+def cached(host):
+    if not host:
+        return False
+    for category in ("index", "cache", "src"):
+        directory = registry_cache / category
+        try:
+            if any(
+                entry.is_dir() and entry.name.startswith(host + "-")
+                for entry in directory.iterdir()
+            ):
+                return True
+        except OSError:
+            continue
+    return False
+
+configured_url = None
+for config_path in (
+    original_cargo_home / "config.toml",
+    original_cargo_home / "config",
+):
+    try:
+        config = tomllib.loads(config_path.read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        continue
+    sources = config.get("source", {})
+    crates_io = sources.get("crates-io", {})
+    configured_url = crates_io.get("registry")
+    replacement = crates_io.get("replace-with")
+    if replacement:
+        configured_url = sources.get(replacement, {}).get("registry") or configured_url
+    if configured_url:
+        break
+
+override_url = os.environ.get("AGYFLOW_CARGO_REGISTRY_URL")
+if override_url:
+    selected_url = override_url
+elif configured_url and cached(registry_host(configured_url)):
+    selected_url = configured_url
+else:
+    selected_url = next(
+        (
+            url
+            for host, url in known_registries.items()
+            if cached(host)
+        ),
+        configured_url,
+    )
+
+lines = ["[net]", "git-fetch-with-cli = true", ""]
+label = "crates.io default"
+if selected_url:
+    host = registry_host(selected_url)
+    if host is None:
+        raise SystemExit("selected Cargo registry must be a credential-free HTTPS URL")
+    lines = [
+        "[source.crates-io]",
+        'replace-with = "agyflow-selected-registry"',
+        "",
+        "[source.agyflow-selected-registry]",
+        f"registry = {json.dumps(selected_url)}",
+        "",
+        "[net]",
+        "git-fetch-with-cli = true",
+        "",
+    ]
+    label = host
+(cargo_home / "config.toml").write_text("\n".join(lines))
+print(label)
+PY
+)"
+printf 'cargo_registry_source=%s\n' "$CARGO_REGISTRY_LABEL"
 AGYFLOW_CARGO_PATH="$HOME/.cargo/bin:/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
@@ -175,7 +271,6 @@ CARGO_ENV=(
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
-    "CARGO_NET_OFFLINE=true"
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
@@ -246,7 +341,6 @@ build_environment = {
         "RUSTUP_HOME", f"{pathlib.Path.home() / '.rustup'}"
     ),
     "CARGO_HOME": os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"],
-    "CARGO_NET_OFFLINE": "true",
     "CARGO_TARGET_DIR": str(release_target_directory),
     "TMPDIR": os.environ["TMPDIR"],
     "LC_ALL": "C",
@@ -320,16 +414,32 @@ def check(condition, message):
     if not condition:
         raise SystemExit(message)
 
-def executable_temporary_directory():
+def isolated_temporary_directory():
     parent = pathlib.Path(os.environ["TMPDIR"])
-    metadata = parent.lstat()
+    check(parent.is_absolute() and parent.resolve(strict=True) == parent,
+          "fixture parent is not a canonical absolute directory")
+    uid = os.geteuid()
+    for directory in (parent, *parent.parents):
+        metadata = directory.lstat()
+        mode = metadata.st_mode
+        owned_private = metadata.st_uid in (0, uid) and mode & 0o022 == 0
+        root_sticky = (
+            metadata.st_uid == 0
+            and stat.S_ISDIR(mode)
+            and mode & 0o1002 == 0o1002
+        )
+        check(
+            stat.S_ISDIR(mode) and (owned_private or root_sticky),
+            "fixture path traverses an untrusted directory",
+        )
+        if directory == pathlib.Path("/"):
+            break
     check(
-        parent == pathlib.Path("/tmp")
-        and parent.resolve(strict=True) == parent
-        and stat.S_ISDIR(metadata.st_mode)
-        and metadata.st_uid == 0
-        and metadata.st_mode & 0o7002 == 0o1002,
-        "fixture parent is not a trusted root-owned sticky temporary directory",
+        not any(
+            os.path.lexists(directory / ".git")
+            for directory in (parent, *parent.parents)
+        ),
+        "fixture parent is inside a Git worktree",
     )
     try:
         temporary = tempfile.TemporaryDirectory(
@@ -337,27 +447,9 @@ def executable_temporary_directory():
         )
     except OSError as error:
         raise SystemExit("unable to create fixture in the trusted temporary directory") from error
-    probe = pathlib.Path(temporary.name) / ".exec-probe"
-    try:
-        probe.write_text("#!/bin/sh\nexit 0\n")
-        probe.chmod(0o700)
-        result = subprocess.run(
-            [str(probe)],
-            env={"PATH": "/usr/bin:/bin"},
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    except OSError as error:
-        temporary.cleanup()
-        raise SystemExit("trusted temporary-directory executable probe failed") from error
-    if result.returncode != 0:
-        temporary.cleanup()
-        raise SystemExit("temporary-directory executable probe failed")
-    probe.unlink()
     return temporary
 
-with executable_temporary_directory() as temporary:
+with isolated_temporary_directory() as temporary:
     fixture = pathlib.Path(temporary).resolve(strict=True)
     project = fixture / "project"
     home = fixture / "home"
