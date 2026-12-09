@@ -70,6 +70,7 @@ impl Fixture {
             &runtime.join("scripts"),
             &runtime.join("src/oma"),
             &xdg.join("agyflow"),
+            &temp.path().join("tmp"),
         ] {
             fs::create_dir_all(dir)?;
         }
@@ -191,11 +192,9 @@ impl Fixture {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.temp.path().join("home"))
             .env("XDG_CONFIG_HOME", &self.xdg)
-            .env(
-                "TMPDIR",
-                env::var_os("TMPDIR")
-                    .unwrap_or_else(|| PathBuf::from("/tmp/opencode").into_os_string()),
-            )
+            // A fixture-owned scratch directory keeps probe writes inside the
+            // fixture regardless of the caller's TMPDIR.
+            .env("TMPDIR", self.temp.path().join("tmp"))
             .env("AGYFLOW_TEST_ISOLATE_GIT_CONFIG", "1")
             .current_dir(cwd)
             .args(args)
@@ -226,6 +225,10 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         let Ok(parent) = fs::canonicalize(candidate) else {
             continue;
         };
+        // Reject candidates that redirect outside the approved scratch root.
+        if parent != candidate.as_path() {
+            continue;
+        }
         if !parent.is_dir() || !trusted_temp_parent(&parent, current_uid) || has_git_marker(&parent)
         {
             continue;

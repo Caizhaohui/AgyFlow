@@ -245,6 +245,20 @@ def validate_inputs(
     staged_digest = sha256_bytes(staged_binary.read_bytes())
     if not secrets.compare_digest(staged_digest, actual_digest):
         fail("staged executable does not match the Slurm-verified digest")
+    try:
+        preflight = subprocess.run(
+            [str(staged_binary), "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        fail(f"staged executable could not be launched: {error}")
+    if preflight.returncode != 0:
+        fail(
+            "staged executable failed its preflight run "
+            f"(exit {preflight.returncode}); no policy files were modified"
+        )
     require_canonical_dir(CONFIG_DIR)
     require_canonical_dir(CANDIDATE)
     for base, label in ((CONFIG_DIR, "active"), (CANDIDATE, "candidate")):
