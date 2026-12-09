@@ -45,20 +45,24 @@ if [[ "$ORIGINAL_CARGO_HOME" != /* ]]; then
     ORIGINAL_CARGO_HOME="$REPO_ROOT/$ORIGINAL_CARGO_HOME"
 fi
 export AGYFLOW_ORIGINAL_CARGO_HOME="$ORIGINAL_CARGO_HOME"
-if [[ -n "${RUSTUP_TOOLCHAIN:-}" ]]; then
-    ACTIVE_RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN"
-else
-    ACTIVE_RUSTUP_TOOLCHAIN="$(
-        rustup show active-toolchain | awk 'NR == 1 { print $1; exit }'
-    )"
+AGYFLOW_RUSTUP_TOOLCHAIN=""
+if command -v rustup > /dev/null 2>&1; then
+    if [[ -n "${RUSTUP_TOOLCHAIN:-}" ]]; then
+        ACTIVE_RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN"
+    else
+        ACTIVE_RUSTUP_TOOLCHAIN="$(
+            rustup show active-toolchain | awk 'NR == 1 { print $1; exit }'
+        )"
+    fi
+    if [[ -z "$ACTIVE_RUSTUP_TOOLCHAIN" ]]; then
+        printf '%s\n' "Unable to resolve the active Rust toolchain" >&2
+        exit 1
+    fi
+    AGYFLOW_RUSTUP_TOOLCHAIN="$ACTIVE_RUSTUP_TOOLCHAIN"
+    export AGYFLOW_RUSTUP_TOOLCHAIN
 fi
-if [[ -z "$ACTIVE_RUSTUP_TOOLCHAIN" ]]; then
-    printf '%s\n' "Unable to resolve the active Rust toolchain" >&2
-    exit 1
-fi
-export AGYFLOW_RUSTUP_TOOLCHAIN="$ACTIVE_RUSTUP_TOOLCHAIN"
 AGYFLOW_CARGO_PATH=""
-for tool in cargo rustup; do
+for tool in cargo rustup cc gcc c++ g++ clang clang++ ar ld; do
     if TOOL_DIR="$(dirname -- "$(command -v "$tool")")"; then
         if [[ "$TOOL_DIR" != /* ]]; then
             TOOL_DIR="$REPO_ROOT/$TOOL_DIR"
@@ -72,6 +76,13 @@ done
 AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME/.cargo/bin:/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
+if [[ -n "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
+    RUSTUP_ENV=("RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN")
+    printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
+else
+    RUSTUP_ENV=()
+    printf '%s\n' "rustup_toolchain=unresolved; isolated builds use cargo and rustc from the isolated path"
+fi
 CHECKOUT_REVISION="$(git rev-parse --verify HEAD)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     printf 'checkout revision %s differs from submitted revision %s\n' \
@@ -331,7 +342,7 @@ CHECKOUT_TARGET_PROBE_ENV=(
     "HOME=$CARGO_TEST_HOME_DIR"
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
-    "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
+    "${RUSTUP_ENV[@]}"
     "CARGO_HOME=$ORIGINAL_CARGO_HOME"
     "CARGO_NET_OFFLINE=true"
     "GIT_CONFIG_NOSYSTEM=1"
@@ -634,7 +645,7 @@ TARGET_METADATA_ENV=(
     "HOME=$CARGO_TEST_HOME_DIR"
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
-    "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
+    "${RUSTUP_ENV[@]}"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
     "CARGO_NET_OFFLINE=true"
     "GIT_CONFIG_NOSYSTEM=1"
@@ -683,7 +694,7 @@ CARGO_ENV_BASE=(
     "HOME=$CARGO_TEST_HOME_DIR"
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
-    "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
+    "${RUSTUP_ENV[@]}"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
     "GIT_CONFIG_NOSYSTEM=1"
     "GIT_CONFIG_GLOBAL=/dev/null"
@@ -692,7 +703,6 @@ CARGO_ENV_BASE=(
     "LC_ALL=C"
 )
 CARGO_ENV=("${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=true")
-printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
 "${CARGO_ENV[@]}" rustc --version
 printf '%s\n' "cargo_cache_bootstrap=locked fetch attempted with network access; isolated checks stay offline"
 if "${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false" cargo fetch --locked; then
@@ -749,13 +759,14 @@ build_environment = {
     "RUSTUP_HOME": os.environ.get(
         "RUSTUP_HOME", f"{pathlib.Path.home() / '.rustup'}"
     ),
-    "RUSTUP_TOOLCHAIN": os.environ["AGYFLOW_RUSTUP_TOOLCHAIN"],
     "CARGO_HOME": os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"],
     "CARGO_NET_OFFLINE": "true",
     "CARGO_TARGET_DIR": str(release_target_directory),
     "TMPDIR": os.environ["TMPDIR"],
     "LC_ALL": "C",
 }
+if os.environ.get("AGYFLOW_RUSTUP_TOOLCHAIN"):
+    build_environment["RUSTUP_TOOLCHAIN"] = os.environ["AGYFLOW_RUSTUP_TOOLCHAIN"]
 build = subprocess.Popen(
     [
         "cargo",
