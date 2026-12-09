@@ -28,10 +28,11 @@ Only Git worktree/branch administration was added to the common repository.
 - Example configuration and installation instructions use AgyFlow paths.
 - Native plugin manifest identity is now `agyflow-r1-audit`; the artifact
   remains static-only and outside Antigravity discovery/install locations.
-- The policy-migration script defaults to the new binary and accepts new
-  `AGYFLOW_*` environment variables while retaining legacy variable aliases.
-  Its historical state directory remains `~/.local/state/agy-collab` so any
-  existing migration lock or recovery marker remains discoverable.
+- The policy-migration script requires the job-specific verified binary through
+  `AGYFLOW_BIN` (accepting `AGYCOLLAB_BIN` as an explicit legacy alias); it
+  never falls back to a potentially stale build. Its historical state
+  directory remains `~/.local/state/agy-collab` so any existing migration lock
+  or recovery marker remains discoverable.
 
 ## Preserved compatibility and policy
 

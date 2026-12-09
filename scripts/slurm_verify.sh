@@ -359,14 +359,20 @@ configured_url = None
 configured_local_source = None
 configured_target_dir = None
 configured_sources = {}
-for config_path in (
-    original_cargo_home / "config.toml",
-    original_cargo_home / "config",
-):
+legacy_config = original_cargo_home / "config"
+preferred_config = (
+    legacy_config
+    if os.path.lexists(legacy_config)
+    else original_cargo_home / "config.toml"
+)
+config_paths = [preferred_config] if os.path.lexists(preferred_config) else []
+for config_path in config_paths:
     try:
         config = tomllib.loads(config_path.read_text())
-    except (OSError, tomllib.TOMLDecodeError):
-        continue
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise SystemExit(
+            f"unable to read the Cargo configuration Cargo would use: {config_path}"
+        ) from error
     sources = config.get("source", {})
     if isinstance(sources, dict):
         for source_name, source_config in sources.items():
@@ -456,6 +462,19 @@ elif selected_url and not is_default_crates_io(selected_url):
         "",
     ]
     label = host
+elif (
+    selected_url
+    and not selected_url.startswith("sparse+")
+    and registry_host(selected_url) == "github.com"
+    and is_default_crates_io(selected_url)
+):
+    lines = [
+        "[registries.crates-io]",
+        'protocol = "git"',
+        "",
+        *lines,
+    ]
+    label = "crates.io Git index"
 if configured_target_dir is not None:
     if not configured_target_dir.is_absolute():
         configured_target_dir = original_cargo_home.parent / configured_target_dir
@@ -488,13 +507,15 @@ TARGET_METADATA_ENV=(
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
-if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
-    TARGET_METADATA_DIR="$CARGO_TARGET_DIR"
-    if [[ "$TARGET_METADATA_DIR" != /* ]]; then
-        TARGET_METADATA_DIR="$REPO_ROOT/$TARGET_METADATA_DIR"
+for TARGET_ENV_NAME in CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR; do
+    TARGET_METADATA_VALUE="${!TARGET_ENV_NAME:-}"
+    if [[ -n "$TARGET_METADATA_VALUE" ]]; then
+        if [[ "$TARGET_METADATA_VALUE" != /* ]]; then
+            TARGET_METADATA_VALUE="$REPO_ROOT/$TARGET_METADATA_VALUE"
+        fi
+        TARGET_METADATA_ENV+=("$TARGET_ENV_NAME=$TARGET_METADATA_VALUE")
     fi
-    TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$TARGET_METADATA_DIR")
-fi
+done
 CARGO_METADATA="$("${TARGET_METADATA_ENV[@]}" cargo metadata --no-deps --format-version 1)"
 CARGO_TARGET_ROOT="$(
     CARGO_METADATA="$CARGO_METADATA" python3 - <<'PY'
@@ -513,7 +534,7 @@ except ValueError:
 print(target)
 PY
 )"
-printf '%s\n' "cargo_target_resolution=metadata from pinned snapshot; only CARGO_TARGET_DIR and Cargo-home build.target-dir are carried into isolated build"
+printf '%s\n' "cargo_target_resolution=metadata from pinned snapshot; Cargo target-dir environment overrides and Cargo-home build.target-dir are carried into isolated build"
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
 printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
