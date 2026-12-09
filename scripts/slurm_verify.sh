@@ -892,8 +892,10 @@ if configured_local_source is not None:
     label = f"local {source_key}"
 elif selected_url and (
     not is_default_crates_io(selected_url)
-    or override_url
-    or configured_source_name not in (None, "crates-io")
+    or (
+        not override_url
+        and configured_source_name not in (None, "crates-io")
+    )
 ):
     host = registry_host(selected_url)
     if host is None:
@@ -923,6 +925,7 @@ elif selected_url and (
             "",
         ]
     label = host
+lines = ["[cache]", 'auto-clean-frequency = "never"', "", *lines]
 if effective_protocol is not None:
     lines = [
         "[registries.crates-io]",
