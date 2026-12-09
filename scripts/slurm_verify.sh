@@ -24,7 +24,36 @@ rustc --version
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
-cargo build --release --locked
+AGYFLOW_RELEASE_BINARY="$(
+python3 - <<'PY'
+import json
+import subprocess
+import sys
+
+build = subprocess.Popen(
+    ["cargo", "build", "--release", "--locked", "--message-format=json"],
+    stdout=subprocess.PIPE,
+    text=True,
+)
+binary = None
+for line in build.stdout:
+    message = json.loads(line)
+    target = message.get("target", {})
+    if (
+        message.get("reason") == "compiler-artifact"
+        and target.get("name") == "agyflow"
+        and "bin" in target.get("kind", [])
+        and message.get("executable")
+    ):
+        binary = message["executable"]
+if build.wait() != 0:
+    raise SystemExit("release build failed")
+if binary is None:
+    raise SystemExit("Cargo did not report the agyflow release executable")
+print(binary)
+PY
+)"
+export AGYFLOW_RELEASE_BINARY
 PYTHONOPTIMIZE=1 python3 - <<'PY'
 import json
 import os
@@ -38,7 +67,7 @@ import tempfile
 import tomllib
 
 repo = pathlib.Path.cwd()
-binary = (pathlib.Path(os.environ["CARGO_TARGET_DIR"]) / "release/agyflow").resolve()
+binary = pathlib.Path(os.environ["AGYFLOW_RELEASE_BINARY"]).resolve(strict=True)
 source_policy = repo / "policy/v4.2-candidate"
 
 def check(condition, message):
@@ -108,6 +137,12 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         "GIT_CONFIG_KEY_0": "core.hooksPath",
         "GIT_CONFIG_VALUE_0": str(git_hooks),
     }
+    subprocess.run([agy_stub], env=environment, check=True)
+    check(
+        agy_invocations.read_text() == "invoked\n",
+        "isolated Antigravity stub preflight did not record its invocation",
+    )
+    agy_invocations.unlink()
     subprocess.run(
         ["git", "init", "--quiet"],
         cwd=project,
@@ -220,4 +255,4 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         "isolated Antigravity stub was unexpectedly executed",
     )
 PY
-sha256sum "$CARGO_TARGET_DIR/release/agyflow"
+sha256sum "$AGYFLOW_RELEASE_BINARY"
