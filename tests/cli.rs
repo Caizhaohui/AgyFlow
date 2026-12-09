@@ -200,16 +200,28 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         let Ok(temp) = tempfile::tempdir_in(&parent) else {
             continue;
         };
+        let Ok(root) = fs::canonicalize(temp.path()) else {
+            continue;
+        };
         let output = Command::new("git")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("LC_ALL", "C")
+            .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
-            .current_dir(temp.path())
-            .args(["rev-parse", "--show-toplevel"])
+            .current_dir(&root)
+            .args(["rev-parse", "--is-inside-work-tree"])
             .output()?;
-        if !output.status.success() {
+        let no_repository =
+            !output.status.success() && output.stderr.starts_with(b"fatal: not a git repository");
+        let has_git_marker =
+            root.ancestors().any(
+                |directory| match fs::symlink_metadata(directory.join(".git")) {
+                    Ok(_) => true,
+                    Err(error) => error.kind() != io::ErrorKind::NotFound,
+                },
+            );
+        if no_repository && !has_git_marker {
             return Ok(temp);
         }
     }
