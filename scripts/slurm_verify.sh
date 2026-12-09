@@ -77,6 +77,10 @@ for candidate in candidates:
     if not trusted or any(
         os.path.lexists(directory / ".git")
         for directory in (parent, *parent.parents)
+    ) or any(
+        os.path.lexists(directory / ".cargo/config.toml")
+        or os.path.lexists(directory / ".cargo/config")
+        for directory in (parent, *parent.parents)
     ):
         continue
     try:
@@ -148,6 +152,22 @@ trap cleanup_private_resources EXIT
 git archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
 printf 'source_snapshot=%s\n' "$SOURCE_SNAPSHOT_DIR"
 export AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR"
+python3 - <<'PY'
+import os
+import pathlib
+import stat
+
+snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
+config_dir = snapshot / ".cargo"
+if os.path.lexists(config_dir):
+    metadata = config_dir.lstat()
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise SystemExit("pinned .cargo path must be a real directory")
+for name in ("config.toml", "config"):
+    path = config_dir / name
+    if os.path.lexists(path) and not stat.S_ISREG(path.lstat().st_mode):
+        raise SystemExit(f"pinned Cargo configuration must be a regular file: {path}")
+PY
 cd "$SOURCE_SNAPSHOT_DIR"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CARGO_HOME_TO_CLEAN="$(mktemp -d "$TEMP_ROOT/agyflow-cargo-home.XXXXXX")"
@@ -188,6 +208,18 @@ def registry_host(url):
         return None
     return parsed.hostname
 
+def is_default_crates_io(url):
+    if not isinstance(url, str):
+        return False
+    parsed = urllib.parse.urlsplit(url.removeprefix("sparse+"))
+    path = parsed.path.rstrip("/")
+    return (
+        parsed.hostname == "index.crates.io" and path == ""
+    ) or (
+        parsed.hostname == "github.com"
+        and path == "/rust-lang/crates.io-index"
+    )
+
 def cached(host):
     if not host:
         return False
@@ -204,6 +236,7 @@ def cached(host):
     return False
 
 configured_url = None
+configured_target_dir = None
 for config_path in (
     original_cargo_home / "config.toml",
     original_cargo_home / "config",
@@ -214,6 +247,11 @@ for config_path in (
         continue
     sources = config.get("source", {})
     crates_io = sources.get("crates-io", {})
+    build_config = config.get("build", {})
+    if configured_target_dir is None and isinstance(build_config, dict):
+        target_dir = build_config.get("target-dir")
+        if isinstance(target_dir, str):
+            configured_target_dir = pathlib.Path(target_dir)
     configured_url = crates_io.get("registry")
     replacement = crates_io.get("replace-with")
     if replacement:
@@ -236,9 +274,9 @@ else:
         configured_url,
     )
 
-lines = ["[net]", "git-fetch-with-cli = true", ""]
+lines = ["[net]", "git-fetch-with-cli = true", "offline = true", ""]
 label = "crates.io default"
-if selected_url:
+if selected_url and not is_default_crates_io(selected_url):
     host = registry_host(selected_url)
     if host is None:
         raise SystemExit("selected Cargo registry must be a credential-free HTTPS URL")
@@ -251,9 +289,20 @@ if selected_url:
         "",
         "[net]",
         "git-fetch-with-cli = true",
+        "offline = true",
         "",
     ]
     label = host
+if configured_target_dir is not None:
+    if not configured_target_dir.is_absolute():
+        configured_target_dir = original_cargo_home.parent / configured_target_dir
+    configured_target_dir = configured_target_dir.resolve()
+    lines = [
+        "[build]",
+        f"target-dir = {json.dumps(str(configured_target_dir))}",
+        "",
+        *lines,
+    ]
 (cargo_home / "config.toml").write_text("\n".join(lines))
 print(label)
 PY
@@ -265,16 +314,24 @@ RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 CARGO_TEST_HOME_DIR="$SOURCE_SNAPSHOT_DIR/.agyflow-test-home"
 mkdir -p -- "$CARGO_TEST_HOME_DIR"
 export PRIVATE_CARGO_HOME_TO_CLEAN RUSTUP_HOME CARGO_TEST_HOME_DIR
-CARGO_ENV=(
+TARGET_METADATA_ENV=(
     env -i
     "HOME=$CARGO_TEST_HOME_DIR"
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
+    "CARGO_NET_OFFLINE=true"
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
-CARGO_METADATA="$("${CARGO_ENV[@]}" cargo metadata --no-deps --format-version 1)"
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+    TARGET_METADATA_DIR="$CARGO_TARGET_DIR"
+    if [[ "$TARGET_METADATA_DIR" != /* ]]; then
+        TARGET_METADATA_DIR="$REPO_ROOT/$TARGET_METADATA_DIR"
+    fi
+    TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$TARGET_METADATA_DIR")
+fi
+CARGO_METADATA="$("${TARGET_METADATA_ENV[@]}" cargo metadata --no-deps --format-version 1)"
 CARGO_TARGET_ROOT="$(
     CARGO_METADATA="$CARGO_METADATA" python3 - <<'PY'
 import json
@@ -292,10 +349,21 @@ except ValueError:
 print(target)
 PY
 )"
+printf '%s\n' "cargo_target_resolution=metadata from pinned snapshot; only CARGO_TARGET_DIR and Cargo-home build.target-dir are carried into isolated build"
 mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
 printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
 printf '%s\n' "cargo_environment=isolated HOME and CARGO_HOME; pinned snapshot config; offline dependencies; inherited flags and wrappers cleared"
+CARGO_ENV=(
+    env -i
+    "HOME=$CARGO_TEST_HOME_DIR"
+    "PATH=$AGYFLOW_CARGO_PATH"
+    "RUSTUP_HOME=$RUSTUP_HOME"
+    "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
+    "CARGO_NET_OFFLINE=true"
+    "TMPDIR=$TEMP_ROOT"
+    "LC_ALL=C"
+)
 PRIVATE_CHECK_TARGET_TO_CLEAN=""
 PRIVATE_CHECK_TARGET_TO_CLEAN="$(
     mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-check.XXXXXX"
@@ -341,6 +409,7 @@ build_environment = {
         "RUSTUP_HOME", f"{pathlib.Path.home() / '.rustup'}"
     ),
     "CARGO_HOME": os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"],
+    "CARGO_NET_OFFLINE": "true",
     "CARGO_TARGET_DIR": str(release_target_directory),
     "TMPDIR": os.environ["TMPDIR"],
     "LC_ALL": "C",
