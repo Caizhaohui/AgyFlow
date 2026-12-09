@@ -361,16 +361,65 @@ done
 if [[ "$USES_RUSTUP_PROXY" == true ]]; then
     AGYFLOW_RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
     if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
-        # rustup path overrides are keyed to the checkout, not the scratch snapshot.
-        AGYFLOW_RUSTUP_TOOLCHAIN="$(
+        # Directory overrides are keyed to the checkout, while repository
+        # toolchain files must come from the pinned snapshot.
+        AGYFLOW_RUSTUP_SELECTION="$(
             cd "$REPO_ROOT"
             env -i \
                 "HOME=$CARGO_TEST_HOME_DIR" \
                 "PATH=$AGYFLOW_CARGO_PATH" \
                 "RUSTUP_HOME=$RUSTUP_HOME" \
                 "LC_ALL=C" \
-                "$RUSTUP_BIN" show active-toolchain |
-                awk 'NR == 1 { print $1; exit }'
+                "$RUSTUP_BIN" show active-toolchain
+        )"
+        AGYFLOW_RUSTUP_TOOLCHAIN="$(
+            AGYFLOW_RUSTUP_SELECTION="$AGYFLOW_RUSTUP_SELECTION" \
+            AGYFLOW_REPO_ROOT="$REPO_ROOT" \
+            AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR" \
+            "$PYTHON_BIN" -I - <<'PY'
+import os
+import pathlib
+import re
+import stat
+
+selection = os.environ["AGYFLOW_RUSTUP_SELECTION"].strip()
+match = re.fullmatch(r"(\S+)(?: \((.*)\))?", selection)
+if match is None:
+    raise SystemExit("rustup returned an unrecognized active-toolchain selection")
+toolchain, reason = match.groups()
+if reason and reason.startswith("overridden by "):
+    source = reason.removeprefix("overridden by ").strip()
+    if len(source) >= 2 and source[0] == source[-1] and source[0] in ("'", '"'):
+        source = source[1:-1]
+    source_path = pathlib.Path(os.path.abspath(source))
+    repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"]).resolve(strict=True)
+    try:
+        relative = source_path.relative_to(repository)
+    except ValueError:
+        relative = None
+    is_toolchain_file = relative is not None and relative.name in (
+        "rust-toolchain",
+        "rust-toolchain.toml",
+    )
+    if is_toolchain_file:
+        pinned_file = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"]) / relative
+        try:
+            source_metadata = source_path.lstat()
+            metadata = pinned_file.lstat()
+        except OSError as error:
+            raise SystemExit(
+                "checkout toolchain file is absent from the pinned snapshot"
+            ) from error
+        if (
+            not stat.S_ISREG(source_metadata.st_mode)
+            or not stat.S_ISREG(metadata.st_mode)
+            or pinned_file.read_bytes() != source_path.read_bytes()
+        ):
+            raise SystemExit(
+                "checkout toolchain file differs from the pinned snapshot"
+            )
+print(toolchain)
+PY
         )"
     fi
     if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
