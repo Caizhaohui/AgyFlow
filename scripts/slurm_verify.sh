@@ -49,14 +49,18 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
     project = fixture / "project"
     home = fixture / "home"
     xdg = fixture / "xdg"
+    xdg_agyflow = xdg / "agyflow"
     policy = fixture / "policy"
     runtime = fixture / "runtime"
     git_template = fixture / "git-template"
     git_hooks = fixture / "git-hooks"
+    agy_stub = fixture / "agy-stub"
+    agy_invocations = fixture / "agy-invocations"
     directories = (
         project,
         home,
         xdg,
+        xdg_agyflow,
         policy,
         runtime / "scripts",
         runtime / "src/oma",
@@ -65,6 +69,16 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
     )
     for directory in directories:
         directory.mkdir(parents=True)
+
+    agy_stub.write_text(
+        '#!/bin/sh\nprintf "%s\\n" invoked >> "$AGYFLOW_STUB_MARKER"\n'
+    )
+    agy_stub.chmod(0o700)
+    (xdg_agyflow / "config.toml").write_text(
+        "schema = 1\n\n"
+        "[cli]\n"
+        f"agy = {json.dumps(str(agy_stub), ensure_ascii=False)}\n"
+    )
 
     for name in ("POLICY_V4.md", "ROUTING.yaml", "MODEL_REGISTRY.yaml", "RUNTIME_BINDING.yaml"):
         shutil.copyfile(source_policy / name, policy / name)
@@ -91,6 +105,7 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "core.hooksPath",
         "GIT_CONFIG_VALUE_0": str(git_hooks),
+        "AGYFLOW_STUB_MARKER": str(agy_invocations),
     }
     subprocess.run(
         ["git", "init", "--quiet"],
@@ -187,7 +202,15 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
             "verified_launch_arguments = []" in launch.stdout,
             f"{command} dry-run reported verified launch arguments",
         )
+        check(
+            not agy_invocations.exists(),
+            f"{command} dry-run executed the isolated Antigravity stub",
+        )
 
     run("--version")
+    check(
+        not agy_invocations.exists(),
+        "isolated Antigravity stub was unexpectedly executed",
+    )
 PY
 sha256sum "$CARGO_TARGET_DIR/release/agyflow"
