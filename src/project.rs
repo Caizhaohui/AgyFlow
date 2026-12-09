@@ -126,8 +126,8 @@ fn git(root: &Path, args: &[&str]) -> Result<Output, Error> {
         .map_err(|_| Error::Git)
 }
 
-fn git_command(root: &Path, isolate_configuration: bool) -> Result<Command, Error> {
-    let binary = [
+pub(crate) fn git_binary() -> Result<PathBuf, Error> {
+    [
         "/usr/bin/git",
         "/bin/git",
         "/usr/local/bin/git",
@@ -135,8 +135,11 @@ fn git_command(root: &Path, isolate_configuration: bool) -> Result<Command, Erro
     ]
     .into_iter()
     .find_map(|path| fs::canonicalize(path).ok().filter(|exe| exe.is_file()))
-    .ok_or(Error::Git)?;
-    let mut command = Command::new(binary);
+    .ok_or(Error::Git)
+}
+
+fn git_command(root: &Path, isolate_configuration: bool) -> Result<Command, Error> {
+    let mut command = Command::new(git_binary()?);
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")

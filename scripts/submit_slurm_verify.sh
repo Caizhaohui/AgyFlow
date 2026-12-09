@@ -5,9 +5,9 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 
-SOURCE_STATUS="$(git status --porcelain --untracked-files=all)"
+SOURCE_STATUS="$(git status --porcelain --untracked-files=no)"
 if [[ -n "$SOURCE_STATUS" ]]; then
-    printf '%s\n' "Slurm verification submission requires a clean checkout" >&2
+    printf '%s\n' "Slurm verification submission requires no tracked checkout changes; untracked files are excluded from the pinned archive" >&2
     exit 1
 fi
 

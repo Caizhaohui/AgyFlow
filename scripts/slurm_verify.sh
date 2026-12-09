@@ -647,7 +647,7 @@ CARGO_ENV=("${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=true")
 printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
 "${CARGO_ENV[@]}" rustc --version
 printf '%s\n' "cargo_cache_bootstrap=locked fetch attempted with network access; isolated checks stay offline"
-if "${CARGO_ENV_BASE[@]}" cargo fetch --locked; then
+if "${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false" cargo fetch --locked; then
     printf 'cargo_cache_bootstrap=fetched locked dependencies\n'
 else
     printf '%s\n' "cargo fetch failed; validating the warm cache against the lockfile" >&2

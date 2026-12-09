@@ -99,8 +99,12 @@ fn trusted_temp_parent(parent: &Path, current_uid: u32) -> bool {
 
 fn inside_git_repository(directory: &Path) -> bool {
     // A bare repository has no `.git` entry, so Git discovery itself decides.
-    // Anything other than an explicit "not a git repository" failure fails closed.
-    match Command::new("git")
+    // Reuse the fixed-path resolver from project discovery; anything other
+    // than an explicit "not a git repository" failure fails closed.
+    let Ok(git) = crate::project::git_binary() else {
+        return true;
+    };
+    match Command::new(git)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
