@@ -204,7 +204,7 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         let Ok(parent) = fs::canonicalize(parent) else {
             continue;
         };
-        if !parent.is_dir() {
+        if !parent.is_dir() || has_git_marker(&parent) {
             continue;
         }
         let Ok(temp) = tempfile::Builder::new()
@@ -216,14 +216,7 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         let Ok(root) = fs::canonicalize(temp.path()) else {
             continue;
         };
-        let has_git_marker =
-            root.ancestors().any(
-                |directory| match fs::symlink_metadata(directory.join(".git")) {
-                    Ok(_) => true,
-                    Err(error) => error.kind() != io::ErrorKind::NotFound,
-                },
-            );
-        if has_git_marker {
+        if has_git_marker(&root) {
             continue;
         }
         let probe = root.join(".agyflow-exec-probe");
@@ -261,6 +254,15 @@ fn isolated_tempdir() -> io::Result<TempDir> {
     Err(io::Error::other(
         "unable to create a fixture outside enclosing Git worktrees",
     ))
+}
+
+fn has_git_marker(path: &Path) -> bool {
+    path.ancestors().any(
+        |directory| match fs::symlink_metadata(directory.join(".git")) {
+            Ok(_) => true,
+            Err(error) => error.kind() != io::ErrorKind::NotFound,
+        },
+    )
 }
 
 #[test]
@@ -428,7 +430,7 @@ fn blocked_launch_does_not_execute_configured_path_or_touch_state()
     let f = Fixture::new()?;
     let marker = f.project.join("started");
     let exe = f.temp.path().join("agy; unexpected argument");
-    fs::write(&exe, "#!/bin/sh\ntouch started\n")?;
+    fs::write(&exe, "#!/bin/sh\ntouch \"${0%/*}/started\"\n")?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
     f.global(&format!(
         "schema = 1\n[cli]\nagy = {}\n",
