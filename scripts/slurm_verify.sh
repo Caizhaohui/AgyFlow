@@ -393,9 +393,21 @@ if [[ "$SHARED_CARGO_CACHE_LOCKS" == true ]]; then
     CARGO_CACHE_MODE="shared cache with common Cargo lock files"
 else
     for cache in registry git; do
-        if [[ -d "$ORIGINAL_CARGO_HOME/$cache" ]]; then
-            cp -a -- "$ORIGINAL_CARGO_HOME/$cache" "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
+        cache_path="$ORIGINAL_CARGO_HOME/$cache"
+        if [[ ! -d "$cache_path" ]]; then
+            continue
         fi
+        if [[ -L "$cache_path" ]]; then
+            cache_source="$(readlink -f -- "$cache_path")" || cache_source=""
+            if [[ -z "$cache_source" || ! -d "$cache_source" ]]; then
+                printf '%s\n' "unable to resolve the shared Cargo cache: $cache_path" >&2
+                exit 1
+            fi
+        else
+            cache_source="$cache_path"
+        fi
+        mkdir -p -- "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
+        cp -RL --preserve=all "$cache_source/." "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache/"
     done
     CARGO_CACHE_MODE="job-private cache copy (shared Cargo lock files unavailable)"
 fi

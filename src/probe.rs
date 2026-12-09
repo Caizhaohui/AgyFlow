@@ -123,6 +123,18 @@ fn inside_git_repository(directory: &Path) -> bool {
     }
 }
 
+fn has_git_marker(path: &Path) -> bool {
+    // An ancestor `.git` entry (even an incomplete or foreign one) means the
+    // candidate sits beneath some checkout; Git discovery is checked next, but
+    // this pre-screen keeps probes outside project trees.
+    path.ancestors().any(
+        |directory| match fs::symlink_metadata(directory.join(".git")) {
+            Ok(_) => true,
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        },
+    )
+}
+
 fn trusted_tempdir(project: &Path) -> Option<tempfile::TempDir> {
     let current_uid = geteuid().as_raw();
     let mut candidates = std::env::var_os("TMPDIR")
@@ -136,6 +148,7 @@ fn trusted_tempdir(project: &Path) -> Option<tempfile::TempDir> {
         };
         if !parent.is_dir()
             || !trusted_temp_parent(&parent, current_uid)
+            || has_git_marker(&parent)
             || inside_git_repository(&parent)
             || parent.starts_with(project)
         {
