@@ -148,6 +148,10 @@ fn trusted_tempdir(project: &Path) -> Option<tempfile::TempDir> {
         let Ok(parent) = fs::canonicalize(candidate) else {
             continue;
         };
+        // Reject candidates that redirect outside the approved scratch root.
+        if parent != candidate.as_path() {
+            continue;
+        }
         if !parent.is_dir()
             || !trusted_temp_parent(&parent, current_uid)
             || has_git_marker(&parent)

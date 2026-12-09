@@ -249,7 +249,9 @@ def validate_inputs(
         )
     staged_binary: pathlib.Path | None = None
     staging_failure = "no staging root was usable"
-    for staging_root in (None, "/var/tmp"):
+    # Explicitly try the scratch roots the Slurm verifier approves, so a noexec
+    # TMPDIR cannot block rollback while an executable root is available.
+    for staging_root in (None, "/tmp", "/var/tmp"):
         try:
             candidate_binary = _stage_verified_binary(
                 resolved_original.name, artifact_bytes, staging_root

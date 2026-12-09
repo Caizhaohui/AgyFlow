@@ -165,19 +165,38 @@ class PolicyBinaryBindingTests(unittest.TestCase):
     def test_migration_fails_closed_when_staged_binary_cannot_execute(self):
         executable = self.root / "verified binary"
         executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o700)
         digest = hashlib.sha256(executable.read_bytes()).hexdigest()
+
+        real_mkdtemp = tempfile.mkdtemp
+        preflight_calls = []
+
+        def staging_mkdtemp(*args, **kwargs):
+            # Keep every staging attempt inside the fixture scratch area.
+            kwargs["dir"] = self.root
+            return real_mkdtemp(*args, **kwargs)
+
+        def failing_run(*args, **kwargs):
+            preflight_calls.append(args)
+            raise OSError(13, "Permission denied")
 
         with mock.patch.object(policy_migration, "BIN", executable):
             with mock.patch.object(policy_migration, "DIGEST_OVERRIDE", digest):
                 with mock.patch.object(
-                    policy_migration.subprocess,
-                    "run",
-                    side_effect=OSError(13, "Permission denied"),
+                    policy_migration.tempfile,
+                    "mkdtemp",
+                    side_effect=staging_mkdtemp,
                 ):
-                    with self.assertRaises(SystemExit) as raised:
-                        policy_migration.validate_inputs(create_state=False)
+                    with mock.patch.object(
+                        policy_migration.subprocess,
+                        "run",
+                        side_effect=failing_run,
+                    ):
+                        with self.assertRaises(SystemExit) as raised:
+                            policy_migration.validate_inputs(create_state=False)
 
         self.assertEqual(raised.exception.code, 2)
+        self.assertTrue(preflight_calls)
 
 
 if __name__ == "__main__":
