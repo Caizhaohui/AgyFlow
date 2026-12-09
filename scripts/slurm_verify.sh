@@ -26,13 +26,29 @@ cargo test --locked
 AGYFLOW_RELEASE_BINARY="$(
 python3 - <<'PY'
 import json
+import os
+import pathlib
 import subprocess
 import sys
+import uuid
 
+metadata = json.loads(
+    subprocess.check_output(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        text=True,
+    )
+)
+release_target_directory = (
+    pathlib.Path(metadata["target_directory"])
+    / f"agyflow-slurm-release-{uuid.uuid4().hex}"
+)
+build_environment = os.environ.copy()
+build_environment["CARGO_TARGET_DIR"] = str(release_target_directory)
 build = subprocess.Popen(
     ["cargo", "build", "--release", "--locked", "--message-format=json"],
     stdout=subprocess.PIPE,
     text=True,
+    env=build_environment,
 )
 binary = None
 for line in build.stdout:
@@ -53,6 +69,11 @@ if build.wait() != 0:
     raise SystemExit("release build failed")
 if binary is None:
     raise SystemExit("Cargo did not report the agyflow release executable")
+binary = pathlib.Path(binary).resolve(strict=True)
+try:
+    binary.relative_to(release_target_directory.resolve())
+except ValueError:
+    raise SystemExit("release executable is outside the job-private target directory")
 print(binary)
 PY
 )"
