@@ -20,28 +20,14 @@ hostname
 SOURCE_REVISION="${AGYFLOW_SOURCE_REVISION:?Submit with scripts/submit_slurm_verify.sh to pin the source revision}"
 SOURCE_REVISION="$(git rev-parse --verify "${SOURCE_REVISION}^{commit}")"
 printf 'source_revision=%s\n' "$SOURCE_REVISION"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+export AGYFLOW_REPO_ROOT="$REPO_ROOT"
 CHECKOUT_REVISION="$(git rev-parse --verify HEAD)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     printf 'checkout revision %s differs from submitted revision %s\n' \
         "$CHECKOUT_REVISION" "$SOURCE_REVISION" >&2
     exit 1
 fi
-CARGO_TARGET_ROOT="$(
-python3 - <<'PY'
-import json
-import subprocess
-
-metadata = json.loads(
-    subprocess.check_output(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-        text=True,
-    )
-)
-print(metadata["target_directory"])
-PY
-)"
-mkdir -p -- "$CARGO_TARGET_ROOT"
-export CARGO_TARGET_ROOT
 TEMP_ROOT="$(
 python3 - <<'PY'
 import os
@@ -88,17 +74,91 @@ cleanup_private_resources() {
     if [[ -n "${SOURCE_SNAPSHOT_DIR:-}" ]]; then
         rm -rf -- "$SOURCE_SNAPSHOT_DIR" || status=$?
     fi
+    if [[ -n "${PRIVATE_CARGO_HOME_TO_CLEAN:-}" ]]; then
+        case "$PRIVATE_CARGO_HOME_TO_CLEAN" in
+            "$TEMP_ROOT"/agyflow-cargo-home.*)
+                rm -rf -- "$PRIVATE_CARGO_HOME_TO_CLEAN" || status=$?
+                ;;
+            *)
+                printf '%s\n' "Refusing to remove unexpected private Cargo home" >&2
+                status=1
+                ;;
+        esac
+    fi
     return "$status"
 }
 trap cleanup_private_resources EXIT
 git archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
 printf 'source_snapshot=%s\n' "$SOURCE_SNAPSHOT_DIR"
 export AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR"
-export CARGO_TARGET_DIR="$CARGO_TARGET_ROOT"
-cargo fmt --all --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --check
-cargo clippy --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --all-targets --locked -- -D warnings
-cargo test --manifest-path "$SOURCE_SNAPSHOT_DIR/Cargo.toml" --locked
-python3 -m unittest discover \
+cd "$SOURCE_SNAPSHOT_DIR"
+PRIVATE_CARGO_HOME_TO_CLEAN=""
+PRIVATE_CARGO_HOME_TO_CLEAN="$(mktemp -d "$TEMP_ROOT/agyflow-cargo-home.XXXXXX")"
+mkdir -p -- "$PRIVATE_CARGO_HOME_TO_CLEAN"
+for cache in registry git; do
+    if [[ -d "$HOME/.cargo/$cache" ]]; then
+        ln -s -- "$HOME/.cargo/$cache" "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
+    fi
+done
+cat > "$PRIVATE_CARGO_HOME_TO_CLEAN/config.toml" <<'TOML'
+[source.crates-io]
+replace-with = "tuna"
+
+[source.tuna]
+    registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
+
+[net]
+offline = true
+git-fetch-with-cli = true
+TOML
+AGYFLOW_CARGO_PATH="$HOME/.cargo/bin:/usr/bin:/bin"
+export AGYFLOW_CARGO_PATH
+RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+CARGO_TEST_HOME_DIR="$SOURCE_SNAPSHOT_DIR/.agyflow-test-home"
+mkdir -p -- "$CARGO_TEST_HOME_DIR"
+export PRIVATE_CARGO_HOME_TO_CLEAN RUSTUP_HOME CARGO_TEST_HOME_DIR
+CARGO_ENV=(
+    env -i
+    "HOME=$CARGO_TEST_HOME_DIR"
+    "PATH=$AGYFLOW_CARGO_PATH"
+    "RUSTUP_HOME=$RUSTUP_HOME"
+    "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
+    "CARGO_NET_OFFLINE=true"
+    "TMPDIR=$TEMP_ROOT"
+    "LC_ALL=C"
+)
+CARGO_METADATA="$("${CARGO_ENV[@]}" cargo metadata --no-deps --format-version 1)"
+CARGO_TARGET_ROOT="$(
+    CARGO_METADATA="$CARGO_METADATA" python3 - <<'PY'
+import json
+import os
+import pathlib
+
+metadata = json.loads(os.environ["CARGO_METADATA"])
+target = pathlib.Path(metadata["target_directory"]).resolve()
+snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"]).resolve()
+repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"]).resolve()
+try:
+    target = repository / target.relative_to(snapshot)
+except ValueError:
+    pass
+print(target)
+PY
+)"
+mkdir -p -- "$CARGO_TARGET_ROOT"
+export CARGO_TARGET_ROOT
+printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
+printf '%s\n' "cargo_environment=isolated HOME and CARGO_HOME; pinned snapshot config; offline dependencies; inherited flags and wrappers cleared"
+CARGO_BUILD_ENV=("${CARGO_ENV[@]}" "CARGO_TARGET_DIR=$CARGO_TARGET_ROOT")
+"${CARGO_BUILD_ENV[@]}" cargo fmt --all --check
+"${CARGO_BUILD_ENV[@]}" cargo clippy --all-targets --locked -- -D warnings
+"${CARGO_BUILD_ENV[@]}" cargo test --locked
+env -i \
+    "HOME=$CARGO_TEST_HOME_DIR" \
+    "PATH=/usr/bin:/bin" \
+    "TMPDIR=$TEMP_ROOT" \
+    "LC_ALL=C" \
+    python3 -m unittest discover \
     --start-directory "$SOURCE_SNAPSHOT_DIR/tests" \
     --pattern 'test_*.py' \
     -v
@@ -121,14 +181,22 @@ import sys
 release_target_directory = pathlib.Path(
     os.environ["AGYFLOW_PRIVATE_TARGET_DIR"]
 ).resolve(strict=True)
-build_environment = os.environ.copy()
-build_environment["CARGO_TARGET_DIR"] = str(release_target_directory)
+build_environment = {
+    "HOME": os.environ["CARGO_TEST_HOME_DIR"],
+    "PATH": os.environ["AGYFLOW_CARGO_PATH"],
+    "RUSTUP_HOME": os.environ.get(
+        "RUSTUP_HOME", f"{pathlib.Path.home() / '.rustup'}"
+    ),
+    "CARGO_HOME": os.environ["PRIVATE_CARGO_HOME_TO_CLEAN"],
+    "CARGO_NET_OFFLINE": "true",
+    "CARGO_TARGET_DIR": str(release_target_directory),
+    "TMPDIR": os.environ["TMPDIR"],
+    "LC_ALL": "C",
+}
 build = subprocess.Popen(
     [
         "cargo",
         "build",
-        "--manifest-path",
-        str(pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"]) / "Cargo.toml"),
         "--release",
         "--locked",
         "--message-format=json",

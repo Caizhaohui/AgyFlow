@@ -12,6 +12,7 @@ if [[ -n "$SOURCE_STATUS" ]]; then
 fi
 
 SOURCE_REVISION="$(git rev-parse --verify HEAD)"
+mkdir -p -- "$REPO_ROOT/target"
 exec sbatch \
     --export="ALL,AGYFLOW_SOURCE_REVISION=$SOURCE_REVISION" \
     "$SCRIPT_DIR/slurm_verify.sh"

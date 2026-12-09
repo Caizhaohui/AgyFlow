@@ -246,9 +246,7 @@ fn isolated_tempdir() -> io::Result<TempDir> {
             .output()
             .is_ok_and(|output| output.status.success());
         if !executable || fs::remove_file(&probe).is_err() {
-            return Err(io::Error::other(
-                "isolated fixture executable probe failed",
-            ));
+            return Err(io::Error::other("isolated fixture executable probe failed"));
         }
         let output = Command::new("git")
             .env_clear()
