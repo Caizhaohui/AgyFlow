@@ -97,6 +97,28 @@ fn trusted_temp_parent(parent: &Path, current_uid: u32) -> bool {
     })
 }
 
+fn inside_git_repository(directory: &Path) -> bool {
+    // A bare repository has no `.git` entry, so Git discovery itself decides.
+    // Anything other than an explicit "not a git repository" failure fails closed.
+    match Command::new("git")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
+        .current_dir(directory)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+    {
+        Ok(output) => {
+            output.status.success() || !output.stderr.starts_with(b"fatal: not a git repository")
+        }
+        Err(_) => true,
+    }
+}
+
 fn trusted_tempdir() -> Option<tempfile::TempDir> {
     let current_uid = geteuid().as_raw();
     let mut candidates = std::env::var_os("TMPDIR")
@@ -108,13 +130,10 @@ fn trusted_tempdir() -> Option<tempfile::TempDir> {
         let Ok(parent) = fs::canonicalize(candidate) else {
             continue;
         };
-        let enclosing_git = parent.ancestors().any(|directory| {
-            match fs::symlink_metadata(directory.join(".git")) {
-                Ok(_) => true,
-                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
-            }
-        });
-        if !parent.is_dir() || !trusted_temp_parent(&parent, current_uid) || enclosing_git {
+        if !parent.is_dir()
+            || !trusted_temp_parent(&parent, current_uid)
+            || inside_git_repository(&parent)
+        {
             continue;
         }
         if let Ok(temporary) = tempfile::tempdir_in(&parent) {

@@ -446,31 +446,46 @@ protocol_override = os.environ.get("CARGO_REGISTRIES_CRATES_IO_PROTOCOL")
 effective_protocol = protocol_override or configured_protocol
 if effective_protocol not in (None, "git", "sparse"):
     raise SystemExit("crates.io protocol must be either 'git' or 'sparse'")
-if effective_protocol is None and configured_url:
-    effective_protocol = "sparse" if configured_url.startswith("sparse+") else "git"
 
 def registry_protocol(url):
     return "sparse" if url.startswith("sparse+") else "git"
 
 override_url = os.environ.get("AGYFLOW_CARGO_REGISTRY_URL")
 if override_url:
+    if registry_host(override_url) is None:
+        raise SystemExit(
+            "AGYFLOW_CARGO_REGISTRY_URL must be a credential-free HTTPS URL"
+        )
+    if configured_local_source is not None:
+        raise SystemExit(
+            "AGYFLOW_CARGO_REGISTRY_URL conflicts with a configured local Cargo source"
+        )
+    derived_protocol = registry_protocol(override_url)
+    if effective_protocol is not None and effective_protocol != derived_protocol:
+        raise SystemExit(
+            "AGYFLOW_CARGO_REGISTRY_URL conflicts with the configured crates.io protocol"
+        )
+    effective_protocol = derived_protocol
     selected_url = override_url
-elif configured_url and cached(registry_host(configured_url)):
-    selected_url = configured_url
 else:
-    candidate_registries = [
-        (host, url)
-        for host, url in known_registries.items()
-        if effective_protocol is None or registry_protocol(url) == effective_protocol
-    ]
-    selected_url = next(
-        (
-            url
-            for host, url in candidate_registries
-            if cached(host)
-        ),
-        configured_url,
-    )
+    if effective_protocol is None and configured_url:
+        effective_protocol = registry_protocol(configured_url)
+    if configured_url and cached(registry_host(configured_url)):
+        selected_url = configured_url
+    else:
+        candidate_registries = [
+            (host, url)
+            for host, url in known_registries.items()
+            if effective_protocol is None or registry_protocol(url) == effective_protocol
+        ]
+        selected_url = next(
+            (
+                url
+                for host, url in candidate_registries
+                if cached(host)
+            ),
+            configured_url,
+        )
 if effective_protocol is None and selected_url:
     effective_protocol = registry_protocol(selected_url)
 
@@ -617,20 +632,31 @@ mkdir -p -- "$CARGO_TARGET_ROOT"
 export CARGO_TARGET_ROOT
 printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
 printf 'cargo_cache_mode=%s\n' "$CARGO_CACHE_MODE"
-printf '%s\n' "cargo_environment=isolated HOME and CARGO_HOME; pinned snapshot config; offline dependencies; inherited flags and wrappers cleared"
-CARGO_ENV=(
+printf '%s\n' "cargo_environment=isolated HOME and CARGO_HOME; pinned snapshot config; inherited flags and wrappers cleared"
+CARGO_ENV_BASE=(
     env -i
     "HOME=$CARGO_TEST_HOME_DIR"
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
     "RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
-    "CARGO_NET_OFFLINE=true"
     "TMPDIR=$TEMP_ROOT"
     "LC_ALL=C"
 )
+CARGO_ENV=("${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=true")
 printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
 "${CARGO_ENV[@]}" rustc --version
+printf '%s\n' "cargo_cache_bootstrap=locked fetch attempted with network access; isolated checks stay offline"
+if "${CARGO_ENV_BASE[@]}" cargo fetch --locked; then
+    printf 'cargo_cache_bootstrap=fetched locked dependencies\n'
+else
+    printf '%s\n' "cargo fetch failed; validating the warm cache against the lockfile" >&2
+    if ! "${CARGO_ENV[@]}" cargo tree --locked --offline > /dev/null; then
+        printf '%s\n' "locked dependencies are neither cached nor fetchable; verification blocked" >&2
+        exit 1
+    fi
+    printf 'cargo_cache_bootstrap=warm cache satisfied the locked dependencies\n'
+fi
 PRIVATE_CHECK_TARGET_TO_CLEAN=""
 PRIVATE_CHECK_TARGET_TO_CLEAN="$(
     mktemp -d "${CARGO_TARGET_ROOT%/}/agyflow-slurm-check.XXXXXX"
