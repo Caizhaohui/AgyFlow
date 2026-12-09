@@ -207,13 +207,15 @@ def require_canonical_dir(path: pathlib.Path) -> pathlib.Path:
     return resolved
 
 
-def require_executable(path: pathlib.Path) -> pathlib.Path:
+def require_readable_regular(path: pathlib.Path) -> pathlib.Path:
+    # The artifact mount may be noexec; the staged preflight decides whether
+    # the bytes can run, so only readability is required here.
     try:
         resolved = path.resolve(strict=True)
     except OSError:
-        fail(f"executable is unavailable: {path}")
-    if resolved.is_symlink() or not resolved.is_file() or not os.access(resolved, os.X_OK):
-        fail(f"executable is not a regular executable file: {path}")
+        fail(f"artifact is unavailable: {path}")
+    if resolved.is_symlink() or not resolved.is_file() or not os.access(resolved, os.R_OK):
+        fail(f"artifact is not a readable regular file: {path}")
     return resolved
 
 
@@ -239,7 +241,7 @@ def validate_inputs(
         char in "0123456789abcdef" for char in expected_digest
     ):
         fail(f"AGYFLOW_BIN_SHA256 is not a 64-digit hex digest: {expected_digest}")
-    resolved_original = require_executable(selected_override)
+    resolved_original = require_readable_regular(selected_override)
     artifact_bytes = resolved_original.read_bytes()
     actual_digest = sha256_bytes(artifact_bytes)
     if not secrets.compare_digest(actual_digest, expected_digest):
@@ -251,7 +253,7 @@ def validate_inputs(
     staging_failure = "no staging root was usable"
     # Explicitly try the scratch roots the Slurm verifier approves, so a noexec
     # TMPDIR cannot block rollback while an executable root is available.
-    for staging_root in (None, "/tmp", "/var/tmp"):
+    for staging_root in (None, "/tmp", "/var/tmp", "/tmp/opencode"):
         try:
             candidate_binary = _stage_verified_binary(
                 resolved_original.name, artifact_bytes, staging_root

@@ -512,6 +512,19 @@ configured_url = None
 configured_local_source = None
 configured_protocol = None
 configured_sources = {}
+
+def effective_config_file(directory):
+    """Return the Cargo config file Cargo would read in this directory."""
+    legacy = directory / ".cargo/config"
+    if os.path.lexists(legacy) and not os.path.islink(legacy):
+        return legacy
+    toml_path = directory / ".cargo/config.toml"
+    if os.path.lexists(toml_path) and not os.path.islink(toml_path):
+        return toml_path
+    return None
+
+# Cargo home settings have the lowest precedence; each checkout ancestor
+# overrides the ones above it, so they are merged outermost first.
 legacy_config = original_cargo_home / "config"
 preferred_config = (
     legacy_config
@@ -519,13 +532,24 @@ preferred_config = (
     else original_cargo_home / "config.toml"
 )
 config_paths = [preferred_config] if os.path.lexists(preferred_config) else []
+repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"])
+checkout_directories = [
+    *reversed(list(repository.parents)),
+    repository,
+]
+for checkout_directory in checkout_directories:
+    checkout_config = effective_config_file(checkout_directory)
+    if checkout_config is not None:
+        config_paths.append(checkout_config)
 for config_path in config_paths:
     try:
         config = tomllib.loads(config_path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as error:
-        raise SystemExit(
-            f"unable to read the Cargo configuration Cargo would use: {config_path}"
-        ) from error
+        if config_path.is_relative_to(original_cargo_home):
+            raise SystemExit(
+                f"unable to read the Cargo configuration Cargo would use: {config_path}"
+            ) from error
+        continue
     sources = config.get("source", {})
     if isinstance(sources, dict):
         for source_name, source_config in sources.items():
