@@ -246,7 +246,32 @@ def trusted_staging_root(path: pathlib.Path) -> bool:
             return False
         if directory == pathlib.Path("/"):
             break
-    return True
+    if any(
+        os.path.lexists(directory / ".git")
+        for directory in (resolved, *resolved.parents)
+    ):
+        return False
+    try:
+        repository_probe = subprocess.run(
+            ["/usr/bin/git", "rev-parse", "--is-inside-work-tree"],
+            cwd=resolved,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "LC_ALL": "C",
+                "GIT_OPTIONAL_LOCKS": "0",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+            },
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+    except OSError:
+        return False
+    if repository_probe.returncode == 0:
+        return False
+    return repository_probe.stderr.startswith(b"fatal: not a git repository")
 
 
 def validate_inputs(

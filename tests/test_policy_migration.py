@@ -236,6 +236,14 @@ class PolicyBinaryBindingTests(unittest.TestCase):
         self.assertFalse(policy_migration.trusted_staging_root(unsafe))
         self.assertTrue(policy_migration.trusted_staging_root(target))
 
+    def test_trusted_staging_root_rejects_git_worktree(self):
+        repository = self.root / "unrelated-worktree"
+        staging = repository / "scratch"
+        staging.mkdir(parents=True)
+        (repository / ".git").mkdir()
+
+        self.assertFalse(policy_migration.trusted_staging_root(staging))
+
     def test_readable_nonexecutable_artifact_stages_in_first_trusted_root(self):
         executable = self.root / "verified binary"
         executable.write_text("#!/bin/sh\nexit 0\n")

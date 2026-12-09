@@ -7,20 +7,76 @@
 #SBATCH --output=target/slurm-%j.log
 
 set -euo pipefail
+ORIGINAL_PATH="${AGYFLOW_SUBMIT_ORIGINAL_PATH:-${PATH:-/usr/bin:/bin}}"
+PATH=/usr/bin:/bin
+export PATH
+GIT_BIN=/usr/bin/git
+SHA256SUM_BIN=/usr/bin/sha256sum
+AWK_BIN=/usr/bin/awk
+READLINK_BIN=/usr/bin/readlink
+for host_tool in "$GIT_BIN" "$SHA256SUM_BIN" "$AWK_BIN" "$READLINK_BIN"; do
+    if [[ ! -x "$host_tool" ]]; then
+        printf 'required trusted host tool is unavailable: %s\n' "$host_tool" >&2
+        exit 1
+    fi
+done
 export GIT_NO_REPLACE_OBJECTS=1
 EXPECTED_VERIFIER_SHA256="${AGYFLOW_VERIFIER_SHA256:?Submit with scripts/submit_slurm_verify.sh to pin the verifier}"
-ACTUAL_VERIFIER_SHA256="$(sha256sum "${BASH_SOURCE[0]}" | awk '{print $1}')"
+ACTUAL_VERIFIER_SHA256="$("$SHA256SUM_BIN" "${BASH_SOURCE[0]}" | "$AWK_BIN" '{print $1}')"
 if [[ "$ACTUAL_VERIFIER_SHA256" != "$EXPECTED_VERIFIER_SHA256" ]]; then
     printf '%s\n' "submitted verifier bytes differ from the pinned verifier" >&2
     exit 1
 fi
 printf 'verifier_script_sha256=%s\n' "$ACTUAL_VERIFIER_SHA256"
-export PATH="$HOME/.cargo/bin:$PATH"
-RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-if [[ "$RUSTUP_HOME" != /* ]]; then
-    RUSTUP_HOME="$PWD/$RUSTUP_HOME"
-fi
-export RUSTUP_HOME
+SOURCE_REVISION="${AGYFLOW_SOURCE_REVISION:?Submit with scripts/submit_slurm_verify.sh to pin the source revision}"
+SOURCE_REVISION="$(
+    GIT_NO_REPLACE_OBJECTS=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        "$GIT_BIN" rev-parse --verify "${SOURCE_REVISION}^{commit}"
+)"
+REPO_ROOT="$(
+    GIT_NO_REPLACE_OBJECTS=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        "$GIT_BIN" rev-parse --show-toplevel
+)"
+export AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION"
+export AGYFLOW_REPO_ROOT="$REPO_ROOT"
+export AGYFLOW_GIT_BIN="$GIT_BIN"
+
+is_git_worktree() {
+    local result
+    if result="$(
+        GIT_CONFIG_NOSYSTEM=1 \
+            GIT_CONFIG_GLOBAL=/dev/null \
+            GIT_DISCOVERY_ACROSS_FILESYSTEM=1 \
+            GIT_OPTIONAL_LOCKS=0 \
+            "$GIT_BIN" -C "$1" rev-parse --is-inside-work-tree 2>&1
+    )"; then
+        return 0
+    fi
+    [[ "$result" != fatal:\ not\ a\ git\ repository* ]]
+}
+
+SAFE_HOST_PATH=""
+while IFS= read -r path_dir; do
+    if [[ -z "$path_dir" || ! -d "$path_dir" ]]; then
+        continue
+    fi
+    canonical_dir="$("$READLINK_BIN" -f -- "$path_dir")" || canonical_dir=""
+    if [[ -z "$canonical_dir" || ! -d "$canonical_dir" ]]; then
+        continue
+    fi
+    case "$canonical_dir" in
+        "$REPO_ROOT"|"$REPO_ROOT"/*) continue ;;
+    esac
+    if is_git_worktree "$canonical_dir"; then
+        continue
+    fi
+    case ":$SAFE_HOST_PATH:" in
+        *":$canonical_dir:"*) ;;
+        *) SAFE_HOST_PATH="${SAFE_HOST_PATH:+$SAFE_HOST_PATH:}$canonical_dir" ;;
+    esac
+done < <(printf '%s\n' "$ORIGINAL_PATH" | tr ':' '\n')
+PATH="${SAFE_HOST_PATH:+$SAFE_HOST_PATH:}/usr/bin:/bin"
+export PATH
 
 if ! PYTHON_BIN="$(command -v python3)"; then
     printf '%s\n' "Python 3.11+ is required for Slurm verification" >&2
@@ -36,12 +92,12 @@ PY
 printf 'python_interpreter=%s\n' "$PYTHON_BIN"
 
 hostname
-SOURCE_REVISION="${AGYFLOW_SOURCE_REVISION:?Submit with scripts/submit_slurm_verify.sh to pin the source revision}"
-SOURCE_REVISION="$(git rev-parse --verify "${SOURCE_REVISION}^{commit}")"
-export AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION"
 printf 'source_revision=%s\n' "$SOURCE_REVISION"
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-export AGYFLOW_REPO_ROOT="$REPO_ROOT"
+RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+if [[ "$RUSTUP_HOME" != /* ]]; then
+    RUSTUP_HOME="$REPO_ROOT/$RUSTUP_HOME"
+fi
+export RUSTUP_HOME
 ORIGINAL_CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 if [[ "$ORIGINAL_CARGO_HOME" != /* ]]; then
     ORIGINAL_CARGO_HOME="$REPO_ROOT/$ORIGINAL_CARGO_HOME"
@@ -77,11 +133,23 @@ while IFS= read -r path_dir; do
 done <<EOF
 $(printf '%s\n' "$PATH" | tr ':' '\n')
 EOF
-AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME/.cargo/bin:/usr/bin:/bin"
+HOME_CARGO_BIN="$("$READLINK_BIN" -f -- "$HOME/.cargo/bin" 2>/dev/null)" || HOME_CARGO_BIN=""
+if [[ -n "$HOME_CARGO_BIN" && -d "$HOME_CARGO_BIN" ]]; then
+    case "$HOME_CARGO_BIN" in
+        "$REPO_ROOT"|"$REPO_ROOT"/*) HOME_CARGO_BIN="" ;;
+    esac
+    if [[ -n "$HOME_CARGO_BIN" ]] && is_git_worktree "$HOME_CARGO_BIN"; then
+        HOME_CARGO_BIN=""
+    fi
+fi
+if [[ -n "$HOME_CARGO_BIN" ]]; then
+    AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME_CARGO_BIN"
+fi
+AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
 RUSTUP_ENV=()
-CHECKOUT_REVISION="$(git rev-parse --verify HEAD)"
+CHECKOUT_REVISION="$("$GIT_BIN" rev-parse --verify HEAD)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     printf 'checkout revision %s differs from submitted revision %s\n' \
         "$CHECKOUT_REVISION" "$SOURCE_REVISION" >&2
@@ -103,7 +171,7 @@ seen = set()
 
 def inside_git_repository(directory):
     result = subprocess.run(
-        ["git", "rev-parse", "--is-inside-work-tree"],
+        [os.environ["AGYFLOW_GIT_BIN"], "rev-parse", "--is-inside-work-tree"],
         cwd=directory,
         env={
             "PATH": "/usr/bin:/bin",
@@ -183,7 +251,7 @@ PY
 )"
 export TMPDIR="$TEMP_ROOT"
 printf 'temporary_root=%s\n' "$TEMP_ROOT"
-SOURCE_STATUS="$(git status --porcelain --untracked-files=no)"
+SOURCE_STATUS="$("$GIT_BIN" status --porcelain --untracked-files=no)"
 printf '%s\n' "$SOURCE_STATUS"
 if [[ -n "$SOURCE_STATUS" ]]; then
     printf '%s\n' "Slurm verification requires no tracked checkout changes" >&2
@@ -238,7 +306,7 @@ cleanup_private_resources() {
     exit "$status"
 }
 trap cleanup_private_resources EXIT
-git archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
+"$GIT_BIN" archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
 printf 'source_snapshot=%s\n' "$SOURCE_SNAPSHOT_DIR"
 export AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR"
 "$PYTHON_BIN" -I - <<'PY'
@@ -251,7 +319,7 @@ snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
 repository = os.environ["AGYFLOW_REPO_ROOT"]
 revision = os.environ["AGYFLOW_SOURCE_REVISION"]
 tree = subprocess.run(
-    ["git", "ls-tree", "-rz", "--full-tree", revision],
+    [os.environ["AGYFLOW_GIT_BIN"], "ls-tree", "-rz", "--full-tree", revision],
     cwd=repository,
     check=True,
     stdout=subprocess.PIPE,
@@ -307,7 +375,7 @@ for relative, (mode, object_id) in expected_files.items():
     path = actual_files[relative]
     metadata = path.lstat()
     content = subprocess.run(
-        ["git", "cat-file", "blob", object_id],
+        [os.environ["AGYFLOW_GIT_BIN"], "cat-file", "blob", object_id],
         cwd=repository,
         check=True,
         stdout=subprocess.PIPE,
@@ -1098,7 +1166,7 @@ def check(condition, message):
 
 def inside_git_repository(directory):
     result = subprocess.run(
-        ["git", "rev-parse", "--is-inside-work-tree"],
+        [os.environ["AGYFLOW_GIT_BIN"], "rev-parse", "--is-inside-work-tree"],
         cwd=directory,
         env={
             "PATH": "/usr/bin:/bin",
@@ -1393,8 +1461,8 @@ PY
 export AGYFLOW_BIN
 # The published copy is only written, never executed: smoke testing ran the
 # identical bytes from the job-private executable scratch target.
-PUBLISHED_DIGEST="$(sha256sum < "$AGYFLOW_BIN" | awk '{print $1}')"
-SMOKED_DIGEST="$(sha256sum < "$AGYFLOW_RELEASE_BINARY" | awk '{print $1}')"
+PUBLISHED_DIGEST="$("$SHA256SUM_BIN" < "$AGYFLOW_BIN" | "$AWK_BIN" '{print $1}')"
+SMOKED_DIGEST="$("$SHA256SUM_BIN" < "$AGYFLOW_RELEASE_BINARY" | "$AWK_BIN" '{print $1}')"
 if [[ "$PUBLISHED_DIGEST" != "$SMOKED_DIGEST" ]]; then
     printf '%s\n' "published artifact differs from the smoke-tested binary" >&2
     exit 1

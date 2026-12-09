@@ -1,20 +1,35 @@
 #!/bin/bash
 set -euo pipefail
 
+SUBMIT_ORIGINAL_PATH="${PATH:-/usr/bin:/bin}"
+PATH=/usr/bin:/bin
+export PATH
+GIT_BIN=/usr/bin/git
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_ROOT="$(git -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"
+REPO_ROOT="$("$GIT_BIN" -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+REPO_ROOT="$(pwd -P)"
 export GIT_NO_REPLACE_OBJECTS=1
 
-SOURCE_STATUS="$(git status --porcelain --untracked-files=no)"
+SOURCE_STATUS="$("$GIT_BIN" status --porcelain --untracked-files=no)"
 if [[ -n "$SOURCE_STATUS" ]]; then
     printf '%s\n' "Slurm verification submission requires no tracked checkout changes; untracked files are excluded from the pinned archive" >&2
     exit 1
 fi
 
-SOURCE_REVISION="$(git rev-parse --verify HEAD)"
-mkdir -p -- "$REPO_ROOT/target"
-SUBMIT_SCRIPT="$(mktemp "${TMPDIR:-/tmp}/agyflow-slurm-verify.XXXXXX")"
+SOURCE_REVISION="$("$GIT_BIN" rev-parse --verify HEAD)"
+TARGET_DIR="$REPO_ROOT/target"
+if [[ -L "$TARGET_DIR" || ( -e "$TARGET_DIR" && ! -d "$TARGET_DIR" ) ]]; then
+    printf '%s\n' "refusing a symlink or non-directory Slurm log root: $TARGET_DIR" >&2
+    exit 1
+fi
+mkdir -p -- "$TARGET_DIR"
+TARGET_CANONICAL="$(readlink -f -- "$TARGET_DIR")"
+if [[ "$TARGET_CANONICAL" != "$TARGET_DIR" ]]; then
+    printf '%s\n' "Slurm log root must be canonical: $TARGET_DIR" >&2
+    exit 1
+fi
+SUBMIT_SCRIPT="$(mktemp "/tmp/agyflow-slurm-verify.XXXXXX")"
 cleanup_submit_script() {
     rm -f -- "$SUBMIT_SCRIPT"
 }
@@ -22,6 +37,7 @@ trap cleanup_submit_script EXIT
 git show "$SOURCE_REVISION:scripts/slurm_verify.sh" > "$SUBMIT_SCRIPT"
 chmod 700 "$SUBMIT_SCRIPT"
 VERIFIER_SHA256="$(sha256sum "$SUBMIT_SCRIPT" | awk '{print $1}')"
+export AGYFLOW_SUBMIT_ORIGINAL_PATH="$SUBMIT_ORIGINAL_PATH"
 AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
 AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
     sbatch --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
