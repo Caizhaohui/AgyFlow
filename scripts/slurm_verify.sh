@@ -15,7 +15,6 @@ if [[ "$ACTUAL_VERIFIER_SHA256" != "$EXPECTED_VERIFIER_SHA256" ]]; then
     exit 1
 fi
 printf 'verifier_script_sha256=%s\n' "$ACTUAL_VERIFIER_SHA256"
-cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
 export PATH="$HOME/.cargo/bin:$PATH"
 RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 export RUSTUP_HOME
@@ -62,7 +61,7 @@ if command -v rustup > /dev/null 2>&1; then
     export AGYFLOW_RUSTUP_TOOLCHAIN
 fi
 AGYFLOW_CARGO_PATH=""
-for tool in cargo rustup cc gcc c++ g++ clang clang++ ar ld; do
+for tool in cargo rustup rustc cc gcc c++ g++ clang clang++ ar ld; do
     if TOOL_DIR="$(dirname -- "$(command -v "$tool")")"; then
         if [[ "$TOOL_DIR" != /* ]]; then
             TOOL_DIR="$REPO_ROOT/$TOOL_DIR"
@@ -225,7 +224,7 @@ cleanup_private_resources() {
                 ;;
         esac
     fi
-    return "$status"
+    exit "$status"
 }
 trap cleanup_private_resources EXIT
 git archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
