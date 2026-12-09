@@ -593,6 +593,7 @@ configured_local_source = None
 configured_protocol = None
 configured_source_name = None
 configured_sources = {}
+configured_registries = {}
 source_origins = {}
 
 def effective_config_file(directory, allow_config_symlinks):
@@ -659,11 +660,13 @@ for config_path in config_paths:
                     if isinstance(source_config.get(key), str):
                         origins[key] = config_origin
     registries = config.get("registries", {})
-    crates_io_registry = (
-        registries.get("crates-io", {})
-        if isinstance(registries, dict)
-        else {}
-    )
+    if isinstance(registries, dict):
+        for registry_name, registry_config in registries.items():
+            if isinstance(registry_config, dict):
+                configured_registries.setdefault(registry_name, {}).update(
+                    registry_config
+                )
+    crates_io_registry = registries.get("crates-io", {}) if isinstance(registries, dict) else {}
     if isinstance(crates_io_registry, dict):
         protocol = crates_io_registry.get("protocol")
         if isinstance(protocol, str):
@@ -689,6 +692,14 @@ if replacement:
             visited.add(name)
             source_config = configured_sources.get(name)
             if source_config is None:
+                named_registry = configured_registries.get(name)
+                if named_registry is not None:
+                    index = named_registry.get("index")
+                    if isinstance(index, str):
+                        return ("registry", None, index, name)
+                    raise SystemExit(
+                        f"named Cargo registry has no string index: {name}"
+                    )
                 raise SystemExit(f"Cargo source replacement target is undefined: {name}")
             # Cargo follows a replacement before interpreting the terminal
             # source, so a source with both replace-with and a local path uses
@@ -793,7 +804,9 @@ if configured_local_source is not None:
     ]
     label = f"local {source_key}"
 elif selected_url and (
-    not is_default_crates_io(selected_url) or override_url
+    not is_default_crates_io(selected_url)
+    or override_url
+    or configured_source_name not in (None, "crates-io")
 ):
     host = registry_host(selected_url)
     if host is None:
@@ -903,10 +916,27 @@ except ValueError:
 print(target)
 PY
 )"
-printf '%s\n' "cargo_target_resolution=pinned-snapshot metadata; environment overrides take precedence over Cargo configuration"
-mkdir -p -- "$CARGO_TARGET_ROOT"
+printf '%s\n' "cargo_target_resolution=checkout metadata; environment overrides take precedence over Cargo configuration"
 export CARGO_TARGET_ROOT
 printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
+PUBLISHED_ARTIFACT_ROOT="$(
+    AGYFLOW_REPO_ROOT="$REPO_ROOT" "$PYTHON_BIN" -I - <<'PY'
+import os
+import pathlib
+
+repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"]).resolve(strict=True)
+artifact_root = repository / "target"
+try:
+    resolved = artifact_root.resolve(strict=True)
+except OSError as error:
+    raise SystemExit("persistent artifact root is unavailable") from error
+if resolved != artifact_root or not resolved.is_dir() or resolved.parent != repository:
+    raise SystemExit("persistent artifact root must be a canonical checkout target directory")
+print(resolved)
+PY
+)"
+export PUBLISHED_ARTIFACT_ROOT
+printf 'verified_artifact_root=%s\n' "$PUBLISHED_ARTIFACT_ROOT"
 printf 'cargo_cache_mode=%s\n' "$CARGO_CACHE_MODE"
 printf '%s\n' "cargo_environment=isolated HOME and CARGO_HOME; pinned snapshot config; inherited flags and wrappers cleared"
 CARGO_ENV_BASE=(
@@ -1303,11 +1333,11 @@ with isolated_temporary_directory() as temporary:
         "isolated Antigravity stub was unexpectedly executed",
     )
 
-    cargo_target_root = pathlib.Path(os.environ["CARGO_TARGET_ROOT"]).resolve(
+    artifact_parent = pathlib.Path(os.environ["PUBLISHED_ARTIFACT_ROOT"]).resolve(
         strict=True
     )
     artifact_root = (
-        cargo_target_root
+        artifact_parent
         / f"agyflow-verified-{os.environ['AGYFLOW_VERIFICATION_ID']}"
     )
     artifact_root.mkdir()
@@ -1355,7 +1385,7 @@ private_target = pathlib.Path(
     os.environ["AGYFLOW_PRIVATE_TARGET_DIR"]
 ).resolve(strict=True)
 relative_path = binary.relative_to(private_target)
-artifact_root = pathlib.Path(os.environ["CARGO_TARGET_ROOT"]).resolve(strict=True)
+artifact_root = pathlib.Path(os.environ["PUBLISHED_ARTIFACT_ROOT"]).resolve(strict=True)
 artifact_root /= f"agyflow-verified-{os.environ['AGYFLOW_VERIFICATION_ID']}"
 print(artifact_root / relative_path)
 PY
