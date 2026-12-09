@@ -1,5 +1,6 @@
 /target/
 /.agyflow/
+/.agyflow-verified-artifacts/
 /.agycollab/
 /.omo/
 

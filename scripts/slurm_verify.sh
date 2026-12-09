@@ -991,15 +991,27 @@ PUBLISHED_ARTIFACT_ROOT="$(
     AGYFLOW_REPO_ROOT="$REPO_ROOT" "$PYTHON_BIN" -I - <<'PY'
 import os
 import pathlib
+import stat
 
 repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"]).resolve(strict=True)
-artifact_root = repository / "target"
+artifact_root = repository / ".agyflow-verified-artifacts"
+try:
+    metadata = artifact_root.lstat()
+except FileNotFoundError:
+    artifact_root.mkdir(mode=0o700)
+    metadata = artifact_root.lstat()
+if (
+    not stat.S_ISDIR(metadata.st_mode)
+    or metadata.st_uid != os.geteuid()
+    or metadata.st_mode & 0o022
+):
+    raise SystemExit("verified artifact root must be a private user-owned directory")
 try:
     resolved = artifact_root.resolve(strict=True)
 except OSError as error:
     raise SystemExit("persistent artifact root is unavailable") from error
-if resolved != artifact_root or not resolved.is_dir() or resolved.parent != repository:
-    raise SystemExit("persistent artifact root must be a canonical checkout target directory")
+if resolved != artifact_root or resolved.parent != repository:
+    raise SystemExit("verified artifact root must be a canonical checkout directory")
 print(resolved)
 PY
 )"

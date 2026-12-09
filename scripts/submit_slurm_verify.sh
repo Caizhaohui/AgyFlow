@@ -2,6 +2,7 @@
 set -euo pipefail
 
 SUBMIT_ORIGINAL_PATH="${PATH:-/usr/bin:/bin}"
+SBATCH_BIN="$(type -P sbatch || true)"
 PATH=/usr/bin:/bin
 export PATH
 GIT_BIN=/usr/bin/git
@@ -9,6 +10,21 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$("$GIT_BIN" -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 REPO_ROOT="$(pwd -P)"
+if [[ -z "$SBATCH_BIN" ]]; then
+    printf '%s\n' "unable to resolve the Slurm sbatch client from the caller PATH" >&2
+    exit 1
+fi
+SBATCH_BIN="$(readlink -f -- "$SBATCH_BIN")"
+case "$SBATCH_BIN" in
+    "$REPO_ROOT"|"$REPO_ROOT"/*)
+        printf '%s\n' "refusing an sbatch client from the checkout" >&2
+        exit 1
+        ;;
+esac
+if [[ ! -x "$SBATCH_BIN" ]]; then
+    printf '%s\n' "resolved sbatch client is not executable" >&2
+    exit 1
+fi
 export GIT_NO_REPLACE_OBJECTS=1
 
 SOURCE_STATUS="$("$GIT_BIN" status --porcelain --untracked-files=no)"
@@ -40,4 +56,4 @@ VERIFIER_SHA256="$(sha256sum "$SUBMIT_SCRIPT" | awk '{print $1}')"
 export AGYFLOW_SUBMIT_ORIGINAL_PATH="$SUBMIT_ORIGINAL_PATH"
 AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
 AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
-    sbatch --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
+    "$SBATCH_BIN" --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
