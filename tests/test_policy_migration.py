@@ -177,7 +177,7 @@ class PolicyBinaryBindingTests(unittest.TestCase):
             return real_mkdtemp(*args, **kwargs)
 
         def failing_run(*args, **kwargs):
-            preflight_calls.append(args)
+            preflight_calls.append(args[0])
             raise OSError(13, "Permission denied")
 
         with mock.patch.object(policy_migration, "BIN", executable):
@@ -188,15 +188,21 @@ class PolicyBinaryBindingTests(unittest.TestCase):
                     side_effect=staging_mkdtemp,
                 ):
                     with mock.patch.object(
-                        policy_migration.subprocess,
-                        "run",
-                        side_effect=failing_run,
+                        policy_migration, "trusted_staging_root", return_value=True
                     ):
-                        with self.assertRaises(SystemExit) as raised:
-                            policy_migration.validate_inputs(create_state=False)
+                        with mock.patch.object(
+                            policy_migration.subprocess,
+                            "run",
+                            side_effect=failing_run,
+                        ):
+                            with self.assertRaises(SystemExit) as raised:
+                                policy_migration.validate_inputs(create_state=False)
 
         self.assertEqual(raised.exception.code, 2)
         self.assertTrue(preflight_calls)
+        self.assertTrue(
+            all(command[-1] == "--version" for command in preflight_calls)
+        )
 
     def test_apply_reuses_verified_binary_for_planning(self):
         verified = policy_migration.VerifiedBinary(

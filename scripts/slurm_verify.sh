@@ -575,7 +575,26 @@ else
             cache_source="$cache_path"
         fi
         mkdir -p -- "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
-        cp -RL --preserve=all "$cache_source/." "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache/"
+        cp -R --no-dereference --preserve=all \
+            "$cache_source/." "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache/"
+        AGYFLOW_CACHE_COPY="$PRIVATE_CARGO_HOME_TO_CLEAN/$cache" \
+            "$PYTHON_BIN" -I - <<'PY'
+import os
+import pathlib
+
+cache_copy = pathlib.Path(os.environ["AGYFLOW_CACHE_COPY"])
+for root, directories, files in os.walk(cache_copy, followlinks=False):
+    root_path = pathlib.Path(root)
+    for name in list(directories):
+        path = root_path / name
+        if path.is_symlink():
+            path.unlink()
+            directories.remove(name)
+    for name in files:
+        path = root_path / name
+        if path.is_symlink():
+            path.unlink()
+PY
     done
     CARGO_CACHE_MODE="job-private cache copy (shared Cargo lock files unavailable)"
 fi
@@ -998,7 +1017,10 @@ artifact_root = repository / ".agyflow-verified-artifacts"
 try:
     metadata = artifact_root.lstat()
 except FileNotFoundError:
-    artifact_root.mkdir(mode=0o700)
+    try:
+        artifact_root.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
     metadata = artifact_root.lstat()
 if (
     not stat.S_ISDIR(metadata.st_mode)
