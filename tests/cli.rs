@@ -270,7 +270,7 @@ fn registry_effort_policy_version_and_independence_are_required()
 fn global_xdg_config_wins_and_unknown_values_are_not_echoed()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
-    let home_config = f.temp.path().join("home/.config/agy-collab");
+    let home_config = f.temp.path().join("home/.config/agyflow");
     fs::create_dir_all(&home_config)?;
     fs::write(home_config.join("config.toml"), "schema = 999")?;
     f.global("schema = 1")?;

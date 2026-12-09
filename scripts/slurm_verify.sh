@@ -204,6 +204,11 @@ with tempfile.TemporaryDirectory(prefix="agyflow-slurm-verify-") as temporary:
             f"{command} dry-run reported verified launch arguments",
         )
         check(
+            f"antigravity_executable = {json.dumps(str(agy_stub))}"
+            in launch.stdout,
+            f"{command} dry-run did not resolve the isolated Antigravity stub",
+        )
+        check(
             not agy_invocations.exists(),
             f"{command} dry-run executed the isolated Antigravity stub",
         )
