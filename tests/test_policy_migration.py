@@ -72,7 +72,7 @@ class PolicyBinaryBindingTests(unittest.TestCase):
             requested = pathlib.Path(os.path.abspath(candidate))
             try:
                 parent = requested.resolve(strict=True)
-            except OSError:
+            except (OSError, RuntimeError):
                 continue
             if parent != requested or parent in seen or not parent.is_dir():
                 continue

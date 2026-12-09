@@ -219,7 +219,11 @@ fn isolated_tempdir() -> io::Result<TempDir> {
         .map(PathBuf::from)
         .into_iter()
         .collect::<Vec<_>>();
-    candidates.extend([PathBuf::from("/tmp/opencode"), PathBuf::from("/tmp")]);
+    candidates.extend([
+        PathBuf::from("/tmp/opencode"),
+        PathBuf::from("/tmp"),
+        PathBuf::from("/var/tmp"),
+    ]);
     for candidate in candidates {
         let Ok(parent) = fs::canonicalize(candidate) else {
             continue;
