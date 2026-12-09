@@ -512,6 +512,7 @@ configured_url = None
 configured_local_source = None
 configured_protocol = None
 configured_sources = {}
+source_origins = {}
 
 def effective_config_file(directory):
     """Return the Cargo config file Cargo would read in this directory."""
@@ -542,6 +543,7 @@ for checkout_directory in checkout_directories:
     if checkout_config is not None:
         config_paths.append(checkout_config)
 for config_path in config_paths:
+    config_origin = config_path.parent.parent
     try:
         config = tomllib.loads(config_path.read_text())
     except (OSError, tomllib.TOMLDecodeError) as error:
@@ -555,15 +557,17 @@ for config_path in config_paths:
         for source_name, source_config in sources.items():
             if isinstance(source_config, dict):
                 configured_sources.setdefault(source_name, {}).update(source_config)
+                source_origins[source_name] = config_origin
     registries = config.get("registries", {})
     crates_io_registry = (
         registries.get("crates-io", {})
         if isinstance(registries, dict)
         else {}
     )
-    if configured_protocol is None and isinstance(crates_io_registry, dict):
+    if isinstance(crates_io_registry, dict):
         protocol = crates_io_registry.get("protocol")
         if isinstance(protocol, str):
+            # Later (higher-precedence) config layers override earlier ones.
             configured_protocol = protocol
 
 crates_io = configured_sources.get("crates-io", {})
@@ -586,7 +590,7 @@ if replacement:
                 raise SystemExit(f"Cargo source replacement target is undefined: {name}")
             for key in ("directory", "local-registry"):
                 if isinstance(source_config.get(key), str):
-                    return ("local", key, source_config[key])
+                    return ("local", key, source_config[key], name)
             next_replacement = source_config.get("replace-with")
             if next_replacement is not None:
                 if not isinstance(next_replacement, str):
@@ -595,14 +599,15 @@ if replacement:
                 continue
             registry_url = source_config.get("registry")
             if isinstance(registry_url, str):
-                return ("registry", None, registry_url)
+                return ("registry", None, registry_url, name)
             raise SystemExit(f"Cargo source replacement target defines no usable source: {name}")
 
-    chain_kind, chain_key, chain_value = resolve_source_chain(replacement)
+    chain_kind, chain_key, chain_value, chain_name = resolve_source_chain(replacement)
     if chain_kind == "local":
+        source_origin = source_origins.get(chain_name, original_cargo_home.parent)
         local_source_path = pathlib.Path(chain_value)
         if not local_source_path.is_absolute():
-            local_source_path = original_cargo_home.parent / local_source_path
+            local_source_path = source_origin / local_source_path
         try:
             local_source_path = local_source_path.resolve(strict=True)
         except OSError as error:
