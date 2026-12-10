@@ -635,43 +635,6 @@ else
     RUSTUP_ENV=()
     printf '%s\n' "rustup_toolchain=not-needed; selected cargo and rustc are standalone binaries"
 fi
-CARGO_CONFIG_TARGET_PROBE_ENV=(
-    env -i
-    "HOME=$CARGO_TEST_HOME_DIR"
-    "PATH=$AGYFLOW_CARGO_PATH"
-    "RUSTUP_HOME=$RUSTUP_HOME"
-    "${RUSTUP_ENV[@]}"
-    "CARGO_HOME=$ORIGINAL_CARGO_HOME"
-    "CARGO_NET_OFFLINE=true"
-    "GIT_CONFIG_NOSYSTEM=1"
-    "GIT_CONFIG_GLOBAL=/dev/null"
-    "TMPDIR=$TEMP_ROOT"
-    "LC_ALL=C"
-)
-# Query only Cargo's resolved artifact path in the checkout hierarchy. All
-# actual builds and tests use the filtered snapshot and private target dirs.
-if CARGO_CONFIG_METADATA="$(
-    (
-        cd "$REPO_ROOT" &&
-            "${CARGO_CONFIG_TARGET_PROBE_ENV[@]}" cargo metadata \
-                --no-deps --locked --offline --format-version 1
-    ) 2>/dev/null
-)"; then
-    CARGO_CONFIG_TARGET_DIR="$(
-        CARGO_CONFIG_METADATA="$CARGO_CONFIG_METADATA" "$PYTHON_BIN" -I - <<'PY'
-import json
-import os
-import pathlib
-
-metadata = json.loads(os.environ["CARGO_CONFIG_METADATA"])
-print(pathlib.Path(metadata["target_directory"]).resolve())
-PY
-    )"
-    printf 'checkout_target_probe=%s\n' "$CARGO_CONFIG_TARGET_DIR"
-else
-    CARGO_CONFIG_TARGET_DIR=""
-    printf '%s\n' "checkout_target_probe=failed; later isolated metadata will resolve target_dir" >&2
-fi
 cd "$SOURCE_SNAPSHOT_DIR"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CARGO_HOME_TO_CLEAN="$(mktemp -d "$TEMP_ROOT/agyflow-cargo-home.XXXXXX")"
@@ -1255,55 +1218,6 @@ else
 fi
 printf 'cargo_registry_source=%s\n' "$CARGO_REGISTRY_LABEL"
 printf 'cargo_registry_protocol=%s\n' "$CARGO_REGISTRY_PROTOCOL"
-TARGET_METADATA_ENV=(
-    env -i
-    "HOME=$CARGO_TEST_HOME_DIR"
-    "PATH=$AGYFLOW_CARGO_PATH"
-    "RUSTUP_HOME=$RUSTUP_HOME"
-    "${RUSTUP_ENV[@]}"
-    "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
-    "CARGO_NET_OFFLINE=true"
-    "GIT_CONFIG_NOSYSTEM=1"
-    "GIT_CONFIG_GLOBAL=/dev/null"
-    "TMPDIR=$TEMP_ROOT"
-    "LC_ALL=C"
-)
-for TARGET_ENV_NAME in CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR; do
-    TARGET_METADATA_VALUE="${!TARGET_ENV_NAME:-}"
-    if [[ -n "$TARGET_METADATA_VALUE" ]]; then
-        if [[ "$TARGET_METADATA_VALUE" != /* ]]; then
-            TARGET_METADATA_VALUE="$REPO_ROOT/$TARGET_METADATA_VALUE"
-        fi
-        TARGET_METADATA_ENV+=("$TARGET_ENV_NAME=$TARGET_METADATA_VALUE")
-    fi
-done
-if [[ -z "${CARGO_BUILD_TARGET_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" && -n "$CARGO_CONFIG_TARGET_DIR" ]]; then
-    TARGET_METADATA_ENV+=("CARGO_TARGET_DIR=$CARGO_CONFIG_TARGET_DIR")
-fi
-CARGO_METADATA="$(
-    "${TARGET_METADATA_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" metadata \
-        --no-deps --format-version 1
-)"
-CARGO_TARGET_ROOT="$(
-    CARGO_METADATA="$CARGO_METADATA" "$PYTHON_BIN" -I - <<'PY'
-import json
-import os
-import pathlib
-
-metadata = json.loads(os.environ["CARGO_METADATA"])
-target = pathlib.Path(metadata["target_directory"]).resolve()
-snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"]).resolve()
-repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"]).resolve()
-try:
-    target = repository / target.relative_to(snapshot)
-except ValueError:
-    pass
-print(target)
-PY
-)"
-printf '%s\n' "cargo_target_resolution=checkout metadata; environment overrides take precedence over Cargo configuration"
-export CARGO_TARGET_ROOT
-printf 'cargo_target_root=%s\n' "$CARGO_TARGET_ROOT"
 PUBLISHED_ARTIFACT_ROOT="$(
     AGYFLOW_REPO_ROOT="$REPO_ROOT" "$PYTHON_BIN" -I - <<'PY'
 import os

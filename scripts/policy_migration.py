@@ -318,12 +318,16 @@ def validate_inputs(
         staging_roots.append(explicit_staging_root)
     staging_roots.extend(("/tmp/opencode", "/tmp", "/var/tmp"))
     for staging_root in staging_roots:
-        if not trusted_staging_root(pathlib.Path(staging_root)):
-            staging_failure = f"staging root is not trusted: {staging_root}"
+        # Validate, use, and record the same absolute spelling: a raw path with
+        # a symlink followed by ".." normalizes differently from how the
+        # filesystem would traverse it.
+        staging_root_path = pathlib.Path(os.path.abspath(staging_root))
+        if not trusted_staging_root(staging_root_path):
+            staging_failure = f"staging root is not trusted: {staging_root_path}"
             continue
         try:
             candidate_binary = _stage_verified_binary(
-                resolved_original.name, artifact_bytes, staging_root
+                resolved_original.name, artifact_bytes, str(staging_root_path)
             )
         except OSError as error:
             staging_failure = f"cannot stage: {error}"
@@ -351,7 +355,7 @@ def validate_inputs(
             shutil.rmtree(candidate_binary.parent, ignore_errors=True)
             continue
         staged_binary = candidate_binary
-        used_staging_root = pathlib.Path(os.path.abspath(staging_root))
+        used_staging_root = staging_root_path
         break
     if staged_binary is None:
         fail(

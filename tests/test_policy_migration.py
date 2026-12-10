@@ -423,6 +423,65 @@ class PolicyBinaryBindingTests(unittest.TestCase):
         self.addCleanup(policy_migration._cleanup_verified_bin_dirs)
         self.assertEqual(verified.staging_root, relative_staging.resolve())
 
+    def test_staging_symlink_dotdot_uses_the_validated_absolute_path(self):
+        executable = self.root / "verified binary"
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o700)
+        digest = hashlib.sha256(executable.read_bytes()).hexdigest()
+        config_dir = self.root / "config"
+        candidate_dir = self.root / "candidate"
+        config_dir.mkdir()
+        candidate_dir.mkdir()
+        for directory in (config_dir, candidate_dir):
+            for name in policy_migration.FILES:
+                (directory / name).write_text("fixture\n")
+
+        link = self.root / "link"
+        link.symlink_to(self.root, target_is_directory=True)
+        spelling = f"{link}/.."
+
+        trusted_roots = []
+        staging_dirs = []
+        real_mkdtemp = tempfile.mkdtemp
+
+        def trusted_root(path):
+            trusted_roots.append(str(path))
+            return True
+
+        def staging_mkdtemp(*args, **kwargs):
+            staging_dirs.append(kwargs["dir"])
+            kwargs["dir"] = self.root
+            return real_mkdtemp(*args, **kwargs)
+
+        with mock.patch.dict(
+            os.environ, {"AGYFLOW_STAGING_DIR": spelling}
+        ):
+            with mock.patch.object(policy_migration, "BIN", executable):
+                with mock.patch.object(policy_migration, "DIGEST_OVERRIDE", digest):
+                    with mock.patch.object(policy_migration, "CONFIG_DIR", config_dir):
+                        with mock.patch.object(
+                            policy_migration, "CANDIDATE", candidate_dir
+                        ):
+                            with mock.patch.object(
+                                policy_migration,
+                                "trusted_staging_root",
+                                trusted_root,
+                            ):
+                                with mock.patch.object(
+                                    policy_migration.tempfile,
+                                    "mkdtemp",
+                                    side_effect=staging_mkdtemp,
+                                ):
+                                    verified = policy_migration.validate_inputs(
+                                        create_state=False
+                                    )
+
+        self.addCleanup(policy_migration._cleanup_verified_bin_dirs)
+        expected = str(self.root)
+        self.assertEqual(trusted_roots[0], expected)
+        self.assertEqual(staging_dirs[0], expected)
+        self.assertEqual(str(verified.staging_root), expected)
+
 
 if __name__ == "__main__":
     unittest.main()
