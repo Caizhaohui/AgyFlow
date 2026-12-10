@@ -48,7 +48,8 @@ export AGYFLOW_GIT_BIN="$GIT_BIN"
 is_git_worktree() {
     local result
     if result="$(
-        GIT_CONFIG_NOSYSTEM=1 \
+        LC_ALL=C \
+            GIT_CONFIG_NOSYSTEM=1 \
             GIT_CONFIG_GLOBAL=/dev/null \
             GIT_DISCOVERY_ACROSS_FILESYSTEM=1 \
             GIT_OPTIONAL_LOCKS=0 \
@@ -179,6 +180,8 @@ fi
 if [[ -n "$HOME_CARGO_BIN" ]]; then
     AGYFLOW_CARGO_PATH="$HOME_CARGO_BIN"
 fi
+# Toolchain directories come from the filtered caller PATH (module-supplied
+# toolchains stay usable), with every entry still passing the tool checks.
 while IFS= read -r path_dir; do
     if [[ -z "$path_dir" || ! -d "$path_dir" ]]; then
         continue
@@ -199,9 +202,7 @@ while IFS= read -r path_dir; do
             *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$canonical_dir" ;;
         esac
     fi
-done <<EOF
-$(printf '%s\n' "$PATH" | tr ':' '\n')
-EOF
+done < <(printf '%s\n' "$SAFE_HOST_PATH" | tr ':' '\n')
 AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
