@@ -12,9 +12,9 @@
 | Runtime conformance | UNVERIFIED | binding 必须携带 release/audit revision；conformance 仍为自报契约缺失，部署内容一致性未验证 |
 | R2-A 全局策略 | DEPLOYED_2026-12-08 / REPOSITORY_AHEAD | 活动 V4.2 指纹仍为 `16b73f3e...`；仓库候选加入未部署的 routing 加固，迁移需单独授权 |
 | R2-B 门禁与契约 | HARDENED_CONTRACT_ONLY | `gate` 检查兼容性、契约协商、部署 root/revision 与运行时一致性后仍 fail closed；契约 v1 为 UNIMPLEMENTED，生产适配器不可用，Mock 仅用于测试 |
-| 已验证代码提交 | `13cb5db1a8293ffca02c32af66d91f53ef86bfaf` | gate/契约硬化、策略与 Registry 语义收紧、迁移 PATH 消除、恢复 marker 测试、artifact manifest 与隔离 authoritative smoke |
-| 当前树验证 | PASS（代码 revision `13cb5db`；其后的 docs-only HEAD 未单独复验） | Slurm job `3520271`：Rust 11 unit + 18 CLI + 3 exit-code，Python 34 项，release 与隔离 smoke PASS；binary `fa13402f...311cb0`，manifest `c0d6c60e...ad2449e` |
-| 当前独立审查 | PASS 不适用于硬化学法 | 历史 PASS 分别绑定 `dfca42e` / `e28733a`；新代码分支待独立只读复审 |
+| 已验证代码提交 | `e799419488f67a3c31714e6b68ab7383cb874f59` | gate/契约硬化、conformance identity/issues 交叉校验、策略与 Registry 语义收紧、迁移 PATH 消除、恢复 marker 测试、artifact manifest 与隔离 authoritative smoke |
+| 当前树验证 | PASS（代码 revision `e799419`） | Slurm job `3520333`：Rust 11 unit + 18 CLI + 3 exit-code，Python 34 项，release 与隔离 smoke PASS；binary `df7533b6...b78b8f`，manifest `564164a0...db9ce` |
+| 当前独立审查 | `ACCEPT_WITH_LIMITATIONS`（revision `13cb5db`）；其 2 个 P2 已在 `e799419` 修复并通过 Slurm，但修复 diff 尚未独立复审 | 历史 PASS 分别绑定 `dfca42e` / `e28733a`，不能转移到硬化学法 |
 | Production activation | NOT_AUTHORIZED | 不启动 Runtime、不派发模型、不更改生产插件或活动策略 |
 | 下一阶段 | 批次 4：真实 Runtime 只读纵切片 | 需单独授权 `allow_oma_patch` 或由 Runtime 维护方提供独立分支；当前未实施 |
 

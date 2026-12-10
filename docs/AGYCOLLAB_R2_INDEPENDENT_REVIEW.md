@@ -553,3 +553,20 @@ Both eighth-pass fixes work for the reported cases. The staging change introduce
 - **UNVERIFIED:** Independent execution of the nested-key staging and apply case.
 - **UNVERIFIED:** OMA-writer TOCTOU protection, live Runtime quiescence, and independent scheduler accounting.
 ```
+
+## R2 硬化复审（2026-12-10）
+
+| 项目 | 值 |
+|---|---|
+| 审查 code revision | `13cb5db1a8293ffca02c32af66d91f53ef86bfaf` |
+| 同轮 Slurm | job `3520271`，PASS |
+| 结论 | `ACCEPT_WITH_LIMITATIONS` |
+| 当前可达 fail-open | 未发现 |
+| P2 | conformance `CONFORMANT + issues` 曾会被忽略；audited revision 只有格式校验 |
+| P3 | 文档序列、root symlink 语义、/proc 范围、manifest 加固、Registry 内容指纹说明 |
+| 修复 revision | `e799419488f67a3c31714e6b68ab7383cb874f59` |
+| 修复验证 | job `3520333`，PASS；修复 diff 尚未独立复审 |
+
+两个 P2 的修复为：`CONFORMANT` 且 `issues` 非空时返回 `RUNTIME_CONFORMANCE_ISSUES_REPORTED`；conformance 报告必须回传 `audited_code_revision` 并与 binding 相等，否则分别返回 `MISMATCH` 或 `UNAVAILABLE`。P3 修复包括文档门禁序列与历史结果区分、Rust/Python binding root 均拒绝 symlink 成分、/proc 检查范围成文、manifest 拒绝空 host triple 或缺失 Cargo.lock，以及 Registry 内容完整性由指纹 pinning 承担的说明。
+
+剩余边界不变：活动策略尚未迁移显式 Architect effort；真实 Runtime、lease/session、conformance 与生产激活均未授权。
