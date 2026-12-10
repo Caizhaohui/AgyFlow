@@ -64,8 +64,8 @@ rename 完成后的验证器加固由逐轮只读复审驱动，全部发现均�
 | 1–6 | Codex CLI（GPT-6.2-Sol，`sandbox_mode=read-only`） | `2d3adc4` → 各轮 HEAD | `AMEND_REQUIRED`（P2/P3） | Cargo 缓存与 registry 隔离、verified artifact 持久化与命名 mirror、迁移 staging root、tool 目录与可执行目标校验、Python 解释器早期校验、工具链优先级与二进制校验 |
 | 7–9 | Codex CLI（只读） | 后续 HEAD | `AMEND_REQUIRED`（P2） | crates.io protocol 判定、测试 fixture 隔离、shell 启动钩子与 `GIT_COMMON_DIR` 清理、sparse checkout 源的词法映射、fsmonitor/clean filter 预检移除、loader 路径校验与传递 |
 | 10–11 | Codex CLI（只读） | 后续 HEAD | `AMEND_REQUIRED`（P2） | snapshot 直接从 Git blob 物化（绕过 `export-ignore`/`export-subst`）、工具链探测固定于 snapshot、快照 vendor 目录 symlink 拒绝、Cargo target 分层优先级、迁移锁测试隔离、host triple 探测时机 |
-| 12 | 独立只读会话（DeepSeek V4 Pro，`opencode run`，无写权限指令） | `81b7d97` 之前一代 | `AMEND_REQUIRED`（2 × P2） | 已验证二进制执行环境清理（`LD_PRELOAD`/`LD_LIBRARY_PATH` 等）、快照物化与完整性校验 Git 调用的配置隔离 |
-| 13 | 同一独立只读会话 | `dfca42e` 之后的 diff | `PASS`（0 P1、0 P2；3 × P3 一致性建议） | 确认上轮两项修复正确；P3 建议随后以 `81b7d97` 采纳 |
+| 12 | 独立只读会话（DeepSeek V4 Pro，`opencode run`，无写权限指令） | `dfca42e` 之前一代（`35f068d`） | `AMEND_REQUIRED`（2 × P2） | 已验证二进制执行环境清理（`LD_PRELOAD`/`LD_LIBRARY_PATH` 等）、快照物化与完整性校验 Git 调用的配置隔离 |
+| 13 | 同一独立只读会话 | `dfca42e` | `PASS`（0 P1、0 P2；3 × P3 一致性建议） | 确认上轮两项修复正确；P3 建议随后采纳并形成 `81b7d97` |
 
 修复后的代码 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b` 由 Slurm 作业 `3518435` 完成完整验证（Rust 11 单元 + 18 CLI + 2 exit-code，Python 30 项，`COMPLETED / 0:0`）。Codex 账户额度在最后一轮复审时耗尽，因此本文件下述文档 revision 尚待一次最终只读复审；代码本身已获得独立会话的 `PASS` 结论。
 

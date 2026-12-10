@@ -58,6 +58,6 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 
 `init` 已为当前仓库创建本地 `.agycollab/project.toml`（gitignored），因此门禁不再报告 `PROJECT_NOT_INITIALIZED`。未知角色 `R9_FINAL_AUDITOR` 返回 `ROLE_UNKNOWN` 与 `ROLE_NOT_AUTHORIZED`。候选策略与真实策略下的 `start --dry-run` 均返回 `BLOCKED`，`verified_launch_arguments` 为空。
 
-`target/host-r1-smoke.log` 记录迁移前的 R1 主机只读复验。status 返回 0，权威策略当时识别为 4.0 并拒绝 V4.2 绑定。doctor 返回 2，已知安装的 OpenCode/Codex 版本为 v2.4.4 / 0.172.0，Antigravity changelog 证据为 1.5.26、精确版本为 UNVERIFIED。start 与 resume dry-run 均返回 2 和空 argv。插件静态严格校验退出码为 0，仅有 generic icon note。
+`target/host-r1-smoke.log` 记录迁移前的 R1 主机只读复验。status 返回 0，权威策略当时识别为 4.0 并拒绝 V4.2 绑定。doctor 返回 2，该次日志记录的 OpenCode/Codex 版本为 v2.4.4 / 0.172.0；2026-12-08 的后续只读复核发现 OpenCode 已更新到 v2.4.5，超出代码审计基线 v2.4.4，因此 `doctor` 对 OpenCode 报 `UNVERIFIED`。Antigravity changelog 证据为 1.5.26、精确版本为 UNVERIFIED。start 与 resume dry-run 均返回 2 和空 argv。插件静态严格校验退出码为 0，仅有 generic icon note。
 
 在该次冒烟前后，生产 OMA 数据库、Controller 锁和配额状态文件的 inode、大小、mtime 与 ctime 一致。冒烟未打开生产数据库或发起模型推理。该观察只覆盖测试窗口。

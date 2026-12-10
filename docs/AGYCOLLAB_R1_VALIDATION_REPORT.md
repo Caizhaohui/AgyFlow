@@ -8,7 +8,7 @@
 | 缺失 Runtime、异常输入、只读状态 | MOCK_VALIDATED / HOST_VALIDATED | 缺失/非法绑定与未验证状态分开报告 |
 | 工作树、同名项目、symlink、隔离 | MOCK_VALIDATED | 临时本地 Git 和文件系统 |
 | Dry-run 与阻断 | MOCK_VALIDATED / HOST_VALIDATED | 真实 CLI 候选不被拉起。两条入口均返回 2 和空 argv |
-| 原生 CLI 的覆盖 | PARTIALLY_VALIDATED（诊断） | 2026-12-08 只读复核 OpenCode v2.4.5、Codex 0.172.0 与 Antigravity changelog 1.5.26；无推理或真实 session |
+| 原生 CLI 的覆盖 | PARTIALLY_VALIDATED（诊断） | 2026-12-08 只读复核 OpenCode v2.4.5、Codex 0.172.0 与 Antigravity changelog 1.5.26；OpenCode 超出代码审计基线 v2.4.4，`doctor` 因此报 `UNVERIFIED`。无推理或真实 session |
 | Health、专用 Agent、会话与所有权 | BLOCKED | 缺少可信的项目级只读状态、原子会话绑定和权限证据 |
 | Runtime 保全 | HOST_VALIDATED（只读冒烟） | 关键状态元数据的一致性，见原始证据 |
 | 独立审查 | PASS（代码 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b`） | 多轮只读复审的 P1/P2 已修复；最终代码 revision 由独立只读会话复审为 0 P1 / 0 P2；文档 revision 复审待完成，见[审查记录](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md) |
