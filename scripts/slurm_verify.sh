@@ -869,32 +869,40 @@ if replacement:
             chain_key, original_cargo_home.parent
         )
         local_source_path = pathlib.Path(chain_value)
-        if not local_source_path.is_absolute():
-            if source_origin == snapshot:
-                # A checkout-relative path follows the real checkout, not the
-                # temporary snapshot; mirrors inside the checkout must be
-                # tracked bytes present in the pinned archive.
-                local_source_path = repository / local_source_path
-                try:
-                    checkout_source = local_source_path.resolve(strict=True)
-                except OSError as error:
+        if source_origin == snapshot:
+            # Checkout-local sources resolve entirely inside the pinned
+            # snapshot: the live checkout is mutable, and replacement symlinks
+            # could otherwise redirect the build to unpinned bytes.
+            if local_source_path.is_absolute():
+                if not local_source_path.is_relative_to(repository):
                     raise SystemExit(
-                        "configured local Cargo source is unavailable"
-                    ) from error
-                try:
-                    local_source_path = snapshot / checkout_source.relative_to(
-                        repository
+                        "configured local Cargo source is not inside the pinned checkout"
                     )
-                except ValueError:
-                    local_source_path = checkout_source
+                mapped = snapshot / local_source_path.relative_to(repository)
             else:
+                mapped = snapshot / local_source_path
+            try:
+                local_source_path = mapped.resolve(strict=True)
+            except OSError as error:
+                raise SystemExit(
+                    "configured local Cargo source is unavailable in the pinned snapshot"
+                ) from error
+            if (
+                local_source_path != snapshot
+                and snapshot not in local_source_path.parents
+            ):
+                raise SystemExit(
+                    "configured local Cargo source escapes the pinned snapshot"
+                )
+        else:
+            if not local_source_path.is_absolute():
                 local_source_path = source_origin / local_source_path
-        try:
-            local_source_path = local_source_path.resolve(strict=True)
-        except OSError as error:
-            raise SystemExit(
-                "configured local Cargo source is unavailable"
-            ) from error
+            try:
+                local_source_path = local_source_path.resolve(strict=True)
+            except OSError as error:
+                raise SystemExit(
+                    "configured local Cargo source is unavailable"
+                ) from error
         if not local_source_path.is_dir():
             raise SystemExit("configured local Cargo source is not a directory")
         configured_local_source = (chain_key, local_source_path)

@@ -193,6 +193,35 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             str(snapshot / "vendor"),
         )
 
+    def test_untracked_snapshot_local_source_fails_closed(self):
+        def prepare(repository, snapshot):
+            (repository / "untracked").mkdir()
+            (repository / "untracked/marker").write_text("x")
+
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(
+                snapshot_config=(
+                    '[source.crates-io]\nreplace-with = "agyflow-local"\n\n'
+                    '[source.agyflow-local]\ndirectory = "untracked"\n'
+                ),
+                prepare=prepare,
+            )
+        self.assertIn(
+            "unavailable in the pinned snapshot", raised.exception.stderr
+        )
+
+    def test_snapshot_local_source_escaping_snapshot_is_rejected(self):
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(
+                snapshot_config=(
+                    '[source.crates-io]\nreplace-with = "agyflow-local"\n\n'
+                    '[source.agyflow-local]\ndirectory = ".."\n'
+                ),
+            )
+        self.assertIn(
+            "escapes the pinned snapshot", raised.exception.stderr
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
