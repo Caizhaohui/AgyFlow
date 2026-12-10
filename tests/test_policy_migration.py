@@ -151,9 +151,7 @@ class MigrationProcessBoundaryTests(unittest.TestCase):
             marker = root / "interpreter-invocation"
             interpreter = root / "stub-python"
             interpreter.write_text(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '"
-                + str(marker)
-                + "'\nexit 42\n"
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$AGYFLOW_STUB_MARKER\"\nexit 42\n"
             )
             interpreter.chmod(0o700)
             wrapper = (
@@ -164,6 +162,7 @@ class MigrationProcessBoundaryTests(unittest.TestCase):
                 "PATH": "/usr/bin:/bin",
                 "LC_ALL": "C",
                 "AGYFLOW_PYTHON": str(interpreter),
+                "AGYFLOW_STUB_MARKER": str(marker),
             }
             result = subprocess.run(
                 [str(wrapper), "--probe"],
