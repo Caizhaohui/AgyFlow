@@ -351,7 +351,7 @@ def validate_inputs(
             shutil.rmtree(candidate_binary.parent, ignore_errors=True)
             continue
         staged_binary = candidate_binary
-        used_staging_root = pathlib.Path(staging_root)
+        used_staging_root = pathlib.Path(os.path.abspath(staging_root))
         break
     if staged_binary is None:
         fail(

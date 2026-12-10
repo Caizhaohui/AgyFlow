@@ -720,7 +720,14 @@ for root in os.environ["AGYFLOW_CACHE_ROOTS"].split(":"):
     if not root or not os.path.isdir(root):
         continue
     for directory, directories, files in os.walk(root, followlinks=False):
-        for name in [*directories, *files]:
+        for name in directories:
+            path = pathlib.Path(directory) / name
+            if path.is_symlink():
+                # The scan cannot see through a linked directory, so any such
+                # link forces the private copy before Cargo can use it.
+                found = True
+                continue
+        for name in files:
             path = pathlib.Path(directory) / name
             if not path.is_symlink():
                 continue
