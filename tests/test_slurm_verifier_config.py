@@ -109,7 +109,13 @@ def checked_scratch_root():
 
 
 class SlurmVerifierCargoConfigTests(unittest.TestCase):
-    def generate_config(self, registry_url=None, snapshot_config=None, prepare=None):
+    def generate_config(
+        self,
+        registry_url=None,
+        snapshot_config=None,
+        prepare=None,
+        cargo_home_config=None,
+    ):
         scratch = checked_scratch_root()
         with tempfile.TemporaryDirectory(
             prefix="agyflow-cargo-config-", dir=scratch
@@ -126,6 +132,10 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
                 snapshot,
             ):
                 directory.mkdir()
+            if cargo_home_config is not None:
+                (original_cargo_home / "config.toml").write_text(
+                    cargo_home_config(original_cargo_home, repository)
+                )
             if snapshot_config is not None:
                 (snapshot / ".cargo").mkdir()
                 (snapshot / ".cargo/config.toml").write_text(snapshot_config)
@@ -220,6 +230,50 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             )
         self.assertIn(
             "escapes the pinned snapshot", raised.exception.stderr
+        )
+
+    def test_checkout_local_source_from_cargo_home_maps_into_snapshot(self):
+        def prepare(repository, snapshot):
+            for base in (repository, snapshot):
+                (base / "vendor").mkdir()
+                (base / "vendor/marker").write_text("x")
+
+        def cargo_home_config(original_cargo_home, repository):
+            vendor = repository / "vendor"
+            return (
+                '[source.crates-io]\nreplace-with = "agyflow-home"\n\n'
+                '[source.agyflow-home]\ndirectory = "' + str(vendor) + '"\n'
+            )
+
+        output, config, snapshot = self.generate_config(
+            cargo_home_config=cargo_home_config,
+            prepare=prepare,
+        )
+        self.assertEqual(output[0], "local directory")
+        self.assertEqual(
+            config["source"]["agyflow-configured-local-source"]["directory"],
+            str(snapshot / "vendor"),
+        )
+
+    def test_untracked_checkout_source_from_cargo_home_fails_closed(self):
+        def prepare(repository, snapshot):
+            (repository / "vendor").mkdir()
+            (repository / "vendor/marker").write_text("x")
+
+        def cargo_home_config(original_cargo_home, repository):
+            vendor = repository / "vendor"
+            return (
+                '[source.crates-io]\nreplace-with = "agyflow-home"\n\n'
+                '[source.agyflow-home]\ndirectory = "' + str(vendor) + '"\n'
+            )
+
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(
+                cargo_home_config=cargo_home_config,
+                prepare=prepare,
+            )
+        self.assertIn(
+            "unavailable in the pinned snapshot", raised.exception.stderr
         )
 
 

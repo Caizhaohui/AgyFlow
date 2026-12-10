@@ -880,23 +880,43 @@ if replacement:
             chain_key, original_cargo_home.parent
         )
         local_source_path = pathlib.Path(chain_value)
+        if not local_source_path.is_absolute():
+            local_source_path = source_origin / local_source_path
+        try:
+            local_source_path = local_source_path.resolve(strict=True)
+        except OSError as error:
+            if source_origin == snapshot:
+                raise SystemExit(
+                    "configured local Cargo source is unavailable in the "
+                    f"pinned snapshot: {local_source_path}"
+                ) from error
+            raise SystemExit(
+                f"configured local Cargo source is unavailable: {local_source_path}"
+            ) from error
         if source_origin == snapshot:
-            # Checkout-local sources resolve entirely inside the pinned
-            # snapshot: the live checkout is mutable, and replacement symlinks
-            # could otherwise redirect the build to unpinned bytes.
-            if local_source_path.is_absolute():
-                if not local_source_path.is_relative_to(repository):
-                    raise SystemExit(
-                        "configured local Cargo source is not inside the pinned checkout"
-                    )
-                mapped = snapshot / local_source_path.relative_to(repository)
-            else:
-                mapped = snapshot / local_source_path
+            # Snapshot-declared sources stay inside the pinned snapshot.
+            if (
+                local_source_path != snapshot
+                and snapshot not in local_source_path.parents
+            ):
+                raise SystemExit(
+                    "configured local Cargo source escapes the pinned snapshot"
+                )
+        if (
+            local_source_path == repository
+            or repository in local_source_path.parents
+        ):
+            # Checkout-local sources must use pinned snapshot bytes regardless
+            # of which configuration declared them; the live checkout is
+            # mutable and not a pinned build input.
             try:
-                local_source_path = mapped.resolve(strict=True)
+                local_source_path = (
+                    snapshot / local_source_path.relative_to(repository)
+                ).resolve(strict=True)
             except OSError as error:
                 raise SystemExit(
-                    "configured local Cargo source is unavailable in the pinned snapshot"
+                    "configured local Cargo source is unavailable in the "
+                    f"pinned snapshot: {snapshot / local_source_path.relative_to(repository)}"
                 ) from error
             if (
                 local_source_path != snapshot
@@ -905,15 +925,6 @@ if replacement:
                 raise SystemExit(
                     "configured local Cargo source escapes the pinned snapshot"
                 )
-        else:
-            if not local_source_path.is_absolute():
-                local_source_path = source_origin / local_source_path
-            try:
-                local_source_path = local_source_path.resolve(strict=True)
-            except OSError as error:
-                raise SystemExit(
-                    "configured local Cargo source is unavailable"
-                ) from error
         if not local_source_path.is_dir():
             raise SystemExit("configured local Cargo source is not a directory")
         configured_local_source = (chain_key, local_source_path)
