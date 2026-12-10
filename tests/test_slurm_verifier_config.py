@@ -352,6 +352,16 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
         )
         self.assertEqual(output[0], "crates.io default")
 
+    def test_host_env_override_shadows_cross_config_target(self):
+        output, _, _ = self.generate_config(
+            snapshot_config=(
+                '[build]\ntarget = "aarch64-unknown-linux-gnu"\n'
+            ),
+            host_triple="x86_64-unknown-linux-gnu",
+            build_target_env="x86_64-unknown-linux-gnu",
+        )
+        self.assertEqual(output[0], "crates.io default")
+
     def test_environment_cross_target_is_rejected(self):
         with self.assertRaises(subprocess.CalledProcessError) as raised:
             self.generate_config(

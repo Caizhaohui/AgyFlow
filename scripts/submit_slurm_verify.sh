@@ -49,12 +49,9 @@ if [[ ! -x "$SBATCH_BIN" ]]; then
 fi
 export GIT_NO_REPLACE_OBJECTS=1
 
-SOURCE_STATUS="$("$GIT_BIN" -c core.fsmonitor=false status --porcelain --untracked-files=no)"
-if [[ -n "$SOURCE_STATUS" ]]; then
-    printf '%s\n' "Slurm verification submission requires no tracked checkout changes; untracked files are excluded from the pinned archive" >&2
-    exit 1
-fi
-
+# No working-tree status check: Git could run configured clean filters from the
+# live checkout before submission. The job builds only the pinned commit
+# archive and verifies it against the Git tree.
 SOURCE_REVISION="$("$GIT_BIN" rev-parse --verify HEAD)"
 TARGET_DIR="$REPO_ROOT/target"
 if [[ -L "$TARGET_DIR" || ( -e "$TARGET_DIR" && ! -d "$TARGET_DIR" ) ]]; then

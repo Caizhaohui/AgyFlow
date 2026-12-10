@@ -351,13 +351,10 @@ PY
 )"
 export TMPDIR="$TEMP_ROOT"
 printf 'temporary_root=%s\n' "$TEMP_ROOT"
-SOURCE_STATUS="$("$GIT_BIN" -c core.fsmonitor=false status --porcelain --untracked-files=no)"
-printf '%s\n' "$SOURCE_STATUS"
-if [[ -n "$SOURCE_STATUS" ]]; then
-    printf '%s\n' "Slurm verification requires no tracked checkout changes" >&2
-    exit 1
-fi
-printf '%s\n' "source_snapshot_policy=archive of pinned HEAD; untracked files excluded"
+# No working-tree status check: Git could run configured clean filters from the
+# live checkout. The pinned commit archive and its integrity check are the
+# authoritative source inputs.
+printf '%s\n' "source_snapshot_policy=archive of pinned HEAD only; working tree and untracked files excluded"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CHECK_TARGET_TO_CLEAN=""
 PRIVATE_RELEASE_TARGET_TO_CLEAN=""
@@ -669,7 +666,7 @@ PY
     done
     # `cargo fmt` and `cargo clippy` run these binaries from the same toolchain
     # bin directory, so they need the identical location checks.
-    for toolchain_tool in rustfmt cargo-clippy clippy-driver; do
+    for toolchain_tool in rustfmt cargo-fmt cargo-clippy clippy-driver; do
         toolchain_binary="$TOOLCHAIN_BIN_DIR/$toolchain_tool"
         if [[ ! -e "$toolchain_binary" ]]; then
             continue
@@ -1204,14 +1201,15 @@ def target_is_host_only(value):
     return False
 
 environment_target = os.environ.get("AGYFLOW_CARGO_BUILD_TARGET", "").strip()
-if environment_target and not target_is_host_only(environment_target):
-    # The isolated environment clears CARGO_BUILD_TARGET, so a cross-target
-    # submission would otherwise silently build for the host.
-    raise SystemExit(
-        "CARGO_BUILD_TARGET selects a non-host build target, which the "
-        "verifier does not exercise"
-    )
-if configured_build_target is not None and not target_is_host_only(
+if environment_target:
+    # Cargo's environment override takes precedence over configuration, so it
+    # alone decides the effective target when set.
+    if not target_is_host_only(environment_target):
+        raise SystemExit(
+            "CARGO_BUILD_TARGET selects a non-host build target, which the "
+            "verifier does not exercise"
+        )
+elif configured_build_target is not None and not target_is_host_only(
     configured_build_target
 ):
     # The generated config keeps only registry settings, so a pinned
