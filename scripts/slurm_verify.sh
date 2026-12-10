@@ -559,7 +559,16 @@ for relative, (mode, object_id) in expected_files.items():
     content = subprocess.run(
         [os.environ["AGYFLOW_GIT_BIN"], "cat-file", "blob", object_id],
         cwd=repository,
-        env=precise_git_environment(),
+        env={
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+        },
         check=True,
         stdout=subprocess.PIPE,
     ).stdout
