@@ -1752,6 +1752,8 @@ with isolated_temporary_directory() as temporary:
     agy_stub.chmod(0o700)
     (xdg_agyflow / "config.toml").write_text(
         "schema = 1\n\n"
+        f"policy_dir = {json.dumps(str(policy), ensure_ascii=False)}\n"
+        f"runtime_dir = {json.dumps(str(runtime), ensure_ascii=False)}\n"
         "[cli]\n"
         f"agy = {json.dumps(str(agy_stub), ensure_ascii=False)}\n"
     )
@@ -1819,9 +1821,10 @@ with isolated_temporary_directory() as temporary:
         check=True,
     )
 
-    def run(*arguments, expected=0):
+    def run(*arguments, expected=0, policy_override=True):
+        prefix = ["--policy-dir", policy] if policy_override else []
         result = subprocess.run(
-            [binary, "--policy-dir", policy, *arguments],
+            [binary, *prefix, *arguments],
             cwd=project,
             env=environment,
             text=True,
@@ -1860,7 +1863,19 @@ with isolated_temporary_directory() as temporary:
         "status did not report a valid policy",
     )
 
-    gate_result = run("gate", "--json", expected=2)
+    override_gate = run("gate", "--json", expected=2)
+    override_json = json.loads(override_gate.stdout)
+    check(
+        override_json["state"] == "FAIL",
+        "gate accepted a candidate policy directory override",
+    )
+    check(
+        override_json["error"]
+        == "policy directory override is not allowed for authorization commands",
+        "gate override rejection was not explicit",
+    )
+
+    gate_result = run("gate", "--json", expected=2, policy_override=False)
     gate_json = json.loads(gate_result.stdout)
     check(gate_json["decision"] == "DENY", "gate did not fail closed")
     blockers = set(gate_json["blockers"])
@@ -1869,6 +1884,8 @@ with isolated_temporary_directory() as temporary:
         "RUNTIME_OWNERSHIP_UNVERIFIED",
         "RUNTIME_SESSION_UNVERIFIED",
         "RUNTIME_CONFORMANCE_UNVERIFIED",
+        "RUNTIME_COMPATIBILITY_UNVERIFIED",
+        "RUNTIME_CONTRACT_UNIMPLEMENTED",
     }
     check(
         expected_runtime_blockers.issubset(blockers),
@@ -1879,7 +1896,12 @@ with isolated_temporary_directory() as temporary:
         "fixture Git revision is unavailable",
     )
     for command in ("start", "resume"):
-        launch = run(command, "--dry-run", expected=2)
+        launch = run(
+            command,
+            "--dry-run",
+            expected=2,
+            policy_override=False,
+        )
         check(
             "verified_launch_arguments = []" in launch.stdout,
             f"{command} dry-run reported verified launch arguments",
