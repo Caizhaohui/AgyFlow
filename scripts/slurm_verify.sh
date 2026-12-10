@@ -109,6 +109,38 @@ while IFS= read -r path_dir; do
         *) SAFE_HOST_PATH="${SAFE_HOST_PATH:+$SAFE_HOST_PATH:}$canonical_dir" ;;
     esac
 done < <(printf '%s\n' "$ORIGINAL_PATH" | tr ':' '\n')
+# Module-supplied toolchains and linkers may need shared libraries. Keep only
+# entries that resolve outside the checkout and outside Git worktrees.
+AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH=""
+if [[ -n "${LD_LIBRARY_PATH:-}" ]]; then
+    while IFS= read -r library_dir; do
+        if [[ -z "$library_dir" || ! -d "$library_dir" ]]; then
+            continue
+        fi
+        canonical_library_dir="$("$READLINK_BIN" -f -- "$library_dir")" \
+            || canonical_library_dir=""
+        if [[ -z "$canonical_library_dir" || ! -d "$canonical_library_dir" ]]; then
+            continue
+        fi
+        case "$canonical_library_dir" in
+            "$REPO_ROOT"|"$REPO_ROOT"/*)
+                printf '%s\n' "rejecting toolchain library path inside the checkout: $canonical_library_dir" >&2
+                continue
+                ;;
+        esac
+        if is_git_worktree "$canonical_library_dir"; then
+            printf '%s\n' "rejecting toolchain library path inside a Git worktree: $canonical_library_dir" >&2
+            continue
+        fi
+        AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH="${AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH:+$AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH:}$canonical_library_dir"
+    done < <(printf '%s\n' "$LD_LIBRARY_PATH" | tr ':' '\n')
+fi
+export AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH
+TOOLCHAIN_LIBRARY_ENV=()
+if [[ -n "$AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH" ]]; then
+    TOOLCHAIN_LIBRARY_ENV+=("LD_LIBRARY_PATH=$AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH")
+    printf 'toolchain_library_path=%s\n' "$AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH"
+fi
 # The filtered caller PATH is used only to discover the Python interpreter and
 # toolchain binaries; verifier setup utilities stay on the fixed system PATH
 # so unpinned checkout tools cannot execute before snapshot integrity passes.
@@ -674,6 +706,7 @@ AGYFLOW_HOST_TRIPLE="$(
         "PATH=$AGYFLOW_CARGO_PATH" \
         "RUSTUP_HOME=$RUSTUP_HOME" \
         "${RUSTUP_ENV[@]}" \
+        "${TOOLCHAIN_LIBRARY_ENV[@]}" \
         "LC_ALL=C" \
         rustc -vV 2>/dev/null | "$AWK_BIN" '/^host: / {print $2}'
 )" || AGYFLOW_HOST_TRIPLE=""
@@ -1365,6 +1398,7 @@ CARGO_ENV_BASE=(
     "PATH=$AGYFLOW_CARGO_PATH"
     "RUSTUP_HOME=$RUSTUP_HOME"
     "${RUSTUP_ENV[@]}"
+    "${TOOLCHAIN_LIBRARY_ENV[@]}"
     "CARGO_HOME=$PRIVATE_CARGO_HOME_TO_CLEAN"
     "GIT_CONFIG_NOSYSTEM=1"
     "GIT_CONFIG_GLOBAL=/dev/null"
@@ -1456,6 +1490,10 @@ build_environment = {
 }
 if os.environ.get("AGYFLOW_RUSTUP_TOOLCHAIN"):
     build_environment["RUSTUP_TOOLCHAIN"] = os.environ["AGYFLOW_RUSTUP_TOOLCHAIN"]
+if os.environ.get("AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH"):
+    build_environment["LD_LIBRARY_PATH"] = os.environ[
+        "AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH"
+    ]
 build = subprocess.Popen(
     [
         "cargo",

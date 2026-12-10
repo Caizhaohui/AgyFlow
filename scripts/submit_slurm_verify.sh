@@ -2,6 +2,8 @@
 set -euo pipefail
 
 SUBMIT_ORIGINAL_PATH="${PATH:-/usr/bin:/bin}"
+# CDPATH makes `cd` echo directories, which would corrupt SCRIPT_DIR below.
+unset CDPATH
 SBATCH_BIN="$(type -P sbatch || true)"
 if [[ -n "$SBATCH_BIN" && "$SBATCH_BIN" != /* ]]; then
     # Anchor a relative PATH lookup to the caller directory before any cd.
