@@ -66,7 +66,7 @@ admits_tool_directory() {
     local tool tool_target
     for tool in \
         cargo cargo-clippy cargo-fmt rustup rustc rustdoc rustfmt clippy-driver \
-        cc gcc c++ g++ clang clang++ ar ld; do
+        git cc gcc c++ g++ clang clang++ ar ld; do
         if [[ ! -x "$1/$tool" ]]; then
             continue
         fi
@@ -704,6 +704,40 @@ for lock in .package-cache .package-cache-mutate; do
         SHARED_CARGO_CACHE_LOCKS=false
     fi
 done
+if [[ "$SHARED_CARGO_CACHE_LOCKS" == true ]]; then
+    # Sharing a cache exposes everything beneath it, so nested symlinks that
+    # resolve into the live checkout would feed unpinned files to Cargo.
+    CARGO_CACHE_CHECKOUT_LINKS="$(
+        AGYFLOW_CACHE_ROOTS="$ORIGINAL_CARGO_HOME/registry:$ORIGINAL_CARGO_HOME/git" \
+        AGYFLOW_REPO_ROOT="$REPO_ROOT" \
+            "$PYTHON_BIN" -I - <<'PY'
+import os
+import pathlib
+
+repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"]).resolve(strict=True)
+found = False
+for root in os.environ["AGYFLOW_CACHE_ROOTS"].split(":"):
+    if not root or not os.path.isdir(root):
+        continue
+    for directory, directories, files in os.walk(root, followlinks=False):
+        for name in [*directories, *files]:
+            path = pathlib.Path(directory) / name
+            if not path.is_symlink():
+                continue
+            try:
+                target = path.resolve(strict=True)
+            except OSError:
+                continue
+            if target == repository or repository in target.parents:
+                found = True
+print("true" if found else "false")
+PY
+    )"
+    if [[ "$CARGO_CACHE_CHECKOUT_LINKS" == true ]]; then
+        printf '%s\n' "cargo cache contains links into the checkout; using a private copy" >&2
+        SHARED_CARGO_CACHE_LOCKS=false
+    fi
+fi
 if [[ "$SHARED_CARGO_CACHE_LOCKS" == true ]]; then
     for cache in registry git; do
         if [[ -d "$ORIGINAL_CARGO_HOME/$cache" ]]; then

@@ -62,6 +62,7 @@ class VerifiedBinary(typing.NamedTuple):
     original: pathlib.Path
     executable: pathlib.Path
     digest: str
+    staging_root: pathlib.Path | None = None
 
 
 _VERIFIED_BIN_DIRS: list[pathlib.Path] = []
@@ -350,6 +351,7 @@ def validate_inputs(
             shutil.rmtree(candidate_binary.parent, ignore_errors=True)
             continue
         staged_binary = candidate_binary
+        used_staging_root = pathlib.Path(staging_root)
         break
     if staged_binary is None:
         fail(
@@ -371,7 +373,10 @@ def validate_inputs(
             fail(f"cannot create state directory: {STATE_DIR}")
         require_canonical_dir(STATE_DIR)
     return VerifiedBinary(
-        original=resolved_original, executable=staged_binary, digest=actual_digest
+        original=resolved_original,
+        executable=staged_binary,
+        digest=actual_digest,
+        staging_root=used_staging_root,
     )
 
 
@@ -727,19 +732,26 @@ def manifest_path(backup_dir: pathlib.Path) -> pathlib.Path:
 
 
 def rollback_command(
-    binary: pathlib.Path, digest: str, backup_dir: pathlib.Path
+    binary: pathlib.Path,
+    digest: str,
+    backup_dir: pathlib.Path,
+    staging_root: pathlib.Path | None = None,
 ) -> str:
-    return (
+    command = (
         f"AGYFLOW_BIN={shlex.quote(str(binary))} "
         f"AGYFLOW_BIN_SHA256={shlex.quote(digest)} "
-        + shlex.join(
-            [
-                str(REPO / "scripts/migrate_policy_v42.sh"),
-                "rollback",
-                "--backup",
-                str(backup_dir),
-            ]
-        )
+    )
+    if staging_root is not None:
+        # The apply needed a non-default staging root (for example a noexec
+        # /tmp on a login node), so the saved rollback must reuse it.
+        command += f"AGYFLOW_STAGING_DIR={shlex.quote(str(staging_root))} "
+    return command + shlex.join(
+        [
+            str(REPO / "scripts/migrate_policy_v42.sh"),
+            "rollback",
+            "--backup",
+            str(backup_dir),
+        ]
     )
 
 
@@ -761,6 +773,7 @@ def write_manifest(
     *,
     binary: pathlib.Path,
     digest: str,
+    staging_root: pathlib.Path | None,
     state: str,
     before: dict,
     before_files: dict[str, str],
@@ -795,7 +808,9 @@ def write_manifest(
             "binding": binding_state(target),
             "files": target_files,
         },
-        "rollback_command": rollback_command(binary, digest, backup_dir),
+        "rollback_command": rollback_command(
+            binary, digest, backup_dir, staging_root
+        ),
     }
     if state == "COMPLETE":
         data["after"] = {
@@ -937,6 +952,7 @@ def apply(confirm: bool) -> None:
             backup_dir,
             binary=verified.original,
             digest=verified.digest,
+            staging_root=verified.staging_root,
             state="IN_PROGRESS",
             before=before,
             before_files=before_files,
@@ -953,6 +969,7 @@ def apply(confirm: bool) -> None:
                 backup_dir,
                 binary=verified.original,
                 digest=verified.digest,
+                staging_root=verified.staging_root,
                 state="ABORTED",
                 before=before,
                 before_files=before_files,
@@ -995,6 +1012,7 @@ def apply(confirm: bool) -> None:
             backup_dir,
             binary=verified.original,
             digest=verified.digest,
+            staging_root=verified.staging_root,
             state="COMPLETE",
             before=before,
             before_files=before_files,
@@ -1008,7 +1026,7 @@ def apply(confirm: bool) -> None:
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
         print(
-            f"rollback        : {rollback_command(verified.original, verified.digest, backup_dir)}"
+            f"rollback        : {rollback_command(verified.original, verified.digest, backup_dir, verified.staging_root)}"
         )
     finally:
         release_lock()

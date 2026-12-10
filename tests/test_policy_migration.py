@@ -147,6 +147,22 @@ class PolicyBinaryBindingTests(unittest.TestCase):
         self.assertEqual(words[-2:], ["--backup", str(backup)])
         self.assertEqual(words[2], str(policy_migration.REPO / "scripts/migrate_policy_v42.sh"))
 
+    def test_rollback_command_records_a_custom_staging_root(self):
+        binary = self.root / "verified binary"
+        digest = "a" * 64
+        backup = self.root / "policy backup"
+        staging = self.root / "exec staging"
+
+        command = policy_migration.rollback_command(
+            binary, digest, backup, staging
+        )
+        words = shlex.split(command)
+
+        self.assertEqual(words[0], f"AGYFLOW_BIN={binary}")
+        self.assertEqual(words[1], f"AGYFLOW_BIN_SHA256={digest}")
+        self.assertEqual(words[2], f"AGYFLOW_STAGING_DIR={staging}")
+        self.assertEqual(words[-2:], ["--backup", str(backup)])
+
     def test_migration_requires_an_explicit_verified_binary(self):
         with mock.patch.object(policy_migration, "BIN", None):
             with self.assertRaises(SystemExit) as raised:
