@@ -309,7 +309,7 @@ PY
 )"
 export TMPDIR="$TEMP_ROOT"
 printf 'temporary_root=%s\n' "$TEMP_ROOT"
-SOURCE_STATUS="$("$GIT_BIN" status --porcelain --untracked-files=no)"
+SOURCE_STATUS="$("$GIT_BIN" -c core.fsmonitor=false status --porcelain --untracked-files=no)"
 printf '%s\n' "$SOURCE_STATUS"
 if [[ -n "$SOURCE_STATUS" ]]; then
     printf '%s\n' "Slurm verification requires no tracked checkout changes" >&2
@@ -927,30 +927,38 @@ if replacement:
         else:
             if not local_source_path.is_absolute():
                 local_source_path = source_origin / local_source_path
-            # Detect checkout membership lexically so an untracked checkout
-            # symlink cannot redirect the source before the snapshot mapping.
-            spelled_in_checkout = (
+            if (
                 local_source_path.is_absolute()
                 and local_source_path.is_relative_to(repository)
-            )
-            try:
-                resolved = local_source_path.resolve(strict=True)
-            except OSError as error:
-                raise SystemExit(
-                    f"configured local Cargo source is unavailable: {local_source_path}"
-                ) from error
-            if (
-                spelled_in_checkout
-                or resolved == repository
-                or repository in resolved.parents
             ):
+                # Spelled under the live checkout: map into the pinned
+                # snapshot without touching the live tree, because a sparse
+                # checkout may not have the directory materialized.
                 local_source_path = snapshot_mapped_source(
-                    local_source_path if spelled_in_checkout else resolved,
+                    local_source_path,
                     "configured local Cargo source is unavailable in the "
                     "pinned snapshot",
                 )
             else:
-                local_source_path = resolved
+                try:
+                    resolved = local_source_path.resolve(strict=True)
+                except OSError as error:
+                    raise SystemExit(
+                        f"configured local Cargo source is unavailable: {local_source_path}"
+                    ) from error
+                if (
+                    resolved == repository
+                    or repository in resolved.parents
+                ):
+                    # Resolved into the live checkout through host
+                    # indirection; only pinned snapshot bytes may satisfy it.
+                    local_source_path = snapshot_mapped_source(
+                        resolved,
+                        "configured local Cargo source is unavailable in the "
+                        "pinned snapshot",
+                    )
+                else:
+                    local_source_path = resolved
         if not local_source_path.is_dir():
             raise SystemExit("configured local Cargo source is not a directory")
         configured_local_source = (chain_key, local_source_path)

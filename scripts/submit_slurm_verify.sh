@@ -47,7 +47,7 @@ if [[ ! -x "$SBATCH_BIN" ]]; then
 fi
 export GIT_NO_REPLACE_OBJECTS=1
 
-SOURCE_STATUS="$("$GIT_BIN" status --porcelain --untracked-files=no)"
+SOURCE_STATUS="$("$GIT_BIN" -c core.fsmonitor=false status --porcelain --untracked-files=no)"
 if [[ -n "$SOURCE_STATUS" ]]; then
     printf '%s\n' "Slurm verification submission requires no tracked checkout changes; untracked files are excluded from the pinned archive" >&2
     exit 1
