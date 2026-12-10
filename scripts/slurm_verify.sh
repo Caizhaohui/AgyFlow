@@ -419,9 +419,53 @@ cleanup_private_resources() {
     exit "$status"
 }
 trap cleanup_private_resources EXIT
-"$GIT_BIN" archive --format=tar "$SOURCE_REVISION" | tar -xf - -C "$SOURCE_SNAPSHOT_DIR"
-printf 'source_snapshot=%s\n' "$SOURCE_SNAPSHOT_DIR"
 export AGYFLOW_SOURCE_SNAPSHOT_DIR="$SOURCE_SNAPSHOT_DIR"
+# Materialize the pinned tree from its blobs and modes. `git archive` would
+# honor export-ignore/export-subst rules and could omit tracked files.
+"$PYTHON_BIN" -I - <<'PY'
+import os
+import pathlib
+import subprocess
+
+snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
+repository = os.environ["AGYFLOW_REPO_ROOT"]
+revision = os.environ["AGYFLOW_SOURCE_REVISION"]
+git = os.environ["AGYFLOW_GIT_BIN"]
+tree = subprocess.run(
+    [git, "ls-tree", "-rz", "--full-tree", revision],
+    cwd=repository,
+    check=True,
+    stdout=subprocess.PIPE,
+).stdout
+for record in tree.split(b"\0"):
+    if not record:
+        continue
+    metadata, relative = record.split(b"\t", 1)
+    mode, kind, object_id = metadata.decode("ascii").split(" ")
+    if kind != "blob":
+        raise SystemExit(
+            f"unsupported non-blob tree entry: {os.fsdecode(relative)}"
+        )
+    if mode not in ("100644", "100755", "120000"):
+        raise SystemExit(
+            f"unsupported Git file mode {mode}: {os.fsdecode(relative)}"
+        )
+    target = snapshot / os.fsdecode(relative)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = subprocess.run(
+        [git, "cat-file", "blob", object_id],
+        cwd=repository,
+        check=True,
+        stdout=subprocess.PIPE,
+    ).stdout
+    if mode == "120000":
+        os.symlink(os.fsdecode(content), target)
+    else:
+        target.write_bytes(content)
+        target.chmod(0o755 if mode == "100755" else 0o644)
+print("source_snapshot_materialized=exact pinned Git tree blobs")
+PY
+printf 'source_snapshot=%s\n' "$SOURCE_SNAPSHOT_DIR"
 "$PYTHON_BIN" -I - <<'PY'
 import os
 import pathlib
@@ -555,17 +599,11 @@ done
 if [[ "$USES_RUSTUP_PROXY" == true ]]; then
     AGYFLOW_RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
     if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
-        # Prefer the pinned snapshot so live checkout toolchain files cannot
-        # steer selection; fall back to the checkout only when the snapshot
-        # declares no toolchain file (to honor a supported directory override).
-        if [[ -e "$SOURCE_SNAPSHOT_DIR/rust-toolchain" || \
-            -e "$SOURCE_SNAPSHOT_DIR/rust-toolchain.toml" ]]; then
-            RUSTUP_PROBE_DIR="$SOURCE_SNAPSHOT_DIR"
-        else
-            RUSTUP_PROBE_DIR="$REPO_ROOT"
-        fi
+        # Always probe the pinned snapshot: live checkout toolchain files must
+        # not influence selection. Directory overrides are supplied explicitly
+        # through RUSTUP_TOOLCHAIN at submission time.
         AGYFLOW_RUSTUP_SELECTION="$(
-            cd "$RUSTUP_PROBE_DIR"
+            cd "$SOURCE_SNAPSHOT_DIR"
             env -i \
                 "HOME=$CARGO_TEST_HOME_DIR" \
                 "PATH=$AGYFLOW_CARGO_PATH" \
