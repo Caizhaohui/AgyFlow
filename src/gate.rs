@@ -296,7 +296,7 @@ pub fn evaluate(
             for capability in &runtime_contract.missing_capabilities {
                 add(
                     &mut blockers,
-                    match capability {
+                    match *capability {
                         "project_status" => "RUNTIME_CONTRACT_PROJECT_STATUS_MISSING",
                         "ownership_status" => "RUNTIME_CONTRACT_OWNERSHIP_STATUS_MISSING",
                         "ownership_acquire" => "RUNTIME_CONTRACT_OWNERSHIP_ACQUIRE_MISSING",
