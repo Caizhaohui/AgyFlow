@@ -85,24 +85,57 @@ while IFS= read -r exported_function; do
     export -nf "$exported_function" 2>/dev/null || true
 done < <(compgen -A function)
 export AGYFLOW_SUBMIT_ORIGINAL_PATH="$SUBMIT_ORIGINAL_PATH"
-# Export an explicit allowlist: the batch shell must not inherit a caller loader
-# path. The saved path travels only as AGYFLOW_SUBMIT_ORIGINAL_LD_LIBRARY_PATH,
-# and the verifier re-validates it before use.
-EXPORTED_VARIABLES="AGYFLOW_SOURCE_REVISION,AGYFLOW_VERIFIER_SHA256"
-EXPORTED_VARIABLES+=",AGYFLOW_SUBMIT_ORIGINAL_PATH"
-EXPORTED_VARIABLES+=",AGYFLOW_SUBMIT_ORIGINAL_LD_LIBRARY_PATH"
-for optional_variable in HOME USER LOGNAME SHELL RUSTUP_HOME CARGO_HOME RUSTUP_TOOLCHAIN; do
-    if [[ -n "${!optional_variable:-}" ]]; then
-        EXPORTED_VARIABLES+=",$optional_variable"
+# Build an explicit clean submission environment: a variable list would imply
+# --get-user-env, so use --export=ALL from this sanitized environment instead.
+is_git_worktree() {
+    local result
+    if result="$(
+        LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            GIT_DISCOVERY_ACROSS_FILESYSTEM=1 GIT_OPTIONAL_LOCKS=0 \
+            "$GIT_BIN" -C "$1" rev-parse --is-inside-work-tree 2>&1
+    )"; then
+        return 0
+    fi
+    [[ "$result" != fatal:\ not\ a\ git\ repository* ]]
+}
+SANITIZED_LD_LIBRARY_PATH=""
+if [[ -n "$SUBMIT_ORIGINAL_LD_LIBRARY_PATH" ]]; then
+    while IFS= read -r library_dir; do
+        if [[ -z "$library_dir" || ! -d "$library_dir" ]]; then
+            continue
+        fi
+        canonical_library_dir="$(readlink -f -- "$library_dir")" || continue
+        if [[ -z "$canonical_library_dir" || ! -d "$canonical_library_dir" ]]; then
+            continue
+        fi
+        case "$canonical_library_dir" in
+            "$REPO_ROOT"|"$REPO_ROOT"/*) continue ;;
+        esac
+        if is_git_worktree "$canonical_library_dir"; then
+            continue
+        fi
+        SANITIZED_LD_LIBRARY_PATH="${SANITIZED_LD_LIBRARY_PATH:+$SANITIZED_LD_LIBRARY_PATH:}$canonical_library_dir"
+    done < <(printf '%s\n' "$SUBMIT_ORIGINAL_LD_LIBRARY_PATH" | tr ':' '\n')
+fi
+CLEAN_ENV=(env -i "PATH=/usr/bin:/bin" "LC_ALL=C")
+for passthrough_variable in \
+    HOME USER LOGNAME SHELL TMPDIR SLURM_CONF \
+    RUSTUP_HOME CARGO_HOME RUSTUP_TOOLCHAIN \
+    AGYFLOW_CARGO_REGISTRY_URL CARGO_REGISTRIES_CRATES_IO_PROTOCOL \
+    CARGO_BUILD_TARGET HTTP_PROXY http_proxy HTTPS_PROXY https_proxy \
+    ALL_PROXY all_proxy NO_PROXY no_proxy CARGO_HTTP_PROXY \
+    CARGO_HTTP_CAINFO SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE; do
+    if [[ -n "${!passthrough_variable:-}" ]]; then
+        CLEAN_ENV+=("$passthrough_variable=${!passthrough_variable}")
     fi
 done
-if [[ -n "$SUBMIT_ORIGINAL_LD_LIBRARY_PATH" ]]; then
-    AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
-    AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
-        env "LD_LIBRARY_PATH=$SUBMIT_ORIGINAL_LD_LIBRARY_PATH" \
-        "$SBATCH_BIN" --export="$EXPORTED_VARIABLES" --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
-else
-    AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
-    AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
-        "$SBATCH_BIN" --export="$EXPORTED_VARIABLES" --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
+if [[ -n "$SANITIZED_LD_LIBRARY_PATH" ]]; then
+    CLEAN_ENV+=("LD_LIBRARY_PATH=$SANITIZED_LD_LIBRARY_PATH")
 fi
+CLEAN_ENV+=(
+    "AGYFLOW_SOURCE_REVISION=$SOURCE_REVISION"
+    "AGYFLOW_VERIFIER_SHA256=$VERIFIER_SHA256"
+    "AGYFLOW_SUBMIT_ORIGINAL_PATH=$SUBMIT_ORIGINAL_PATH"
+    "AGYFLOW_SUBMIT_ORIGINAL_LD_LIBRARY_PATH=$SUBMIT_ORIGINAL_LD_LIBRARY_PATH"
+)
+"${CLEAN_ENV[@]}" "$SBATCH_BIN" --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
