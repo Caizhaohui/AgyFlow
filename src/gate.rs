@@ -252,6 +252,9 @@ pub fn evaluate(
             if conformance.runtime_root.as_ref() != policy.runtime.root.as_ref() {
                 add(&mut blockers, "RUNTIME_CONFORMANCE_ROOT_MISMATCH");
             }
+            if !conformance.issues.is_empty() {
+                add(&mut blockers, "RUNTIME_CONFORMANCE_ISSUES_REPORTED");
+            }
             match (
                 conformance.runtime_revision.as_deref(),
                 policy.runtime.release_revision.as_deref(),
@@ -260,16 +263,18 @@ pub fn evaluate(
                 (Some(_), Some(_)) => add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_MISMATCH"),
                 _ => add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE"),
             }
-            if policy
-                .runtime
-                .audited_code_revision
-                .as_deref()
-                .is_none_or(|revision| !revision_valid(revision))
-            {
-                add(
+            match (
+                conformance.audited_code_revision.as_deref(),
+                policy.runtime.audited_code_revision.as_deref(),
+            ) {
+                (Some(reported), Some(expected)) if reported == expected => {}
+                (Some(_), Some(_)) => {
+                    add(&mut blockers, "RUNTIME_CONFORMANCE_AUDIT_REVISION_MISMATCH")
+                }
+                _ => add(
                     &mut blockers,
                     "RUNTIME_CONFORMANCE_AUDIT_REVISION_UNAVAILABLE",
-                );
+                ),
             }
         }
         "DRIFT" => add(&mut blockers, "RUNTIME_CONFORMANCE_DRIFT"),
@@ -592,6 +597,14 @@ mod tests {
             (
                 MockRuntime::conformance_revision_mismatch(),
                 "RUNTIME_CONFORMANCE_REVISION_MISMATCH",
+            ),
+            (
+                MockRuntime::conformance_audit_revision_mismatch(),
+                "RUNTIME_CONFORMANCE_AUDIT_REVISION_MISMATCH",
+            ),
+            (
+                MockRuntime::conformance_issues_reported(),
+                "RUNTIME_CONFORMANCE_ISSUES_REPORTED",
             ),
             (
                 MockRuntime::conformance_root_mismatch(),

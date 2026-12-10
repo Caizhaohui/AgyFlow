@@ -78,7 +78,11 @@ fn verified_runtime(config: &Config, manifest: Option<&str>) -> Option<VerifiedR
     {
         return None;
     }
-    let root = fs::canonicalize(manifest.deployed_runtime_path).ok()?;
+    let configured_root = manifest.deployed_runtime_path.clone();
+    let root = fs::canonicalize(configured_root.clone()).ok()?;
+    if root != configured_root {
+        return None;
+    }
     if let Some(configured) = &config.runtime_dir
         && fs::canonicalize(configured).ok()? != root
     {

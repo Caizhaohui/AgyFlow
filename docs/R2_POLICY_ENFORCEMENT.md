@@ -41,24 +41,32 @@ agyflow contract --json
 `gate` 按顺序检查：
 
 1. 策略 `validation = PASS`、`version = 4.2`、指纹存在。
-2. Runtime 绑定为 `PASS`。
+2. Runtime 绑定为 `PASS`；binding 必须携带合法 release 和 audited revision。
 3. 项目元数据已初始化，Git revision 可用且为 40/64 位十六进制，并与当前 HEAD 一致。
 4. 请求角色在活动 `ROUTING.yaml` 的六个授权角色内。
-5. Runtime 项目状态为 `AVAILABLE`，`project_id` 与 AgyFlow 项目身份一致，`root` 与当前工作树一致。
-6. Controller 所有权为 `HELD`，项目匹配，worktree 匹配，Controller CLI 为 `agy`，fencing token 与 lease ID 非空，心跳不超过 180 秒。
+5. Runtime 项目状态为 `AVAILABLE`，`project_id`、`root` 和 `observed_revision` 与当前项目/请求 revision 一致。
+6. Controller 所有权为 `HELD`，项目匹配，worktree 匹配，Controller CLI 为 `agy`，fencing token 存在，lease ID 非空，心跳不超过 180 秒；只读响应不得传输可用 token。
 7. 会话为 `BOUND`，项目、worktree、revision、策略指纹均匹配，且 session 引用与 lease ID 非空。
 8. 所有权 session 引用与会话 session 引用一致，所有权 lease ID 与会话 lease ID 一致。
-9. Runtime 执行层 conformance 为 `CONFORMANT`，策略指纹匹配，runtime revision 非空。
+9. Runtime 执行层 conformance 为 `CONFORMANT`，策略指纹、`project_id`、部署 root、release revision、audited revision 全部一致，且 `issues` 为空。
+10. Controller 兼容性已协商且 Controller 为 `agy`。
+11. Runtime 契约已实现，协商版本为 v1，七个能力均不缺失。
 
 任一条件不满足即 `DENY`，退出码 2。阻断码是稳定的 ASCII 标识，便于 CI 和 Runtime 日志消费。完整映射见 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md)。门禁 JSON 不原样回显未知角色或非法 revision，并对已填充的 session 引用做 `[REDACTED]` 处理。
 
-`gate`、`start` 和 `resume` 是授权路径，拒绝 `--policy-dir`。候选包只能用 `policy`、`status`、`doctor` 和 `contract` 等诊断命令校验；诊断输出用 `source = OVERRIDE` 标明来源。生产授权始终读取全局权威目录。
+注意 JSON 形状差异：`policy --json` 中的 `runtime.compatibility` 是本地 binding 的扁平状态字符串；`gate --json` 中的 `runtime.compatibility` 是 adapter 协商结果对象。两者不能互相替代。`contract --json` 的顶层 `status` 是当前 Runtime 实现状态，不是契约规范版本。
 
-## 4. 当前真实环境结果
+`gate`、`start` 和 `resume` 是授权路径，拒绝 `--policy-dir`。候选包只能用 `policy`、`status`、`doctor` 和 `contract` 等诊断命令校验；诊断输出用 `source = OVERRIDE` 标明来源。生产授权始终读取全局权威目录。Registry 的内容完整性由四文件指纹承担：仓库 validator 只强制结构、引用模型和授权全集；即使所有结构检查通过，key 下换绑的不同 `model_id` 也会改变指纹。生产环境应独立 provision `expected_policy_fingerprint`，不能把未 pin 的策略 PASS 当作内容未变化的证明。
 
-全局策略已于 2026-12-08 迁移到 V4.2，活动指纹 `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`。`policy` 返回 `PASS`，`runtime.binding` 返回 `PASS`。迁移记录见 [R2-A 全局策略迁移](R2A_GLOBAL_POLICY_MIGRATION.md)。
+## 4. 真实环境结果
 
-真实 `gate` 结果：
+### 4.1 2026-12-08 历史 host 验证
+
+以下结果来自硬化学法前的 AgyFlow revision，仅作历史证据，不描述当前门禁输出。
+
+全局策略当时已迁移到 V4.2，活动指纹 `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`。当时 `policy` 返回 `PASS`，`runtime.binding` 返回 `PASS`。迁移记录见 [R2-A 全局策略迁移](R2A_GLOBAL_POLICY_MIGRATION.md)。
+
+当时真实 `gate` 结果：
 
 ```text
 decision = DENY
@@ -76,7 +84,11 @@ blockers = RUNTIME_PROJECT_UNVERIFIED
 - Runtime `routes.py` 仍使用 V4.0 路由，`registry/models.json` 仍是 2026-11-22 旧语义，`oma_runtime.py` 租约标签仍写 `glm-5.3`。conformance 未实现，因此不能报告 `CONFORMANT`。
 - 专用 Antigravity Agent 与权限链仍未验证。
 
-这些阻断是预期结果。策略文件统一不等于运行时授权。
+### 4.2 硬化学法后的预期
+
+仓库候选要求 `R2_ARCHITECT effort: high`，活动部署尚未迁移该 routing 字段。使用硬化学法校验活动包时，`policy` 会因角色映射冲突返回 `FAIL / 2`。这是预期的 fail-closed 迁移前状态。
+
+硬化学法下的真实 gate 还会额外保持 `RUNTIME_COMPATIBILITY_UNVERIFIED` 与 `RUNTIME_CONTRACT_UNIMPLEMENTED`；直到真实适配器协商全部能力并绑定部署身份，`ALLOW` 不可达。当前最新 Slurm 证据只覆盖隔离 fixture，见 [验证记录](VALIDATION_EVIDENCE.md)。
 
 ## 5. 契约与 Mock
 

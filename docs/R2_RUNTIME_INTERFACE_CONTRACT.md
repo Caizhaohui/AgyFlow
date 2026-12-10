@@ -91,7 +91,7 @@ oma-runtime contract conformance --project-id <id> --policy-fingerprint <fp> --j
 - `project_status` 不启动 Worker，不发起模型调用。
 - `ownership_status` 只读，不修改租约。
 - `session_verify` 只读，不创建绑定。
-- `conformance_report` 只读，不创建绑定，并必须绑定部署路径、release revision、audited revision 与策略指纹。
+- `conformance_report` 只读，不创建绑定，并必须绑定部署路径、release revision、audited revision 与策略指纹。`state = CONFORMANT` 时 `issues` 必须为空；非空 `issues` 必须被消费方视为阻断，不得只当作注记。
 - 只读 ownership 状态返回 `fencing_token_present`，不返回可用的 fencing token。
 - 所有权交接是原子的，并由 fencing token 约束。
 - 陈旧持有者必须被拒绝，不能隐式接管。
@@ -168,8 +168,9 @@ pub trait RuntimeAdapter {
 | 执行层策略指纹不匹配 | `RUNTIME_CONFORMANCE_POLICY_MISMATCH` |
 | 执行层项目不一致 | `RUNTIME_CONFORMANCE_PROJECT_MISMATCH` |
 | 执行层部署路径不一致 | `RUNTIME_CONFORMANCE_ROOT_MISMATCH` |
+| 执行层报告携带 issues | `RUNTIME_CONFORMANCE_ISSUES_REPORTED` |
 | 执行层 release revision 不匹配或不可用 | `RUNTIME_CONFORMANCE_REVISION_MISMATCH`、`RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE` |
-| 执行层 audit revision 不可用 | `RUNTIME_CONFORMANCE_AUDIT_REVISION_UNAVAILABLE` |
+| 执行层 audit revision 不匹配或不可用 | `RUNTIME_CONFORMANCE_AUDIT_REVISION_MISMATCH`、`RUNTIME_CONFORMANCE_AUDIT_REVISION_UNAVAILABLE` |
 | Controller 兼容性未协商/失败 | `RUNTIME_COMPATIBILITY_UNVERIFIED`、`RUNTIME_COMPATIBILITY_FAILED` |
 | Runtime 契约未实现/版本不匹配 | `RUNTIME_CONTRACT_UNIMPLEMENTED`、`RUNTIME_CONTRACT_VERSION_MISMATCH` |
 | Runtime 契约能力缺失 | `RUNTIME_CONTRACT_PROJECT_STATUS_MISSING` 等能力级阻断码 |

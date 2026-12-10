@@ -2018,6 +2018,11 @@ def digest(path):
 cargo_lock = pathlib.Path(
     os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"], "Cargo.lock"
 )
+host_triple = os.environ.get("AGYFLOW_HOST_TRIPLE", "")
+if not host_triple:
+    raise SystemExit("host triple is unavailable; refusing to publish manifest")
+if not cargo_lock.is_file():
+    raise SystemExit("pinned Cargo.lock is unavailable; refusing to publish manifest")
 manifest = {
     "schema": "agyflow-verified-artifact",
     "version": 1,
@@ -2026,9 +2031,9 @@ manifest = {
     "verification_id": os.environ["AGYFLOW_VERIFICATION_ID"],
     "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
     "verifier_script_sha256": os.environ["VERIFIER_SCRIPT_SHA256"],
-    "host_triple": os.environ["AGYFLOW_HOST_TRIPLE"],
+    "host_triple": host_triple,
     "python_interpreter": os.environ["AGYFLOW_PYTHON_BIN"],
-    "cargo_lock_sha256": digest(cargo_lock) if cargo_lock.is_file() else None,
+    "cargo_lock_sha256": digest(cargo_lock),
     "binary_relative_path": str(binary.relative_to(artifact_root)),
     "binary_sha256": digest(binary),
     "manifest_created_at_utc": datetime.datetime.now(

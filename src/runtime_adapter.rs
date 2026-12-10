@@ -48,6 +48,7 @@ pub struct ConformanceStatus {
     pub project_id: Option<String>,
     pub runtime_root: Option<PathBuf>,
     pub runtime_revision: Option<String>,
+    pub audited_code_revision: Option<String>,
     pub policy_fingerprint: Option<String>,
     pub issues: Vec<String>,
     pub reason: &'static str,
@@ -150,6 +151,7 @@ impl RuntimeAdapter for UnavailableRuntime {
             project_id: None,
             runtime_root: None,
             runtime_revision: None,
+            audited_code_revision: None,
             policy_fingerprint: None,
             issues: Vec::new(),
             reason: "RUNTIME_CONFORMANCE_CONTRACT_MISSING",
@@ -201,6 +203,8 @@ pub struct MockRuntime {
     conformance: &'static str,
     conformance_policy_mismatch: bool,
     conformance_revision_mismatch: bool,
+    conformance_audit_revision_mismatch: bool,
+    conformance_issues: bool,
     conformance_root_mismatch: bool,
     compatibility: &'static str,
     contract_implemented: bool,
@@ -227,6 +231,8 @@ impl MockRuntime {
             conformance: "CONFORMANT",
             conformance_policy_mismatch: false,
             conformance_revision_mismatch: false,
+            conformance_audit_revision_mismatch: false,
+            conformance_issues: false,
             conformance_root_mismatch: false,
             compatibility: "PASS",
             contract_implemented: true,
@@ -243,6 +249,20 @@ impl MockRuntime {
     pub fn conformance_revision_mismatch() -> Self {
         Self {
             conformance_revision_mismatch: true,
+            ..Self::available()
+        }
+    }
+
+    pub fn conformance_audit_revision_mismatch() -> Self {
+        Self {
+            conformance_audit_revision_mismatch: true,
+            ..Self::available()
+        }
+    }
+
+    pub fn conformance_issues_reported() -> Self {
+        Self {
+            conformance_issues: true,
             ..Self::available()
         }
     }
@@ -490,8 +510,13 @@ impl RuntimeAdapter for MockRuntime {
             } else {
                 "b".repeat(40)
             }),
+            audited_code_revision: Some(if self.conformance_audit_revision_mismatch {
+                "0".repeat(40)
+            } else {
+                "c".repeat(40)
+            }),
             policy_fingerprint: fingerprint,
-            issues: if self.conformance == "DRIFT" {
+            issues: if self.conformance == "DRIFT" || self.conformance_issues {
                 vec!["MOCK_ROUTE_DRIFT".to_owned()]
             } else {
                 Vec::new()

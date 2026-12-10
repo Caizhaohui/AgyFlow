@@ -41,7 +41,7 @@ AgyFlow rename 后，`plan`、`apply`、`rollback` 与 `verify` 都要求显式�
    - `-wal` 不存在或为 0 字节；
    - 查询成功，活动租约数为 0，非终态任务数为 0。
 5. `BINDING_INVALID`、`DB_MISSING`、`WAL_ACTIVE`、`DB_ERROR` 任一出现都阻断迁移。
-6. 进程检查直接扫描 `/proc/*/cmdline` 中的 `oma_runtime.py`，返回 `RUNNING`、`NOT_RUNNING` 或 `UNKNOWN`；只有 `NOT_RUNNING` 允许继续。
+6. 进程检查直接扫描 `/proc/*/cmdline` 中的 `oma_runtime.py`，返回 `RUNNING`、`NOT_RUNNING` 或 `UNKNOWN`；只有 `NOT_RUNNING` 允许继续。该扫描只覆盖迁移执行节点，且只能看见当前 UID 有权限读取 cmdline 的进程；跨节点或 `hidepid` 环境下的 `NOT_RUNNING` 不构成全主机静默证明。数据库租约、任务和 WAL 检查仍是主防线，OMA writer TOCTOU 仍为独立限制。
 
 `apply --confirm` 门禁：
 
