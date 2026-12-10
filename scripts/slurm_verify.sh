@@ -874,6 +874,7 @@ configured_url = None
 configured_local_source = None
 configured_protocol = None
 configured_source_name = None
+configured_build_target = None
 configured_sources = {}
 configured_registries = {}
 source_origins = {}
@@ -954,6 +955,9 @@ for config_path in config_paths:
                 for key in ("directory", "local-registry"):
                     if isinstance(source_config.get(key), str):
                         origins[key] = config_origin
+    build = config.get("build", {})
+    if isinstance(build, dict) and "target" in build:
+        configured_build_target = build["target"]
     registries = config.get("registries", {})
     if isinstance(registries, dict):
         for registry_name, registry_config in registries.items():
@@ -1101,11 +1105,19 @@ if replacement:
         if not local_source_path.is_dir():
             raise SystemExit("configured local Cargo source is not a directory")
         # Even an external source directory can hide checkout bytes behind a
-        # nested symlink, so scan the tree before handing it to Cargo.
+        # nested symlink, so scan the tree before handing it to Cargo. A
+        # directory link is rejected outright: this scan does not traverse it.
         for source_directory, source_directories, source_files in os.walk(
             local_source_path, followlinks=False
         ):
-            for name in [*source_directories, *source_files]:
+            for name in source_directories:
+                entry = pathlib.Path(source_directory) / name
+                if entry.is_symlink():
+                    raise SystemExit(
+                        "configured local Cargo source contains a directory "
+                        f"symlink: {entry}"
+                    )
+            for name in source_files:
                 entry = pathlib.Path(source_directory) / name
                 if not entry.is_symlink():
                     continue
@@ -1130,6 +1142,23 @@ protocol_override = os.environ.get("CARGO_REGISTRIES_CRATES_IO_PROTOCOL")
 effective_protocol = protocol_override or configured_protocol
 if effective_protocol not in (None, "git", "sparse"):
     raise SystemExit("crates.io protocol must be either 'git' or 'sparse'")
+
+def target_is_host_only(value):
+    if isinstance(value, str):
+        return value == "host-tuple"
+    if isinstance(value, list) and value:
+        return all(item == "host-tuple" for item in value)
+    return False
+
+if configured_build_target is not None and not target_is_host_only(
+    configured_build_target
+):
+    # The generated config keeps only registry settings, so a pinned
+    # non-host target would silently build the host instead.
+    raise SystemExit(
+        "pinned Cargo configuration selects a non-host build target, which "
+        "the verifier does not exercise"
+    )
 
 def registry_protocol(url):
     if url.startswith("sparse+"):

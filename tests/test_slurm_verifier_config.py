@@ -324,6 +324,39 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             "resolves inside the live checkout", raised.exception.stderr
         )
 
+    def test_non_host_build_target_is_rejected(self):
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(
+                snapshot_config=(
+                    '[build]\ntarget = "aarch64-unknown-linux-gnu"\n'
+                ),
+            )
+        self.assertIn("non-host build target", raised.exception.stderr)
+
+    def test_host_tuple_build_target_is_accepted(self):
+        output, _, _ = self.generate_config(
+            snapshot_config='[build]\ntarget = "host-tuple"\n'
+        )
+        self.assertEqual(output[0], "crates.io default")
+
+    def test_external_vendor_directory_symlink_is_rejected(self):
+        def cargo_home_config(original_cargo_home, repository):
+            external = repository.parent / "external-vendor"
+            (external / "crate").mkdir(parents=True, exist_ok=True)
+            beyond = repository.parent / "beyond-vendor"
+            (beyond / "crate").mkdir(parents=True, exist_ok=True)
+            (external / "linkdir").symlink_to(
+                beyond, target_is_directory=True
+            )
+            return (
+                '[source.crates-io]\nreplace-with = "agyflow-home"\n\n'
+                '[source.agyflow-home]\ndirectory = "' + str(external) + '"\n'
+            )
+
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(cargo_home_config=cargo_home_config)
+        self.assertIn("directory symlink", raised.exception.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
