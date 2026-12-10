@@ -10,6 +10,10 @@ set -euo pipefail
 ORIGINAL_PATH="${AGYFLOW_SUBMIT_ORIGINAL_PATH:-${PATH:-/usr/bin:/bin}}"
 PATH=/usr/bin:/bin
 export PATH
+# Repository overrides must not redirect the verifier's Git discovery: all
+# Git calls operate on explicit -C/cwd paths against REPO_ROOT.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE \
+    GIT_CEILING_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES || true
 GIT_BIN=/usr/bin/git
 SHA256SUM_BIN=/usr/bin/sha256sum
 AWK_BIN=/usr/bin/awk
@@ -104,10 +108,18 @@ while IFS= read -r path_dir; do
         *) SAFE_HOST_PATH="${SAFE_HOST_PATH:+$SAFE_HOST_PATH:}$canonical_dir" ;;
     esac
 done < <(printf '%s\n' "$ORIGINAL_PATH" | tr ':' '\n')
-PATH="${SAFE_HOST_PATH:+$SAFE_HOST_PATH:}/usr/bin:/bin"
-export PATH
-
-if ! PYTHON_BIN="$(command -v python3)"; then
+# The filtered caller PATH is used only to discover the Python interpreter and
+# toolchain binaries; verifier setup utilities stay on the fixed system PATH
+# so unpinned checkout tools cannot execute before snapshot integrity passes.
+PYTHON_DISCOVERY_PATH="${SAFE_HOST_PATH:+$SAFE_HOST_PATH:}/usr/bin:/bin"
+PYTHON_BIN=""
+while IFS= read -r discovery_dir; do
+    if [[ -n "$discovery_dir" && -x "$discovery_dir/python3" ]]; then
+        PYTHON_BIN="$discovery_dir/python3"
+        break
+    fi
+done < <(printf '%s\n' "$PYTHON_DISCOVERY_PATH" | tr ':' '\n')
+if [[ -z "$PYTHON_BIN" ]]; then
     printf '%s\n' "Python 3.11+ is required for Slurm verification" >&2
     exit 1
 fi

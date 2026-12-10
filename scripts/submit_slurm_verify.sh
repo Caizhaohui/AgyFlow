@@ -9,6 +9,22 @@ if [[ -n "$SBATCH_BIN" && "$SBATCH_BIN" != /* ]]; then
 fi
 PATH=/usr/bin:/bin
 export PATH
+# Anchor relative caller PATH entries as well: the job runs with --chdir at
+# the repository root and would otherwise re-resolve them there.
+ANCHORED_PATH=""
+while IFS= read -r path_entry; do
+    if [[ -z "$path_entry" ]]; then
+        continue
+    fi
+    if [[ "$path_entry" != /* ]]; then
+        path_entry="$PWD/$path_entry"
+    fi
+    ANCHORED_PATH="${ANCHORED_PATH:+$ANCHORED_PATH:}$path_entry"
+done < <(printf '%s\n' "$SUBMIT_ORIGINAL_PATH" | tr ':' '\n')
+SUBMIT_ORIGINAL_PATH="${ANCHORED_PATH:-/usr/bin:/bin}"
+# Repository overrides must not redirect the wrapper's Git queries.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE \
+    GIT_CEILING_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES || true
 GIT_BIN=/usr/bin/git
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$("$GIT_BIN" -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"
