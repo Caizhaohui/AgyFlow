@@ -276,6 +276,30 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             "unavailable in the pinned snapshot", raised.exception.stderr
         )
 
+    def test_untracked_checkout_symlink_redirect_fails_closed(self):
+        def prepare(repository, snapshot):
+            external = snapshot.parent / "external-vendor"
+            (external / "crate").mkdir(parents=True)
+            (repository / "vendor").symlink_to(
+                external, target_is_directory=True
+            )
+
+        def cargo_home_config(original_cargo_home, repository):
+            vendor = repository / "vendor"
+            return (
+                '[source.crates-io]\nreplace-with = "agyflow-home"\n\n'
+                '[source.agyflow-home]\ndirectory = "' + str(vendor) + '"\n'
+            )
+
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(
+                cargo_home_config=cargo_home_config,
+                prepare=prepare,
+            )
+        self.assertIn(
+            "unavailable in the pinned snapshot", raised.exception.stderr
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
