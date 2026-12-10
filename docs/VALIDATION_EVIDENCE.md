@@ -21,8 +21,8 @@
 | qfree / vnode1 | 3505378 | 首次修正复验在 `cargo fmt --all --check` 发现新测试排版差异后退出 `1:0`；测试和构建未运行，随后由 commit `b83fd6f` 修复 |
 | qfree / vnode2 | 3505384 | 干净 revision `b83fd6f5b07b4974cedeaff98f479d132299ee22`，Slurm COMPLETED / 0:0；格式、Clippy、10 单元 + 19 CLI、release 和隔离 CLI smoke 全部 PASS |
 | qfree / vnode1 | 3505395 | 干净 revision `173ee0d081dab5bf4680d8db967e8fea1a8dc0ad`，Slurm COMPLETED / 0:0；最终隔离 fixture 修正后格式、Clippy、10 单元 + 19 CLI、release 与 launch-block smoke 全部 PASS |
-| qfree / vnode1 | 3507629 | 干净 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code 测试、release 与隔离 smoke 全部 PASS |
-| qfree / vnode2 | 3518435 | 干净 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code、release、exact pinned source snapshot 与隔离 smoke 全部 PASS；Python 测试 30 项同样通过 |
+| qfree / vnode2 | 3507629 | 干净 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code 测试、release 与隔离 smoke 全部 PASS |
+| qfree / vnode1 | 3518435 | 干净 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code、release、exact pinned source snapshot 与隔离 smoke 全部 PASS；Python 测试 30 项同样通过 |
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
