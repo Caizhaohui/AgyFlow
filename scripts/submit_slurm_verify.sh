@@ -3,6 +3,10 @@ set -euo pipefail
 
 SUBMIT_ORIGINAL_PATH="${PATH:-/usr/bin:/bin}"
 SBATCH_BIN="$(type -P sbatch || true)"
+if [[ -n "$SBATCH_BIN" && "$SBATCH_BIN" != /* ]]; then
+    # Anchor a relative PATH lookup to the caller directory before any cd.
+    SBATCH_BIN="$PWD/$SBATCH_BIN"
+fi
 PATH=/usr/bin:/bin
 export PATH
 GIT_BIN=/usr/bin/git

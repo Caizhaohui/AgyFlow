@@ -1,5 +1,6 @@
 import os
 import pathlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -21,37 +22,89 @@ def registry_configuration_program():
     return source[heredoc_start:heredoc_end]
 
 
+def trusted_parent(parent, uid):
+    for directory in (parent, *parent.parents):
+        try:
+            metadata = directory.lstat()
+        except OSError:
+            return False
+        mode = metadata.st_mode
+        owned_private = metadata.st_uid in (0, uid) and mode & 0o022 == 0
+        root_sticky = (
+            metadata.st_uid == 0
+            and stat.S_ISDIR(mode)
+            and mode & 0o1002 == 0o1002
+        )
+        if not stat.S_ISDIR(mode) or not (owned_private or root_sticky):
+            return False
+        if directory == pathlib.Path("/"):
+            break
+    return True
+
+
+def has_git_marker(path):
+    return any(
+        os.path.lexists(directory / ".git")
+        for directory in (path, *path.parents)
+    )
+
+
+def inside_git_repository(directory):
+    result = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=directory,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if result.returncode == 0:
+        return True
+    return not result.stderr.startswith(b"fatal: not a git repository")
+
+
+def has_ancestor_cargo_config(parent):
+    return any(
+        os.path.lexists(directory / name)
+        for directory in (parent, *parent.parents)
+        for name in (".cargo/config", ".cargo/config.toml")
+    )
+
+
 def checked_scratch_root():
-    """Return a trusted scratch root whose ancestors carry no Cargo config.
+    """Return a trusted scratch root isolated from host projects and settings.
 
     The generator merges configuration from every ancestor of the fixture
     repository, so a host-level `.cargo/config` would change the expected
-    output and violate the isolated-fixture rule.
+    output, and a fixture inside a checkout or project directory would violate
+    the isolated-fixture rule. Apply the same canonical-path, ownership, Git,
+    and Cargo-config checks the verifier requires before creating anything.
     """
-    current_uid = os.geteuid()
+    uid = os.geteuid()
     for candidate in ("/tmp/opencode", "/tmp", "/var/tmp"):
-        root = pathlib.Path(candidate)
+        requested = pathlib.Path(os.path.abspath(candidate))
         try:
-            metadata = root.stat()
-        except OSError:
+            parent = requested.resolve(strict=True)
+        except (OSError, RuntimeError):
             continue
-        owned_private = (
-            metadata.st_uid in (0, current_uid) and metadata.st_mode & 0o022 == 0
-        )
-        root_sticky = (
-            metadata.st_uid == 0 and metadata.st_mode & 0o1002 == 0o1002
-        )
-        if not (owned_private or root_sticky):
+        if parent != requested or not parent.is_dir():
             continue
-        if any(
-            os.path.lexists(ancestor / name)
-            for ancestor in root.parents
-            for name in (".cargo/config", ".cargo/config.toml")
-        ):
+        if not trusted_parent(parent, uid):
             continue
-        return root
+        if has_git_marker(parent) or inside_git_repository(parent):
+            continue
+        if has_ancestor_cargo_config(parent):
+            continue
+        return parent
     raise unittest.SkipTest(
-        "no trusted scratch root without ancestor Cargo configuration"
+        "no trusted scratch root without host Cargo configuration"
     )
 
 

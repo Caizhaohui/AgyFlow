@@ -83,6 +83,16 @@ if ! PYTHON_BIN="$(command -v python3)"; then
     exit 1
 fi
 PYTHON_BIN="$("$PYTHON_BIN" -I -c 'import os, sys; print(os.path.realpath(sys.executable))')"
+case "$PYTHON_BIN" in
+    "$REPO_ROOT"|"$REPO_ROOT"/*)
+        printf '%s\n' "refusing a python3 interpreter inside the checkout: $PYTHON_BIN" >&2
+        exit 1
+        ;;
+esac
+if is_git_worktree "$(dirname -- "$PYTHON_BIN")"; then
+    printf '%s\n' "refusing a python3 interpreter inside a Git worktree: $PYTHON_BIN" >&2
+    exit 1
+fi
 export AGYFLOW_PYTHON_BIN="$PYTHON_BIN"
 "$PYTHON_BIN" -I - <<'PY'
 import sys
@@ -123,6 +133,21 @@ while IFS= read -r path_dir; do
         cargo cargo-clippy cargo-fmt rustup rustc rustdoc rustfmt clippy-driver \
         cc gcc c++ g++ clang clang++ ar ld; do
         if [[ -x "$canonical_dir/$tool" ]]; then
+            tool_target="$("$READLINK_BIN" -f -- "$canonical_dir/$tool")" || tool_target=""
+            if [[ -z "$tool_target" || ! -x "$tool_target" ]]; then
+                printf '%s\n' "rejecting PATH entry: $canonical_dir/$tool does not resolve to an executable" >&2
+                continue 2
+            fi
+            case "$tool_target" in
+                "$REPO_ROOT"|"$REPO_ROOT"/*)
+                    printf '%s\n' "rejecting PATH entry: $canonical_dir/$tool resolves inside the checkout at $tool_target" >&2
+                    continue 2
+                    ;;
+            esac
+            if is_git_worktree "$(dirname -- "$tool_target")"; then
+                printf '%s\n' "rejecting PATH entry: $canonical_dir/$tool resolves inside a Git worktree at $tool_target" >&2
+                continue 2
+            fi
             case ":$AGYFLOW_CARGO_PATH:" in
                 *":$canonical_dir:"*) ;;
                 *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$canonical_dir" ;;
