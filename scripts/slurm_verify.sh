@@ -571,6 +571,12 @@ PY
     for toolchain_tool in cargo rustc rustdoc; do
         toolchain_binary="$("$RUSTUP_BIN" which --toolchain "$AGYFLOW_RUSTUP_TOOLCHAIN" "$toolchain_tool" 2>/dev/null)" \
             || toolchain_binary=""
+        if [[ -n "$toolchain_binary" ]]; then
+            # Canonicalize before the location checks: a toolchain-side symlink
+            # may point into the checkout or a Git worktree.
+            toolchain_binary="$("$READLINK_BIN" -f -- "$toolchain_binary")" \
+                || toolchain_binary=""
+        fi
         if [[ -z "$toolchain_binary" || ! -x "$toolchain_binary" ]]; then
             printf '%s\n' "unable to resolve the selected toolchain binary: $toolchain_tool" >&2
             exit 1

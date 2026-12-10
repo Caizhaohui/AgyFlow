@@ -835,9 +835,15 @@ fn doctor_contains_probe_writes_and_reaps_its_process_group()
         "#!/bin/sh\ncase \"$1\" in\n --help) touch \"$HOME/probe-write\"; (sleep 1; touch \"${0%/*}/probe-descendant-was-alive\") & echo '--version models session run';;\n --version) printf 'opencode v2.4.4\\n';;\n *) exit 11;;\nesac\n",
     )?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
+    // Pin the other two CLIs to absent fixture paths so doctor cannot discover
+    // host-installed binaries in the fixed search directories.
+    let absent_agy = f.temp.path().join("absent-agy");
+    let absent_codex = f.temp.path().join("absent-codex");
     f.global(&format!(
-        "schema = 1\n[cli]\nopencode = {}\n",
-        quoted_path(&exe)?
+        "schema = 1\n[cli]\nagy = {}\nopencode = {}\ncodex = {}\n",
+        quoted_path(&absent_agy)?,
+        quoted_path(&exe)?,
+        quoted_path(&absent_codex)?
     ))?;
     let output = f.run(&["doctor", "--json"])?;
     let body: Value = serde_json::from_slice(&output.stdout)?;
