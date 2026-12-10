@@ -155,7 +155,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         })?;
         return Ok(0);
     }
-    if matches!(args.policy_dir, Some(_))
+    if args.policy_dir.is_some()
         && matches!(
             args.command,
             Some(Command::Gate { .. }) | Some(Command::Start { .. }) | Some(Command::Resume { .. })

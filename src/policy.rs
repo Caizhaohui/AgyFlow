@@ -128,7 +128,7 @@ impl Policy {
             }
             routing_valid = routing
                 .as_ref()
-                .is_some_and(|routing| contract.routing_valid(&routing));
+                .is_some_and(|routing| contract.routing_valid(routing));
             if !routing_valid {
                 reasons.push("Authoritative role mapping or fallback sequence conflicts with V4.2");
             }

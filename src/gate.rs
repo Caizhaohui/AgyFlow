@@ -296,7 +296,7 @@ pub fn evaluate(
             for capability in &runtime_contract.missing_capabilities {
                 add(
                     &mut blockers,
-                    match capability.as_ref() {
+                    match capability {
                         "project_status" => "RUNTIME_CONTRACT_PROJECT_STATUS_MISSING",
                         "ownership_status" => "RUNTIME_CONTRACT_OWNERSHIP_STATUS_MISSING",
                         "ownership_acquire" => "RUNTIME_CONTRACT_OWNERSHIP_ACQUIRE_MISSING",
@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(decision.decision, "ALLOW");
         assert!(decision.blockers.is_empty());
         assert_eq!(decision.role, "R3_PRIMARY_DEVELOPER");
-        assert_eq!(decision.runtime.ownership.fencing_token_present, true);
+        assert!(decision.runtime.ownership.fencing_token_present);
         assert_eq!(
             decision.runtime.ownership.session_ref.as_deref(),
             Some("[REDACTED]")
