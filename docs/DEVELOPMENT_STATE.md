@@ -12,9 +12,9 @@
 | Runtime conformance | UNVERIFIED | 部署声明的 revision 无法从本地部署目录验证；路由、Registry、租约标签与活动策略仍有已记录差异 |
 | R2-A 全局策略 | HOST_VALIDATED | V4.2 已激活；备份与隔离副本 rollback 证据见迁移报告 |
 | R2-B 门禁与契约 | CONTRACT_ONLY | `gate` 为 DENY；契约 v1 为 UNIMPLEMENTED；生产适配器不可用，Mock 仅用于测试 |
-| 当前代码提交 | `ea2b1ab97b9e1365a4fc966a114d8b489474390a` | rename、隔离 fixture、Slurm 私有 release artifact 与 `AGYFLOW_BIN` 绑定；见 [rename 报告](AGYFLOW_RENAME_MIGRATION_REPORT.md) |
-| 当前树验证 | PASS | Slurm job `3507629`，干净 revision `ea2b1ab`；Rust 1.89.0，11 单元 + 18 CLI + 2 exit-code 测试 |
-| 当前独立审查 | REVIEW_PENDING（最终只读复审中） | 最新 P2 文档指引已补充；最终文档 revision 的复审待完成 |
+| 当前代码提交 | `81b7d9731b7926604160500b58e7713d0f5ddd5b` | rename、隔离 fixture、pinned snapshot 物化与校验、job-specific release artifact 及 `AGYFLOW_BIN` 绑定；见 [rename 报告](AGYFLOW_RENAME_MIGRATION_REPORT.md) |
+| 当前树验证 | PASS | Slurm job `3518435`，干净 revision `81b7d97`；Rust 1.89.0，11 单元 + 18 CLI + 2 exit-code 测试，Python 30 项 |
+| 当前独立审查 | PASS（代码 revision） | 多轮只读复审的 P1/P2 已修复；最终代码 revision 由独立只读会话复审为 0 P1 / 0 P2；文档 revision 复审待完成 |
 | Production activation | NOT_AUTHORIZED | 不启动 Runtime、不派发模型、不更改生产插件或策略 |
 | 下一阶段 | R2 Runtime 接口实现 | 需单独授权 `allow_oma_patch` 或由 Runtime 维护方提供独立分支 |
 

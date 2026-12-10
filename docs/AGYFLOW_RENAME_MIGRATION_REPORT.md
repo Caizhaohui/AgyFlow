@@ -96,10 +96,8 @@ are fixed and the final review remains pending; see
 
 ## Final code validation
 
-Slurm job `3507629` 在干净 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a` 完成格式、Clippy、11 个单元、18 个 CLI 与 2 个 exit-code 测试、release 构建和隔离 smoke，状态 `COMPLETED / 0:0`。运行节点为 vnode1，Rust 1.89.0。mock policy validation 与 Runtime binding 为 PASS；gate 为 DENY，`start` / `resume` 仍为 BLOCKED、verified argv 为空，stub 未被 dry-run 执行。
+最终代码 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b` 由 Slurm 作业 `3518435` 完成格式、Clippy、11 个单元、18 个 CLI 与 2 个 exit-code 测试、release 构建、pinned snapshot 物化与完整性校验、以及隔离 smoke，状态 `COMPLETED / 0:0`；Python 侧 30 项测试同样通过。此前 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a` 由作业 `3507629` 验证，结论一致。
 
-release 构建使用 Cargo 解析出的 target root 下的 job-private 构建目录，作业退出时清理该目录。只有通过 smoke 的 binary 被保留在 job-specific 路径：
-`target/agyflow-verified-8965106479a44d7cadd924e3edf52f55/release/agyflow`。
-SHA-256 为 `cd7f51e74545cd42c45df4a75f069549f02864ad131050bcceb021d7967c7555`。日志输出的 `verified_binary_for_AGYFLOW_BIN` 指向该 artifact。后续任何单独授权的 policy migration 必须显式设置 `AGYFLOW_BIN` 为这一路径，不能依赖共享或可能过时的 `release/agyflow`。
+验证作业不再读取活动 checkout 的源码或 Cargo 配置：源快照直接由 pinned commit 的 blob 与 mode 物化（`source_snapshot_materialized=exact pinned Git tree blobs`），随后逐文件比对 Git tree（`source_snapshot_integrity=exact pinned Git tree`）。release 构建使用 job-private 构建目录，退出时清理；只有通过 smoke 的 binary 被保留在 `.agyflow-verified-artifacts/<job-specific>/release/agyflow`，作业 `3518435` 的 SHA-256 为 `50c90865c34039e636d36c2bfafcf0ebfa509a09e64b7e43ec808c7c7b5e3f6e`。日志输出的 `verified_binary_for_AGYFLOW_BIN` 指向该 artifact；后续任何单独授权的 policy migration 必须显式设置 `AGYFLOW_BIN` 与该作业的 `published_verified_sha256`，不能依赖共享或可能过时的 `release/agyflow`。
 
-该 revision 的只读 Codex 复审发现 Slurm verifier 未在安装/迁移说明中指出如何选用 job-specific artifact；`docs/INSTALLATION_AND_ROLLBACK.md` 现要求显式传入 `AGYFLOW_BIN`。最终文档复审待完成。原始 checkout 仍在 `2d3adc4bcd0263998c0fe1c2338bc892961c7a7a` 且未改动；没有执行 Git push。
+`docs/INSTALLATION_AND_ROLLBACK.md` 说明了 job-specific artifact 的选择方式、提交前须先 commit、以及如何向包装脚本传递 `--account` / `--qos` 等调度选项。原始 checkout 仍在 `2d3adc4bcd0263998c0fe1c2338bc892961c7a7a` 且未改动；没有执行 Git push。最终文档 revision 的只读复审因审查器额度耗尽尚未执行，代码 revision 已由独立只读会话复审为 PASS。
