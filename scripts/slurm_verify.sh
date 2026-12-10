@@ -55,6 +55,35 @@ is_git_worktree() {
     [[ "$result" != fatal:\ not\ a\ git\ repository* ]]
 }
 
+# A PATH directory is admitted only when every build tool it exposes resolves
+# to a real executable outside the checkout and outside any Git worktree.
+admits_tool_directory() {
+    local tool tool_target
+    for tool in \
+        cargo cargo-clippy cargo-fmt rustup rustc rustdoc rustfmt clippy-driver \
+        cc gcc c++ g++ clang clang++ ar ld; do
+        if [[ ! -x "$1/$tool" ]]; then
+            continue
+        fi
+        tool_target="$("$READLINK_BIN" -f -- "$1/$tool")" || tool_target=""
+        if [[ -z "$tool_target" || ! -x "$tool_target" ]]; then
+            printf '%s\n' "rejecting tool directory: $1/$tool does not resolve to an executable" >&2
+            return 1
+        fi
+        case "$tool_target" in
+            "$REPO_ROOT"|"$REPO_ROOT"/*)
+                printf '%s\n' "rejecting tool directory: $1/$tool resolves inside the checkout at $tool_target" >&2
+                return 1
+                ;;
+        esac
+        if is_git_worktree "$(dirname -- "$tool_target")"; then
+            printf '%s\n' "rejecting tool directory: $1/$tool resolves inside a Git worktree at $tool_target" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
 SAFE_HOST_PATH=""
 while IFS= read -r path_dir; do
     if [[ -z "$path_dir" || ! -d "$path_dir" ]]; then
@@ -129,32 +158,12 @@ while IFS= read -r path_dir; do
             continue
             ;;
     esac
-    for tool in \
-        cargo cargo-clippy cargo-fmt rustup rustc rustdoc rustfmt clippy-driver \
-        cc gcc c++ g++ clang clang++ ar ld; do
-        if [[ -x "$canonical_dir/$tool" ]]; then
-            tool_target="$("$READLINK_BIN" -f -- "$canonical_dir/$tool")" || tool_target=""
-            if [[ -z "$tool_target" || ! -x "$tool_target" ]]; then
-                printf '%s\n' "rejecting PATH entry: $canonical_dir/$tool does not resolve to an executable" >&2
-                continue 2
-            fi
-            case "$tool_target" in
-                "$REPO_ROOT"|"$REPO_ROOT"/*)
-                    printf '%s\n' "rejecting PATH entry: $canonical_dir/$tool resolves inside the checkout at $tool_target" >&2
-                    continue 2
-                    ;;
-            esac
-            if is_git_worktree "$(dirname -- "$tool_target")"; then
-                printf '%s\n' "rejecting PATH entry: $canonical_dir/$tool resolves inside a Git worktree at $tool_target" >&2
-                continue 2
-            fi
-            case ":$AGYFLOW_CARGO_PATH:" in
-                *":$canonical_dir:"*) ;;
-                *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$canonical_dir" ;;
-            esac
-            break
-        fi
-    done
+    if admits_tool_directory "$canonical_dir"; then
+        case ":$AGYFLOW_CARGO_PATH:" in
+            *":$canonical_dir:"*) ;;
+            *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$canonical_dir" ;;
+        esac
+    fi
 done <<EOF
 $(printf '%s\n' "$PATH" | tr ':' '\n')
 EOF
@@ -166,9 +175,15 @@ if [[ -n "$HOME_CARGO_BIN" && -d "$HOME_CARGO_BIN" ]]; then
     if [[ -n "$HOME_CARGO_BIN" ]] && is_git_worktree "$HOME_CARGO_BIN"; then
         HOME_CARGO_BIN=""
     fi
+    if [[ -n "$HOME_CARGO_BIN" ]] && ! admits_tool_directory "$HOME_CARGO_BIN"; then
+        HOME_CARGO_BIN=""
+    fi
 fi
 if [[ -n "$HOME_CARGO_BIN" ]]; then
-    AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME_CARGO_BIN"
+    case ":$AGYFLOW_CARGO_PATH:" in
+        *":$HOME_CARGO_BIN:"*) ;;
+        *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME_CARGO_BIN" ;;
+    esac
 fi
 AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
