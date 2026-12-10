@@ -544,32 +544,25 @@ done
 if [[ "$USES_RUSTUP_PROXY" == true ]]; then
     AGYFLOW_RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}"
     if [[ -z "$AGYFLOW_RUSTUP_TOOLCHAIN" ]]; then
-        # Directory overrides are keyed to the checkout, while repository
-        # toolchain files must come from the pinned snapshot.
+        # Prefer the pinned snapshot so live checkout toolchain files cannot
+        # steer selection; fall back to the checkout only when the snapshot
+        # declares no toolchain file (to honor a supported directory override).
+        if [[ -e "$SOURCE_SNAPSHOT_DIR/rust-toolchain" || \
+            -e "$SOURCE_SNAPSHOT_DIR/rust-toolchain.toml" ]]; then
+            RUSTUP_PROBE_DIR="$SOURCE_SNAPSHOT_DIR"
+        else
+            RUSTUP_PROBE_DIR="$REPO_ROOT"
+        fi
         AGYFLOW_RUSTUP_SELECTION="$(
-            cd "$REPO_ROOT"
+            cd "$RUSTUP_PROBE_DIR"
             env -i \
                 "HOME=$CARGO_TEST_HOME_DIR" \
                 "PATH=$AGYFLOW_CARGO_PATH" \
                 "RUSTUP_HOME=$RUSTUP_HOME" \
+                "${TOOLCHAIN_LIBRARY_ENV[@]}" \
                 "LC_ALL=C" \
                 "$RUSTUP_BIN" show active-toolchain
         )"
-        # A sparse checkout may not materialize the tracked toolchain file, so
-        # fall back to the pinned snapshot copy rather than the host default.
-        if [[ "$AGYFLOW_RUSTUP_SELECTION" != *"overridden by "* ]] && \
-            [[ -e "$SOURCE_SNAPSHOT_DIR/rust-toolchain" || \
-                -e "$SOURCE_SNAPSHOT_DIR/rust-toolchain.toml" ]]; then
-            AGYFLOW_RUSTUP_SELECTION="$(
-                cd "$SOURCE_SNAPSHOT_DIR"
-                env -i \
-                    "HOME=$CARGO_TEST_HOME_DIR" \
-                    "PATH=$AGYFLOW_CARGO_PATH" \
-                    "RUSTUP_HOME=$RUSTUP_HOME" \
-                    "LC_ALL=C" \
-                    "$RUSTUP_BIN" show active-toolchain
-            )"
-        fi
         AGYFLOW_RUSTUP_TOOLCHAIN="$(
             AGYFLOW_RUSTUP_SELECTION="$AGYFLOW_RUSTUP_SELECTION" \
             AGYFLOW_REPO_ROOT="$REPO_ROOT" \
@@ -643,8 +636,14 @@ PY
     # The shims passed the PATH checks; validate the toolchain binaries the
     # shims actually launch so a development-checkout toolchain fails closed.
     for toolchain_tool in cargo rustc rustdoc; do
-        toolchain_binary="$("$RUSTUP_BIN" which --toolchain "$AGYFLOW_RUSTUP_TOOLCHAIN" "$toolchain_tool" 2>/dev/null)" \
-            || toolchain_binary=""
+        toolchain_binary="$(
+            if [[ "${#TOOLCHAIN_LIBRARY_ENV[@]}" -gt 0 ]]; then
+                env "${TOOLCHAIN_LIBRARY_ENV[@]}" \
+                    "$RUSTUP_BIN" which --toolchain "$AGYFLOW_RUSTUP_TOOLCHAIN" "$toolchain_tool" 2>/dev/null
+            else
+                "$RUSTUP_BIN" which --toolchain "$AGYFLOW_RUSTUP_TOOLCHAIN" "$toolchain_tool" 2>/dev/null
+            fi
+        )" || toolchain_binary=""
         if [[ -n "$toolchain_binary" ]]; then
             # Canonicalize before the location checks: a toolchain-side symlink
             # may point into the checkout or a Git worktree.

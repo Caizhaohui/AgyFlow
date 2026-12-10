@@ -8,7 +8,7 @@ cargo install --path . --locked --root "$HOME/.local/agyflow"
 "$HOME/.local/agyflow/bin/agyflow" --version
 ```
 
-`scripts/slurm_verify.sh` 通过 `scripts/submit_slurm_verify.sh` 提交：包装脚本要求 tracked checkout 无改动（untracked 文件不进入 pinned archive），自动 pin 当前 revision，并从该 revision 提取 verifier 字节与其 SHA-256 一并交给 `sbatch`。不要直接 `sbatch scripts/slurm_verify.sh`；它需要包装脚本提供的 revision 与 verifier digest 环境变量。验证作业会依据 `cargo metadata` 使用当前有效的 Cargo target directory，在 job-private 目录构建并 smoke-test release binary。成功日志输出 `verified_binary_for_AGYFLOW_BIN=...`，指向保留的、job-specific 验证产物；该路径是验证 provenance 的权威二进制，不是共享 `release/agyflow` alias。任何单独授权的 policy-migration 命令都必须显式选择此日志中的路径，例如：
+`scripts/slurm_verify.sh` 通过 `scripts/submit_slurm_verify.sh` 提交：包装脚本自动 pin 当前 `HEAD`，并从该 revision 提取 verifier 字节与其 SHA-256 一并交给 `sbatch`。验证只覆盖**已提交**的内容：工作树中未提交的修改和 untracked 文件都不会进入 pinned archive，因此提交前须先 commit，并在作业日志中核对 `source_revision` 与预期 commit 一致。不要直接 `sbatch scripts/slurm_verify.sh`；它需要包装脚本提供的 revision 与 verifier digest 环境变量。验证作业始终在 job-private 的 Cargo target 目录中构建并 smoke-test release binary，不会把产物写入共享 target。成功日志输出 `verified_binary_for_AGYFLOW_BIN=...`，指向保留的、job-specific 验证产物；该路径是验证 provenance 的权威二进制，不是共享 `release/agyflow` alias。任何单独授权的 policy-migration 命令都必须显式选择此日志中的路径，例如：
 
 ```bash
 AGYFLOW_BIN="/absolute/path/from/verified_binary_for_AGYFLOW_BIN" \
