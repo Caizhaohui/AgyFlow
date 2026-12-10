@@ -446,6 +446,17 @@ for relative, (mode, object_id) in expected_files.items():
             raise SystemExit(
                 f"snapshot symlink differs from the Git blob: {os.fsdecode(relative)}"
             )
+        try:
+            resolved_link = path.resolve(strict=True)
+        except OSError as error:
+            raise SystemExit(
+                "snapshot symlink does not resolve inside the pinned tree: "
+                f"{os.fsdecode(relative)}"
+            ) from error
+        if resolved_link != snapshot and snapshot not in resolved_link.parents:
+            raise SystemExit(
+                f"snapshot symlink escapes the pinned tree: {os.fsdecode(relative)}"
+            )
     else:
         expected_executable = mode == "100755"
         actual_executable = bool(metadata.st_mode & 0o111)
@@ -1149,13 +1160,24 @@ CARGO_ENV_BASE=(
     "LC_ALL=C"
 )
 CARGO_ENV=("${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=true")
+# The online cache-miss retry is the only command that may carry approved
+# network settings; build and test environments stay isolated from them.
+ONLINE_FETCH_ENV=("${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false")
+for network_variable in \
+    HTTP_PROXY http_proxy HTTPS_PROXY https_proxy ALL_PROXY all_proxy \
+    NO_PROXY no_proxy CARGO_HTTP_PROXY CARGO_HTTP_CAINFO \
+    SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE; do
+    if [[ -n "${!network_variable:-}" ]]; then
+        ONLINE_FETCH_ENV+=("$network_variable=${!network_variable}")
+    fi
+done
 "${CARGO_ENV[@]}" rustc --version
 printf '%s\n' "cargo_cache_bootstrap=check locked dependencies offline first; network is used only on cache miss"
 if "${CARGO_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" fetch --locked --offline; then
     printf 'cargo_cache_bootstrap=warm cache satisfied the locked dependencies\n'
-elif "${CARGO_ENV_BASE[@]}" "CARGO_NET_OFFLINE=false" \
+elif "${ONLINE_FETCH_ENV[@]}" \
     cargo "${CARGO_CONFIG_ARGS[@]}" --config net.offline=false fetch --locked; then
-    printf 'cargo_cache_bootstrap=fetched locked dependencies\n'
+    printf 'cargo_cache_bootstrap=fetched locked dependencies with approved network settings\n'
 else
     printf '%s\n' "cargo fetch failed; validating the warm cache against the lockfile" >&2
     if ! "${CARGO_ENV[@]}" cargo "${CARGO_CONFIG_ARGS[@]}" tree \
