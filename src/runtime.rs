@@ -63,8 +63,7 @@ impl Runtime {
 }
 
 fn valid_revision(value: &str) -> bool {
-    matches!(value.len(), 40 | 64)
-        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn verified_runtime(config: &Config, manifest: Option<&str>) -> Option<VerifiedRuntime> {
@@ -91,10 +90,7 @@ fn verified_runtime(config: &Config, manifest: Option<&str>) -> Option<VerifiedR
         "src/oma/lease.py",
     ]
     .into_iter()
-    .all(|file| {
-        fs::symlink_metadata(root.join(file))
-            .is_ok_and(|metadata| metadata.is_file())
-    })
+    .all(|file| fs::symlink_metadata(root.join(file)).is_ok_and(|metadata| metadata.is_file()))
     .then_some(VerifiedRuntime {
         root,
         release_revision: manifest.release_revision,

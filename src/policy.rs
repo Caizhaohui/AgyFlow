@@ -194,19 +194,14 @@ impl Contract {
                 .is_some_and(|model| distinct.insert((&model.cli, &model.model_id)))
         });
         let authorized_keys = self.authorized_registry_keys();
-        let every_enabled_model_is_authorized = registry.models.iter().all(
-            |(key, model)| {
-                !model.enabled
-                    || (authorized_keys.contains(key.as_str())
-                        && safe_model_id(&model.model_id)
-                        && !model_is_excluded(registry, model)
-                        && (model.model_id != "deepseek/deepseek-flash"
-                            || matches!(
-                                key.as_str(),
-                                "opencode_deepseek_flash"
-                            )))
-            },
-        );
+        let every_enabled_model_is_authorized = registry.models.iter().all(|(key, model)| {
+            !model.enabled
+                || (authorized_keys.contains(key.as_str())
+                    && safe_model_id(&model.model_id)
+                    && !model_is_excluded(registry, model)
+                    && (model.model_id != "deepseek/deepseek-flash"
+                        || matches!(key.as_str(), "opencode_deepseek_flash")))
+        });
         let no_unauthorized_deepseek_is_enabled = registry.models.values().all(|model| {
             !model.enabled
                 || !model.model_id.starts_with("deepseek/")
@@ -296,9 +291,14 @@ impl Contract {
                 )
             })
             && routing.complexity_levels.len() == 4
-            && ["L2_ROUTINE_ENGINEERING", "L3_COMPLEX_ENGINEERING", "L4_SCIENTIFIC_REASONING", "L5_ARCHITECTURAL_ARBITRATION"]
-                .iter()
-                .all(|level| routing.complexity_levels.contains_key(*level))
+            && [
+                "L2_ROUTINE_ENGINEERING",
+                "L3_COMPLEX_ENGINEERING",
+                "L4_SCIENTIFIC_REASONING",
+                "L5_ARCHITECTURAL_ARBITRATION",
+            ]
+            .iter()
+            .all(|level| routing.complexity_levels.contains_key(*level))
     }
 }
 

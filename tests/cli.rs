@@ -360,9 +360,7 @@ fn rejects_unauthorized_route_shapes() -> Result<(), Box<dyn std::error::Error>>
 
     fs::write(
         f.policies.join("ROUTING.yaml"),
-        format!(
-            "{ROUTES}  DO_NOT_PRINT:\n    primary: codex_gpt_6_2_astra\n    effort: high\n"
-        ),
+        format!("{ROUTES}  DO_NOT_PRINT:\n    primary: codex_gpt_6_2_astra\n    effort: high\n"),
     )?;
     let (output, value) = f.policy()?;
     assert_eq!(output.status.code(), Some(2));
@@ -409,28 +407,30 @@ fn registry_effort_policy_version_and_independence_are_required()
     // not merely compatibility checks for models named by the routing contract.
     fs::write(
         &registry,
+        format!("{source}excluded_providers:\n  - provider: 'fixture/*-free'\n"),
+    )?;
+    let modified = source.replace("fixture/deepseek", "fixture/deepseek-free");
+    fs::write(
+        &registry,
+        format!("{modified}excluded_providers:\n  - provider: 'fixture/*-free'\n"),
+    )?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+
+    fs::write(&registry, &source)?;
+    fs::write(
+        &registry,
         format!(
-            "{source}excluded_providers:\n  - provider: 'fixture/*-free'\n"
+            "{source}  unauthorized_extra:\n    cli: agy\n    model_id: fixture/extra\n    default_effort: high\n    supported_efforts: [high]\n    enabled: true\n    fallback_eligible: false\n"
         ),
     )?;
-    let modified = source.replace(
-        "fixture/deepseek",
-        "fixture/deepseek-free",
-    );
-    fs::write(&registry, format!("{modified}excluded_providers:\n  - provider: 'fixture/*-free'\n"))?;
     assert_eq!(f.policy()?.0.status.code(), Some(2));
 
     fs::write(&registry, &source)?;
     fs::write(
         &registry,
-        format!("{source}  unauthorized_extra:\n    cli: agy\n    model_id: fixture/extra\n    default_effort: high\n    supported_efforts: [high]\n    enabled: true\n    fallback_eligible: false\n"),
-    )?;
-    assert_eq!(f.policy()?.0.status.code(), Some(2));
-
-    fs::write(&registry, &source)?;
-    fs::write(
-        &registry,
-        format!("{source}  unauthorized_deepseek:\n    cli: opencode\n    model_id: deepseek/deepseek-unauthorized\n    default_effort: none\n    supported_efforts: []\n    enabled: true\n    fallback_eligible: true\n"),
+        format!(
+            "{source}  unauthorized_deepseek:\n    cli: opencode\n    model_id: deepseek/deepseek-unauthorized\n    default_effort: none\n    supported_efforts: []\n    enabled: true\n    fallback_eligible: true\n"
+        ),
     )?;
     assert_eq!(f.policy()?.0.status.code(), Some(2));
 

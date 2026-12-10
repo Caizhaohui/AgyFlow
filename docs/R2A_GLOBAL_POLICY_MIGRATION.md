@@ -34,19 +34,19 @@ AgyFlow rename 后，`plan`、`apply`、`rollback` 与 `verify` 都要求显式�
 
 1. 活动目录、候选目录、状态目录、CLI 二进制均为绝对规范路径，目录不是符号链接。
 2. 候选包四文件与活动四文件均为普通文件，不是符号链接。
-3. `agy-collab policy --policy-dir <candidate> --json` 返回 `version = 4.2`、`validation = PASS`、64 位指纹。
+3. `agyflow policy --policy-dir <candidate> --json` 返回 `version = 4.2`、`validation = PASS`、64 位指纹。迁移 wrapper 不做 PATH 查找：默认只接受 `/usr/bin/python3` 或 `/usr/local/bin/python3`；其他环境必须显式设置绝对路径 `AGYFLOW_PYTHON`。
 4. Runtime 数据库只读查询使用 `mode=ro&immutable=1`，SQLite URI 由 `Path.as_uri()` 转义。只有以下条件全部满足才返回 `OK`：
    - binding 路径为绝对规范目录；
    - 数据库存在且不是符号链接；
    - `-wal` 不存在或为 0 字节；
    - 查询成功，活动租约数为 0，非终态任务数为 0。
 5. `BINDING_INVALID`、`DB_MISSING`、`WAL_ACTIVE`、`DB_ERROR` 任一出现都阻断迁移。
-6. `pgrep -f oma_runtime\.py` 返回 0 为 `RUNNING`，1 为 `NOT_RUNNING`，其它退出码为 `UNKNOWN`；只有 `NOT_RUNNING` 允许继续。
+6. 进程检查直接扫描 `/proc/*/cmdline` 中的 `oma_runtime.py`，返回 `RUNNING`、`NOT_RUNNING` 或 `UNKNOWN`；只有 `NOT_RUNNING` 允许继续。
 
 `apply --confirm` 门禁：
 
 1. 获取 `mkdir` 互斥锁 `~/.local/state/agy-collab/policy-migration.lock.d`；apply 与 rollback 共用同一把锁。锁已存在时 fail closed。
-2. 若存在 `policy-migration-recovery.json` 且状态为 `IN_PROGRESS`，拒绝继续并给出回滚命令。
+2. 若存在 `policy-migration-recovery.json` 且状态为 `IN_PROGRESS` 或 `ROLLBACK_IN_PROGRESS`，拒绝继续并给出回滚命令。
 3. 重新执行 `plan` 全部门禁。
 4. 使用 `mkdtemp` 创建独占备份与 staging 目录，权限 0700。
 5. 通过 `O_NOFOLLOW` 目录文件描述符复制现行四文件到备份，逐文件校验 SHA-256。
@@ -112,7 +112,9 @@ AgyFlow rename 后，`plan`、`apply`、`rollback` 与 `verify` 都要求显式�
 | 活动校验 | `PASS` |
 | 活动指纹 | `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2` |
 | Runtime 绑定 | `PASS` |
-| 当前候选指纹 | `12196272d529fe76d80ca0169493706747abede253f2ead7338bd8a2c7080ce0` |
+| 当前候选指纹 | repository candidate；含未部署的 `R2_ARCHITECT effort: high` 加固 |
+
+活动部署尚未迁移该新增 routing 字段。使用硬化学法校验时，活动包会在 `Authoritative role mapping...conflicts with V4.2` 上 `FAIL`。这是预期的 fail-closed 迁移前状态；不得未经授权直接更新活动策略。
 
 最终活动文件哈希：
 
@@ -174,13 +176,15 @@ AGYFLOW_BIN_SHA256="<published_verified_sha256>" \
 - `oma_runtime.py` 租约标签仍写 `glm-5.3`。
 - 两级 Developer fallback、项目级只读状态、原子所有权与会话绑定仍未实现。
 
-因此 `agy-collab gate --json` 在真实环境返回 `DENY`：
+因此硬化学法下的 `agyflow gate --json` 在真实环境返回 `DENY`。除以下 Runtime 契约阻断外，若活动策略尚未迁移显式 Architect effort，则还会有策略校验阻断：
 
 ```text
 RUNTIME_PROJECT_UNVERIFIED
 RUNTIME_OWNERSHIP_UNVERIFIED
 RUNTIME_SESSION_UNVERIFIED
 RUNTIME_CONFORMANCE_UNVERIFIED
+RUNTIME_COMPATIBILITY_UNVERIFIED
+RUNTIME_CONTRACT_UNIMPLEMENTED
 ```
 
 在 Runtime 按 [R2 Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md) 提供只读状态与原子交接，并完成执行层对齐之前，不得启动真实 Controller 或 Worker。策略文件统一不等于运行时授权。

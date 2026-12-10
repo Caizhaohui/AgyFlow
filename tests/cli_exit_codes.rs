@@ -26,8 +26,8 @@ fn help_and_version_output_fail_when_stdout_cannot_be_written()
 
 #[cfg(target_os = "linux")]
 #[test]
-fn json_parse_errors_fail_when_stdout_cannot_be_written()
--> Result<(), Box<dyn std::error::Error>> {
+fn json_parse_errors_fail_when_stdout_cannot_be_written() -> Result<(), Box<dyn std::error::Error>>
+{
     use std::{fs::OpenOptions, process::Stdio};
 
     let output = OpenOptions::new().write(true).open("/dev/full")?;

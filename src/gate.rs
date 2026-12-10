@@ -257,9 +257,7 @@ pub fn evaluate(
                 policy.runtime.release_revision.as_deref(),
             ) {
                 (Some(reported), Some(expected)) if reported == expected => {}
-                (Some(_), Some(_)) => {
-                    add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_MISMATCH")
-                }
+                (Some(_), Some(_)) => add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_MISMATCH"),
                 _ => add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE"),
             }
             if policy
@@ -268,7 +266,10 @@ pub fn evaluate(
                 .as_deref()
                 .is_none_or(|revision| !revision_valid(revision))
             {
-                add(&mut blockers, "RUNTIME_CONFORMANCE_AUDIT_REVISION_UNAVAILABLE");
+                add(
+                    &mut blockers,
+                    "RUNTIME_CONFORMANCE_AUDIT_REVISION_UNAVAILABLE",
+                );
             }
         }
         "DRIFT" => add(&mut blockers, "RUNTIME_CONFORMANCE_DRIFT"),

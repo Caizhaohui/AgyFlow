@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import pathlib
 import shlex
@@ -85,6 +86,40 @@ class MigrationProcessBoundaryTests(unittest.TestCase):
                     return temporary, root
                 temporary.cleanup()
         self.skipTest("no trusted scratch root without host Git configuration")
+
+    def test_recovery_markers_fail_closed_until_completed(self):
+        temporary, root = self.trusted_scratch()
+        with temporary:
+            state_dir = root / "state"
+            state_dir.mkdir()
+            recovery = state_dir / "recovery.json"
+            original_state = policy_migration.STATE_DIR
+            original_recovery = policy_migration.RECOVERY
+            policy_migration.STATE_DIR = state_dir
+            policy_migration.RECOVERY = recovery
+            try:
+                for state in ("IN_PROGRESS", "ROLLBACK_IN_PROGRESS"):
+                    recovery.write_text(
+                        json.dumps({"state": state, "backup_dir": "/safe/backup"}),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaises(SystemExit) as blocked:
+                        policy_migration.check_recovery()
+                    self.assertEqual(blocked.exception.code, 2)
+                    self.assertTrue(recovery.exists())
+
+                recovery.write_text(
+                    json.dumps({"state": "COMPLETE"}), encoding="utf-8"
+                )
+                policy_migration.check_recovery()
+                self.assertFalse(recovery.exists())
+
+                recovery.write_text("{broken", encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    policy_migration.check_recovery()
+            finally:
+                policy_migration.STATE_DIR = original_state
+                policy_migration.RECOVERY = original_recovery
 
     def test_runtime_process_reads_proc_without_path_tools(self):
         temporary, root = self.trusted_scratch()

@@ -23,6 +23,7 @@
 | qfree / vnode1 | 3505395 | 干净 revision `173ee0d081dab5bf4680d8db967e8fea1a8dc0ad`，Slurm COMPLETED / 0:0；最终隔离 fixture 修正后格式、Clippy、10 单元 + 19 CLI、release 与 launch-block smoke 全部 PASS |
 | qfree / vnode2 | 3507629 | 干净 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code 测试、release 与隔离 smoke 全部 PASS |
 | qfree / vnode1 | 3518435 | 干净 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code、release、exact pinned source snapshot 与隔离 smoke 全部 PASS；Python 测试 30 项同样通过 |
+| qfree / vnode1 | 3518581 | 干净 revision `1de17b26377b0baed2f40d39a78b7e54031395c4`；本地日志记录 pinned source integrity、31 项 Rust 与 30 项 Python 测试、release 与隔离 smoke PASS；binary SHA-256 `212531bf44cb4af052b2851e08a03eea7b674321a24fb2fcc766b42385584301`。该证据不代表独立审查或生产授权 |
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
@@ -37,6 +38,10 @@
 作业 `3518435` 验证干净 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b`，覆盖多轮只读复审修正后的验证器与迁移脚本。Rust 侧仍为 11 个 unit、18 个 `cli.rs` 与 2 个 exit-code 测试；Python 侧 30 项测试通过。日志记录 `source_snapshot_materialized=exact pinned Git tree blobs` 与 `source_snapshot_integrity=exact pinned Git tree`，即工作树只从 pinned commit 的 blob 与 mode 物化，并逐文件比对。验证产物保存在 `.agyflow-verified-artifacts/` 下的 job-specific 目录，SHA-256 为 `50c90865c34039e636d36c2bfafcf0ebfa509a09e64b7e43ec808c7c7b5e3f6e`。日志位于 `target/slurm-3518435.log`。
 
 `e28733a` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,856,392 字节，SHA-256 为 `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26`。该二进制与 `acafa4b`/`0f5707e`/`93634a1`/`371f1b2`/`43528d6`/`7f6cebd` 的构建产物相同，为第九轮审查修正后的构建产物。
+
+作业 `3518581` 验证精确 revision `1de17b26377b0baed2f40d39a78b7e54031395c4`。日志为 `target/slurm-3518581.log`，Rust 测试为 11 unit、18 `cli.rs` 与 2 exit-code，Python 为 30 项。发布二进制位于 `.agyflow-verified-artifacts/agyflow-verified-33e94715d7394a4cbf473a8e7b39ba09/release/agyflow`，SHA-256 为 `212531bf44cb4af052b2851e08a03eea7b674321a24fb2fcc766b42385584301`。该修订只有文档变化且未独立复审。
+
+自硬化学法起，后续通过完整验证的 artifact 会原子发布 `MANIFEST.json`，记录 source revision、verifier hash、job ID、host triple、Python interpreter、Cargo.lock hash、binary hash 和完成的阶段。此前 artifact 没有 manifest，其 provenance 只能由日志与外部记录重建。
 
 ## V4.2 候选包与全局迁移
 
