@@ -161,6 +161,16 @@ if [[ "$ORIGINAL_CARGO_HOME" != /* ]]; then
     ORIGINAL_CARGO_HOME="$REPO_ROOT/$ORIGINAL_CARGO_HOME"
 fi
 export AGYFLOW_ORIGINAL_CARGO_HOME="$ORIGINAL_CARGO_HOME"
+ORIGINAL_CARGO_HOME_CANONICAL="$("$READLINK_BIN" -f -- "$ORIGINAL_CARGO_HOME")" \
+    || ORIGINAL_CARGO_HOME_CANONICAL=""
+case "$ORIGINAL_CARGO_HOME_CANONICAL" in
+    "$REPO_ROOT"|"$REPO_ROOT"/*)
+        # Its config files would feed untracked checkout settings into the
+        # pinned build, so the verifier refuses rather than reading them.
+        printf '%s\n' "refusing a CARGO_HOME inside the checkout: $ORIGINAL_CARGO_HOME_CANONICAL" >&2
+        exit 1
+        ;;
+esac
 unset AGYFLOW_RUSTUP_TOOLCHAIN
 AGYFLOW_CARGO_PATH=""
 # The validated user toolchain keeps the highest precedence so a system Cargo
