@@ -115,6 +115,7 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
         snapshot_config=None,
         prepare=None,
         cargo_home_config=None,
+        cargo_home_symlink=None,
     ):
         scratch = checked_scratch_root()
         with tempfile.TemporaryDirectory(
@@ -136,6 +137,8 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
                 (original_cargo_home / "config.toml").write_text(
                     cargo_home_config(original_cargo_home, repository)
                 )
+            if cargo_home_symlink is not None:
+                cargo_home_symlink(original_cargo_home, repository)
             if snapshot_config is not None:
                 (snapshot / ".cargo").mkdir()
                 (snapshot / ".cargo/config.toml").write_text(snapshot_config)
@@ -298,6 +301,27 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             )
         self.assertIn(
             "unavailable in the pinned snapshot", raised.exception.stderr
+        )
+
+    def test_cargo_home_config_symlink_into_checkout_is_rejected(self):
+        def prepare(repository, snapshot):
+            (repository / "leak.toml").write_text(
+                '[source.crates-io]\nreplace-with = "x"\n\n'
+                '[source.x]\ndirectory = "/tmp"\n'
+            )
+
+        def cargo_home_symlink(original_cargo_home, repository):
+            (original_cargo_home / "config.toml").symlink_to(
+                repository / "leak.toml"
+            )
+
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(
+                cargo_home_symlink=cargo_home_symlink,
+                prepare=prepare,
+            )
+        self.assertIn(
+            "resolves inside the live checkout", raised.exception.stderr
         )
 
 

@@ -868,7 +868,20 @@ for checkout_directory, allow_config_symlinks in checkout_directories:
 for config_path in config_paths:
     config_origin = config_path.parent.parent
     try:
-        config = tomllib.loads(config_path.read_text())
+        resolved_config = config_path.resolve(strict=True)
+    except OSError as error:
+        raise SystemExit(
+            f"unable to resolve the Cargo configuration Cargo would use: {config_path}"
+        ) from error
+    if resolved_config == repository or repository in resolved_config.parents:
+        # Reading through a host symlink into the live checkout would let
+        # untracked settings steer a supposedly pinned build.
+        raise SystemExit(
+            "host Cargo configuration resolves inside the live checkout: "
+            f"{config_path} -> {resolved_config}"
+        )
+    try:
+        config = tomllib.loads(resolved_config.read_text())
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise SystemExit(
             f"unable to read the Cargo configuration Cargo would use: {config_path}"

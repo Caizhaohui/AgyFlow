@@ -73,6 +73,13 @@ trap cleanup_submit_script EXIT
 git show "$SOURCE_REVISION:scripts/slurm_verify.sh" > "$SUBMIT_SCRIPT"
 chmod 700 "$SUBMIT_SCRIPT"
 VERIFIER_SHA256="$(sha256sum "$SUBMIT_SCRIPT" | awk '{print $1}')"
+# --export=ALL propagates the caller environment, so strip shell startup hooks
+# and exported functions here: the job's Bash would otherwise source them
+# before the verifier checks its pinned bytes or resets PATH.
+unset BASH_ENV ENV CDPATH GLOBIGNORE 2>/dev/null || true
+while IFS= read -r exported_function; do
+    export -nf "$exported_function" 2>/dev/null || true
+done < <(compgen -A function)
 export AGYFLOW_SUBMIT_ORIGINAL_PATH="$SUBMIT_ORIGINAL_PATH"
 AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
 AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
