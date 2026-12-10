@@ -54,7 +54,10 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES || true
 GIT_BIN=/usr/bin/git
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_ROOT="$("$GIT_BIN" -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"
+REPO_ROOT="$(
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        "$GIT_BIN" -C "$SCRIPT_DIR/.." rev-parse --show-toplevel
+)"
 cd "$REPO_ROOT"
 REPO_ROOT="$(pwd -P)"
 if [[ -z "$SBATCH_BIN" ]]; then
@@ -77,7 +80,10 @@ export GIT_NO_REPLACE_OBJECTS=1
 # No working-tree status check: Git could run configured clean filters from the
 # live checkout before submission. The job builds only the pinned commit
 # archive and verifies it against the Git tree.
-SOURCE_REVISION="$("$GIT_BIN" rev-parse --verify HEAD)"
+SOURCE_REVISION="$(
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        "$GIT_BIN" rev-parse --verify HEAD
+)"
 TARGET_DIR="$REPO_ROOT/target"
 if [[ -L "$TARGET_DIR" || ( -e "$TARGET_DIR" && ! -d "$TARGET_DIR" ) ]]; then
     printf '%s\n' "refusing a symlink or non-directory Slurm log root: $TARGET_DIR" >&2
@@ -94,7 +100,8 @@ cleanup_submit_script() {
     rm -f -- "$SUBMIT_SCRIPT"
 }
 trap cleanup_submit_script EXIT
-git show "$SOURCE_REVISION:scripts/slurm_verify.sh" > "$SUBMIT_SCRIPT"
+GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    "$GIT_BIN" show "$SOURCE_REVISION:scripts/slurm_verify.sh" > "$SUBMIT_SCRIPT"
 chmod 700 "$SUBMIT_SCRIPT"
 VERIFIER_SHA256="$(sha256sum "$SUBMIT_SCRIPT" | awk '{print $1}')"
 # --export=ALL propagates the caller environment, so strip shell startup hooks

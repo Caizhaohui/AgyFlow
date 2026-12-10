@@ -243,7 +243,7 @@ while IFS= read -r path_dir; do
     if [[ -z "$path_dir" || ! -d "$path_dir" ]]; then
         continue
     fi
-    canonical_dir="$(readlink -f -- "$path_dir")" || canonical_dir=""
+    canonical_dir="$("$READLINK_BIN" -f -- "$path_dir")" || canonical_dir=""
     if [[ -z "$canonical_dir" || ! -d "$canonical_dir" ]]; then
         continue
     fi
@@ -264,7 +264,10 @@ AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
 RUSTUP_ENV=()
-CHECKOUT_REVISION="$("$GIT_BIN" rev-parse --verify HEAD)"
+CHECKOUT_REVISION="$(
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+        "$GIT_BIN" rev-parse --verify HEAD
+)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
     # The pinned commit and its archive are authoritative; a moved checkout
     # does not affect them, so record the difference and continue.
