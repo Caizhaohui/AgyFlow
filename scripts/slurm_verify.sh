@@ -519,6 +519,21 @@ if [[ "$USES_RUSTUP_PROXY" == true ]]; then
                 "LC_ALL=C" \
                 "$RUSTUP_BIN" show active-toolchain
         )"
+        # A sparse checkout may not materialize the tracked toolchain file, so
+        # fall back to the pinned snapshot copy rather than the host default.
+        if [[ "$AGYFLOW_RUSTUP_SELECTION" != *"overridden by "* ]] && \
+            [[ -e "$SOURCE_SNAPSHOT_DIR/rust-toolchain" || \
+                -e "$SOURCE_SNAPSHOT_DIR/rust-toolchain.toml" ]]; then
+            AGYFLOW_RUSTUP_SELECTION="$(
+                cd "$SOURCE_SNAPSHOT_DIR"
+                env -i \
+                    "HOME=$CARGO_TEST_HOME_DIR" \
+                    "PATH=$AGYFLOW_CARGO_PATH" \
+                    "RUSTUP_HOME=$RUSTUP_HOME" \
+                    "LC_ALL=C" \
+                    "$RUSTUP_BIN" show active-toolchain
+            )"
+        fi
         AGYFLOW_RUSTUP_TOOLCHAIN="$(
             AGYFLOW_RUSTUP_SELECTION="$AGYFLOW_RUSTUP_SELECTION" \
             AGYFLOW_REPO_ROOT="$REPO_ROOT" \
@@ -540,31 +555,44 @@ if reason and reason.startswith("overridden by "):
         source = source[1:-1]
     source_path = pathlib.Path(os.path.abspath(source))
     repository = pathlib.Path(os.environ["AGYFLOW_REPO_ROOT"]).resolve(strict=True)
-    try:
-        relative = source_path.relative_to(repository)
-    except ValueError:
-        relative = None
-    is_toolchain_file = relative is not None and relative.name in (
+    snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"]).resolve(strict=True)
+    is_toolchain_name = source_path.name in (
         "rust-toolchain",
         "rust-toolchain.toml",
     )
-    if is_toolchain_file:
-        pinned_file = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"]) / relative
+    if is_toolchain_name and (
+        source_path == snapshot or snapshot in source_path.parents
+    ):
+        # Selected from the pinned snapshot, whose bytes the integrity check
+        # already verified.
+        if not stat.S_ISREG(source_path.lstat().st_mode):
+            raise SystemExit("pinned toolchain file is not a regular file")
+    else:
         try:
-            source_metadata = source_path.lstat()
-            metadata = pinned_file.lstat()
-        except OSError as error:
-            raise SystemExit(
-                "checkout toolchain file is absent from the pinned snapshot"
-            ) from error
-        if (
-            not stat.S_ISREG(source_metadata.st_mode)
-            or not stat.S_ISREG(metadata.st_mode)
-            or pinned_file.read_bytes() != source_path.read_bytes()
-        ):
-            raise SystemExit(
-                "checkout toolchain file differs from the pinned snapshot"
-            )
+            relative = source_path.relative_to(repository)
+        except ValueError:
+            relative = None
+        is_toolchain_file = relative is not None and relative.name in (
+            "rust-toolchain",
+            "rust-toolchain.toml",
+        )
+        if is_toolchain_file:
+            pinned_file = snapshot / relative
+            try:
+                source_metadata = source_path.lstat()
+                metadata = pinned_file.lstat()
+            except OSError as error:
+                raise SystemExit(
+                    "checkout toolchain file is absent from the pinned snapshot"
+                ) from error
+            if (
+                not stat.S_ISREG(source_metadata.st_mode)
+                or not stat.S_ISREG(metadata.st_mode)
+                or pinned_file.read_bytes() != source_path.read_bytes()
+            ):
+                raise SystemExit(
+                    "checkout toolchain file differs from the pinned snapshot"
+                )
 print(toolchain)
 PY
         )"
@@ -1072,6 +1100,27 @@ if replacement:
                     local_source_path = resolved
         if not local_source_path.is_dir():
             raise SystemExit("configured local Cargo source is not a directory")
+        # Even an external source directory can hide checkout bytes behind a
+        # nested symlink, so scan the tree before handing it to Cargo.
+        for source_directory, source_directories, source_files in os.walk(
+            local_source_path, followlinks=False
+        ):
+            for name in [*source_directories, *source_files]:
+                entry = pathlib.Path(source_directory) / name
+                if not entry.is_symlink():
+                    continue
+                try:
+                    entry_target = entry.resolve(strict=True)
+                except OSError:
+                    continue
+                if (
+                    entry_target == repository
+                    or repository in entry_target.parents
+                ):
+                    raise SystemExit(
+                        "configured local Cargo source contains a link into "
+                        f"the live checkout: {entry}"
+                    )
         configured_local_source = (chain_key, local_source_path)
     else:
         configured_url = chain_value

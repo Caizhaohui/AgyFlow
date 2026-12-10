@@ -296,17 +296,23 @@ class PolicyBinaryBindingTests(unittest.TestCase):
             with mock.patch.object(policy_migration, "DIGEST_OVERRIDE", digest):
                 with mock.patch.object(policy_migration, "CONFIG_DIR", config_dir):
                     with mock.patch.object(policy_migration, "CANDIDATE", candidate_dir):
-                        with mock.patch.object(
-                            policy_migration, "trusted_staging_root", trusted_root
-                        ):
+                        with mock.patch.dict(os.environ):
+                            # Exercise the default search order regardless of a
+                            # developer's host-level staging override.
+                            os.environ.pop("AGYFLOW_STAGING_DIR", None)
                             with mock.patch.object(
-                                policy_migration.tempfile,
-                                "mkdtemp",
-                                side_effect=staging_mkdtemp,
+                                policy_migration,
+                                "trusted_staging_root",
+                                trusted_root,
                             ):
-                                verified = policy_migration.validate_inputs(
-                                    create_state=False
-                                )
+                                with mock.patch.object(
+                                    policy_migration.tempfile,
+                                    "mkdtemp",
+                                    side_effect=staging_mkdtemp,
+                                ):
+                                    verified = policy_migration.validate_inputs(
+                                        create_state=False
+                                    )
 
         self.addCleanup(policy_migration._cleanup_verified_bin_dirs)
         self.assertEqual(trusted_roots, ["/tmp/opencode", "/tmp"])
