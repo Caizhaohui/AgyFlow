@@ -24,6 +24,11 @@ while IFS= read -r path_entry; do
     ANCHORED_PATH="${ANCHORED_PATH:+$ANCHORED_PATH:}$path_entry"
 done < <(printf '%s\n' "$SUBMIT_ORIGINAL_PATH" | tr ':' '\n')
 SUBMIT_ORIGINAL_PATH="${ANCHORED_PATH:-/usr/bin:/bin}"
+# Keep the caller's loader path for the verifier's validated toolchain use, but
+# do not let the setup commands inherit it.
+SUBMIT_ORIGINAL_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+unset LD_LIBRARY_PATH
+export AGYFLOW_SUBMIT_ORIGINAL_LD_LIBRARY_PATH="$SUBMIT_ORIGINAL_LD_LIBRARY_PATH"
 # Repository overrides must not redirect the wrapper's Git queries.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
     GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES || true

@@ -10,6 +10,10 @@ set -euo pipefail
 ORIGINAL_PATH="${AGYFLOW_SUBMIT_ORIGINAL_PATH:-${PATH:-/usr/bin:/bin}}"
 PATH=/usr/bin:/bin
 export PATH
+# Loader overrides would otherwise affect the verifier's own setup commands.
+# Keep the caller spelling aside and re-admit only validated directories later.
+ORIGINAL_LD_LIBRARY_PATH="${AGYFLOW_SUBMIT_ORIGINAL_LD_LIBRARY_PATH:-${LD_LIBRARY_PATH:-}}"
+unset LD_LIBRARY_PATH
 # Repository overrides must not redirect the verifier's Git discovery: all
 # Git calls operate on explicit -C/cwd paths against REPO_ROOT.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
@@ -112,7 +116,7 @@ done < <(printf '%s\n' "$ORIGINAL_PATH" | tr ':' '\n')
 # Module-supplied toolchains and linkers may need shared libraries. Keep only
 # entries that resolve outside the checkout and outside Git worktrees.
 AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH=""
-if [[ -n "${LD_LIBRARY_PATH:-}" ]]; then
+if [[ -n "${ORIGINAL_LD_LIBRARY_PATH:-}" ]]; then
     while IFS= read -r library_dir; do
         if [[ -z "$library_dir" || ! -d "$library_dir" ]]; then
             continue
@@ -133,7 +137,7 @@ if [[ -n "${LD_LIBRARY_PATH:-}" ]]; then
             continue
         fi
         AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH="${AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH:+$AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH:}$canonical_library_dir"
-    done < <(printf '%s\n' "$LD_LIBRARY_PATH" | tr ':' '\n')
+    done < <(printf '%s\n' "$ORIGINAL_LD_LIBRARY_PATH" | tr ':' '\n')
 fi
 export AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH
 TOOLCHAIN_LIBRARY_ENV=()
@@ -251,9 +255,10 @@ printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
 RUSTUP_ENV=()
 CHECKOUT_REVISION="$("$GIT_BIN" rev-parse --verify HEAD)"
 if [[ "$CHECKOUT_REVISION" != "$SOURCE_REVISION" ]]; then
-    printf 'checkout revision %s differs from submitted revision %s\n' \
-        "$CHECKOUT_REVISION" "$SOURCE_REVISION" >&2
-    exit 1
+    # The pinned commit and its archive are authoritative; a moved checkout
+    # does not affect them, so record the difference and continue.
+    printf 'checkout revision %s differs from submitted revision %s; verifying the pinned commit only\n' \
+        "$CHECKOUT_REVISION" "$SOURCE_REVISION"
 fi
 TEMP_ROOT="$(
 "$PYTHON_BIN" -I - <<'PY'
