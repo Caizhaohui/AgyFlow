@@ -494,9 +494,6 @@ PY
 CARGO_TEST_HOME_DIR="$SOURCE_SNAPSHOT_DIR/.agyflow-test-home"
 mkdir -p -- "$CARGO_TEST_HOME_DIR"
 export CARGO_TEST_HOME_DIR
-AGYFLOW_HOST_TRIPLE="$(PATH="$AGYFLOW_CARGO_PATH" rustc -vV 2>/dev/null | "$AWK_BIN" '/^host: / {print $2}')" \
-    || AGYFLOW_HOST_TRIPLE=""
-export AGYFLOW_HOST_TRIPLE
 AGYFLOW_CARGO_BUILD_TARGET="${CARGO_BUILD_TARGET:-}"
 export AGYFLOW_CARGO_BUILD_TARGET
 RUSTUP_BIN="$(PATH="$AGYFLOW_CARGO_PATH" type -P rustup || true)"
@@ -668,6 +665,20 @@ else
     RUSTUP_ENV=()
     printf '%s\n' "rustup_toolchain=not-needed; selected cargo and rustc are standalone binaries"
 fi
+# Probe the host triple only after the selected toolchain was validated, and
+# from the pinned snapshot with the same toolchain environment as the build.
+AGYFLOW_HOST_TRIPLE="$(
+    cd "$SOURCE_SNAPSHOT_DIR"
+    env -i \
+        "HOME=$CARGO_TEST_HOME_DIR" \
+        "PATH=$AGYFLOW_CARGO_PATH" \
+        "RUSTUP_HOME=$RUSTUP_HOME" \
+        "${RUSTUP_ENV[@]}" \
+        "LC_ALL=C" \
+        rustc -vV 2>/dev/null | "$AWK_BIN" '/^host: / {print $2}'
+)" || AGYFLOW_HOST_TRIPLE=""
+export AGYFLOW_HOST_TRIPLE
+printf 'rustc_host_triple=%s\n' "${AGYFLOW_HOST_TRIPLE:-UNVERIFIED}"
 cd "$SOURCE_SNAPSHOT_DIR"
 PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CARGO_HOME_TO_CLEAN="$(mktemp -d "$TEMP_ROOT/agyflow-cargo-home.XXXXXX")"

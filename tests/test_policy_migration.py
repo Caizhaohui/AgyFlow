@@ -227,19 +227,24 @@ class PolicyBinaryBindingTests(unittest.TestCase):
             digest="a" * 64,
         )
         plan_inputs = []
+        fixture_lock = self.root / "policy-migration.lock.d"
 
         with mock.patch.object(
             policy_migration, "validate_inputs", return_value=verified
         ) as validate:
-            with mock.patch.object(policy_migration, "acquire_lock"):
-                with mock.patch.object(policy_migration, "check_recovery"):
-                    with mock.patch.object(
-                        policy_migration,
-                        "_plan_verified",
-                        side_effect=lambda item: plan_inputs.append(item) or False,
-                    ):
-                        with self.assertRaises(SystemExit) as raised:
-                            policy_migration.apply(confirm=True)
+            with mock.patch.object(policy_migration, "LOCK_DIR", fixture_lock):
+                with mock.patch.object(policy_migration, "acquire_lock"):
+                    with mock.patch.object(policy_migration, "release_lock"):
+                        with mock.patch.object(policy_migration, "check_recovery"):
+                            with mock.patch.object(
+                                policy_migration,
+                                "_plan_verified",
+                                side_effect=(
+                                    lambda item: plan_inputs.append(item) or False
+                                ),
+                            ):
+                                with self.assertRaises(SystemExit) as raised:
+                                    policy_migration.apply(confirm=True)
 
         self.assertEqual(raised.exception.code, 2)
         validate.assert_called_once_with()
