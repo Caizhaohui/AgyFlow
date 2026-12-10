@@ -23,8 +23,8 @@ while IFS= read -r path_entry; do
 done < <(printf '%s\n' "$SUBMIT_ORIGINAL_PATH" | tr ':' '\n')
 SUBMIT_ORIGINAL_PATH="${ANCHORED_PATH:-/usr/bin:/bin}"
 # Repository overrides must not redirect the wrapper's Git queries.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE \
-    GIT_CEILING_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES || true
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+    GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES || true
 GIT_BIN=/usr/bin/git
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$("$GIT_BIN" -C "$SCRIPT_DIR/.." rev-parse --show-toplevel)"

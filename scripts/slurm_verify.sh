@@ -12,8 +12,8 @@ PATH=/usr/bin:/bin
 export PATH
 # Repository overrides must not redirect the verifier's Git discovery: all
 # Git calls operate on explicit -C/cwd paths against REPO_ROOT.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_NAMESPACE \
-    GIT_CEILING_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES || true
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+    GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_ALTERNATE_OBJECT_DIRECTORIES || true
 GIT_BIN=/usr/bin/git
 SHA256SUM_BIN=/usr/bin/sha256sum
 AWK_BIN=/usr/bin/awk
@@ -114,39 +114,39 @@ done < <(printf '%s\n' "$ORIGINAL_PATH" | tr ':' '\n')
 # so unpinned checkout tools cannot execute before snapshot integrity passes.
 PYTHON_DISCOVERY_PATH="${SAFE_HOST_PATH:+$SAFE_HOST_PATH:}/usr/bin:/bin"
 PYTHON_BIN=""
+python_discovery_failure="Python 3.11+ is required for Slurm verification"
 while IFS= read -r discovery_dir; do
-    if [[ -n "$discovery_dir" && -x "$discovery_dir/python3" ]]; then
-        PYTHON_BIN="$discovery_dir/python3"
+    if [[ -z "$discovery_dir" || ! -x "$discovery_dir/python3" ]]; then
+        continue
+    fi
+    # Resolve and validate each interpreter with fixed host tools before the
+    # first execution; a PATH entry may symlink into an unpinned checkout.
+    candidate="$("$READLINK_BIN" -f -- "$discovery_dir/python3")" || candidate=""
+    if [[ -z "$candidate" || ! -x "$candidate" ]]; then
+        python_discovery_failure="python3 in $discovery_dir does not resolve to an executable"
+        continue
+    fi
+    case "$candidate" in
+        "$REPO_ROOT"|"$REPO_ROOT"/*)
+            python_discovery_failure="python3 in $discovery_dir resolves inside the checkout"
+            continue
+            ;;
+    esac
+    if is_git_worktree "$(dirname -- "$candidate")"; then
+        python_discovery_failure="python3 in $discovery_dir resolves inside a Git worktree"
+        continue
+    fi
+    if "$candidate" -I -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+        PYTHON_BIN="$candidate"
         break
     fi
+    python_discovery_failure="python3 at $candidate does not satisfy the Python 3.11+ requirement"
 done < <(printf '%s\n' "$PYTHON_DISCOVERY_PATH" | tr ':' '\n')
 if [[ -z "$PYTHON_BIN" ]]; then
-    printf '%s\n' "Python 3.11+ is required for Slurm verification" >&2
-    exit 1
-fi
-# Resolve and validate the interpreter with fixed host tools before the first
-# execution; a PATH entry may symlink into an unpinned checkout.
-PYTHON_BIN="$("$READLINK_BIN" -f -- "$PYTHON_BIN")" || PYTHON_BIN=""
-if [[ -z "$PYTHON_BIN" || ! -x "$PYTHON_BIN" ]]; then
-    printf '%s\n' "python3 does not resolve to an executable" >&2
-    exit 1
-fi
-case "$PYTHON_BIN" in
-    "$REPO_ROOT"|"$REPO_ROOT"/*)
-        printf '%s\n' "refusing a python3 interpreter inside the checkout: $PYTHON_BIN" >&2
-        exit 1
-        ;;
-esac
-if is_git_worktree "$(dirname -- "$PYTHON_BIN")"; then
-    printf '%s\n' "refusing a python3 interpreter inside a Git worktree: $PYTHON_BIN" >&2
+    printf '%s\n' "$python_discovery_failure" >&2
     exit 1
 fi
 export AGYFLOW_PYTHON_BIN="$PYTHON_BIN"
-"$PYTHON_BIN" -I - <<'PY'
-import sys
-if sys.version_info < (3, 11):
-    raise SystemExit("Slurm verification requires Python 3.11+ (tomllib)")
-PY
 printf 'python_interpreter=%s\n' "$PYTHON_BIN"
 
 hostname
@@ -870,7 +870,25 @@ if replacement:
         )
         local_source_path = pathlib.Path(chain_value)
         if not local_source_path.is_absolute():
-            local_source_path = source_origin / local_source_path
+            if source_origin == snapshot:
+                # A checkout-relative path follows the real checkout, not the
+                # temporary snapshot; mirrors inside the checkout must be
+                # tracked bytes present in the pinned archive.
+                local_source_path = repository / local_source_path
+                try:
+                    checkout_source = local_source_path.resolve(strict=True)
+                except OSError as error:
+                    raise SystemExit(
+                        "configured local Cargo source is unavailable"
+                    ) from error
+                try:
+                    local_source_path = snapshot / checkout_source.relative_to(
+                        repository
+                    )
+                except ValueError:
+                    local_source_path = checkout_source
+            else:
+                local_source_path = source_origin / local_source_path
         try:
             local_source_path = local_source_path.resolve(strict=True)
         except OSError as error:

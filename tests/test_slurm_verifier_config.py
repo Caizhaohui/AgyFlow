@@ -109,7 +109,7 @@ def checked_scratch_root():
 
 
 class SlurmVerifierCargoConfigTests(unittest.TestCase):
-    def generate_config(self, registry_url):
+    def generate_config(self, registry_url=None, snapshot_config=None, prepare=None):
         scratch = checked_scratch_root()
         with tempfile.TemporaryDirectory(
             prefix="agyflow-cargo-config-", dir=scratch
@@ -126,6 +126,11 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
                 snapshot,
             ):
                 directory.mkdir()
+            if snapshot_config is not None:
+                (snapshot / ".cargo").mkdir()
+                (snapshot / ".cargo/config.toml").write_text(snapshot_config)
+            if prepare is not None:
+                prepare(repository, snapshot)
             # Explicit child environment only: inherited host settings such as
             # CARGO_REGISTRIES_CRATES_IO_PROTOCOL must not reach the fixture.
             environment = {
@@ -135,8 +140,9 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
                 "PRIVATE_CARGO_HOME_TO_CLEAN": str(private_cargo_home),
                 "AGYFLOW_REPO_ROOT": str(repository),
                 "AGYFLOW_SOURCE_SNAPSHOT_DIR": str(snapshot),
-                "AGYFLOW_CARGO_REGISTRY_URL": registry_url,
             }
+            if registry_url is not None:
+                environment["AGYFLOW_CARGO_REGISTRY_URL"] = registry_url
             result = subprocess.run(
                 [sys.executable, "-I", "-c", registry_configuration_program()],
                 cwd=REPOSITORY,
@@ -148,10 +154,10 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             config = tomllib.loads(
                 (private_cargo_home / "config.toml").read_text()
             )
-            return result.stdout.splitlines(), config
+            return result.stdout.splitlines(), config, snapshot
 
     def test_shared_cache_configuration_disables_automatic_gc(self):
-        _, config = self.generate_config("https://mirror.example.org/index")
+        _, config, _ = self.generate_config("https://mirror.example.org/index")
         self.assertEqual(config["cache"]["auto-clean-frequency"], "never")
 
     def test_canonical_crates_io_override_uses_builtin_source(self):
@@ -160,12 +166,32 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             ("https://github.com/rust-lang/crates.io-index", "git"),
         ):
             with self.subTest(registry_url=registry_url):
-                output, config = self.generate_config(registry_url)
+                output, config, _ = self.generate_config(registry_url)
                 self.assertEqual(output[0], "crates.io default")
                 self.assertEqual(
                     config["registries"]["crates-io"]["protocol"], protocol
                 )
                 self.assertNotIn("source", config)
+
+    def test_snapshot_relative_local_source_maps_into_snapshot(self):
+        def prepare(repository, snapshot):
+            (repository / "vendor").mkdir()
+            (repository / "vendor/marker").write_text("x")
+            (snapshot / "vendor").mkdir()
+            (snapshot / "vendor/marker").write_text("x")
+
+        output, config, snapshot = self.generate_config(
+            snapshot_config=(
+                '[source.crates-io]\nreplace-with = "agyflow-local"\n\n'
+                '[source.agyflow-local]\ndirectory = "vendor"\n'
+            ),
+            prepare=prepare,
+        )
+        self.assertEqual(output[0], "local directory")
+        self.assertEqual(
+            config["source"]["agyflow-configured-local-source"]["directory"],
+            str(snapshot / "vendor"),
+        )
 
 
 if __name__ == "__main__":
