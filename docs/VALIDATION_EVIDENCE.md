@@ -24,6 +24,7 @@
 | qfree / vnode2 | 3507629 | 干净 revision `ea2b1ab97b9e1365a4fc966a114d8b489474390a`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code 测试、release 与隔离 smoke 全部 PASS |
 | qfree / vnode1 | 3518435 | 干净 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 2 exit-code、release、exact pinned source snapshot 与隔离 smoke 全部 PASS；Python 测试 30 项同样通过 |
 | qfree / vnode1 | 3518581 | 干净 revision `1de17b26377b0baed2f40d39a78b7e54031395c4`；本地日志记录 pinned source integrity、31 项 Rust 与 30 项 Python 测试、release 与隔离 smoke PASS；binary SHA-256 `212531bf44cb4af052b2851e08a03eea7b674321a24fb2fcc766b42385584301`。该证据不代表独立审查或生产授权 |
+| qfree / vnode1 | 3520271 | 干净 revision `13cb5db1a8293ffca02c32af66d91f53ef86bfaf`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 3 exit-code、34 项 Python、release、authoritative gate smoke、artifact manifest 与隔离 smoke 全部 PASS |
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
@@ -40,6 +41,8 @@
 `e28733a` 的发布二进制为 `target/release/agy-collab`，版本 0.1.0，大小 2,856,392 字节，SHA-256 为 `e26505188f4da506a98380a91f246d619263e3697f73a3f2c8840d31ab753d26`。该二进制与 `acafa4b`/`0f5707e`/`93634a1`/`371f1b2`/`43528d6`/`7f6cebd` 的构建产物相同，为第九轮审查修正后的构建产物。
 
 作业 `3518581` 验证精确 revision `1de17b26377b0baed2f40d39a78b7e54031395c4`。日志为 `target/slurm-3518581.log`，Rust 测试为 11 unit、18 `cli.rs` 与 2 exit-code，Python 为 30 项。发布二进制位于 `.agyflow-verified-artifacts/agyflow-verified-33e94715d7394a4cbf473a8e7b39ba09/release/agyflow`，SHA-256 为 `212531bf44cb4af052b2851e08a03eea7b674321a24fb2fcc766b42385584301`。该修订只有文档变化且未独立复审。
+
+作业 `3520271` 验证硬化学法 revision `13cb5db1a8293ffca02c32af66d91f53ef86bfaf`。Rust 测试为 11 unit、18 `cli.rs` 与 3 exit-code；Python 为 34 项。隔离 smoke 先确认授权命令拒绝 `--policy-dir`，再用 fixture 权威目录确认 gate 因六类 Runtime/契约阻断保持 `DENY`。发布二进制为 `.agyflow-verified-artifacts/agyflow-verified-12e0c173525e4ed897ca3453eef68c64/release/agyflow`，SHA-256 为 `fa13402fe450bc73e8ad2aa158351745533e6ea2fdba87c965faa4f00e311cb0`。同目录 `MANIFEST.json` 的 SHA-256 为 `c0d6c60ec8d904de8fbaa98055fe7a196c610e551cb6ac7f60ec5ae17ad2449e`，绑定 source revision、verifier hash、job ID、host triple、Python interpreter、Cargo.lock hash 和全部完成阶段。日志位于 `target/slurm-3520271.log`。
 
 自硬化学法起，后续通过完整验证的 artifact 会原子发布 `MANIFEST.json`，记录 source revision、verifier hash、job ID、host triple、Python interpreter、Cargo.lock hash、binary hash 和完成的阶段。此前 artifact 没有 manifest，其 provenance 只能由日志与外部记录重建。
 
