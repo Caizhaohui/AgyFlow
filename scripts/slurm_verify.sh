@@ -973,7 +973,8 @@ configured_url = None
 configured_local_source = None
 configured_protocol = None
 configured_source_name = None
-configured_build_targets = []
+scalar_build_target = None
+array_build_targets = []
 configured_sources = {}
 configured_registries = {}
 source_origins = {}
@@ -1056,9 +1057,13 @@ for config_path in config_paths:
                         origins[key] = config_origin
     build = config.get("build", {})
     if isinstance(build, dict) and "target" in build:
-        # Cargo merges array-valued configuration across files, so evaluate
-        # every layer's contribution rather than the last one.
-        configured_build_targets.append(build["target"])
+        target_value = build["target"]
+        if isinstance(target_value, str):
+            # Scalar settings override lower-precedence layers.
+            scalar_build_target = target_value
+        elif isinstance(target_value, list):
+            # Arrays are joined across layers, so keep every contribution.
+            array_build_targets.extend(target_value)
     registries = config.get("registries", {})
     if isinstance(registries, dict):
         for registry_name, registry_config in registries.items():
@@ -1264,8 +1269,10 @@ if environment_target:
             "CARGO_BUILD_TARGET selects a non-host build target, which the "
             "verifier does not exercise"
         )
-elif configured_build_targets and not all(
-    target_is_host_only(value) for value in configured_build_targets
+elif (scalar_build_target is not None and not target_is_host_only(
+    scalar_build_target
+)) or any(
+    not target_is_host_only(value) for value in array_build_targets
 ):
     # The generated config keeps only registry settings, so a pinned
     # non-host target would silently build the host instead.

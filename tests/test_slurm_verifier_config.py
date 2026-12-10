@@ -362,6 +362,17 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
         )
         self.assertEqual(output[0], "crates.io default")
 
+    def test_scalar_target_override_follows_cargo_precedence(self):
+        def cargo_home_config(original_cargo_home, repository):
+            return '[build]\ntarget = "aarch64-unknown-linux-gnu"\n'
+
+        output, _, _ = self.generate_config(
+            cargo_home_config=cargo_home_config,
+            snapshot_config='[build]\ntarget = "x86_64-unknown-linux-gnu"\n',
+            host_triple="x86_64-unknown-linux-gnu",
+        )
+        self.assertEqual(output[0], "crates.io default")
+
     def test_layered_target_arrays_are_all_evaluated(self):
         def cargo_home_config(original_cargo_home, repository):
             return '[build]\ntarget = ["aarch64-unknown-linux-gnu"]\n'
