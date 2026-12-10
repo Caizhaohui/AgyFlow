@@ -111,7 +111,13 @@ if ! PYTHON_BIN="$(command -v python3)"; then
     printf '%s\n' "Python 3.11+ is required for Slurm verification" >&2
     exit 1
 fi
-PYTHON_BIN="$("$PYTHON_BIN" -I -c 'import os, sys; print(os.path.realpath(sys.executable))')"
+# Resolve and validate the interpreter with fixed host tools before the first
+# execution; a PATH entry may symlink into an unpinned checkout.
+PYTHON_BIN="$("$READLINK_BIN" -f -- "$PYTHON_BIN")" || PYTHON_BIN=""
+if [[ -z "$PYTHON_BIN" || ! -x "$PYTHON_BIN" ]]; then
+    printf '%s\n' "python3 does not resolve to an executable" >&2
+    exit 1
+fi
 case "$PYTHON_BIN" in
     "$REPO_ROOT"|"$REPO_ROOT"/*)
         printf '%s\n' "refusing a python3 interpreter inside the checkout: $PYTHON_BIN" >&2
@@ -144,6 +150,23 @@ fi
 export AGYFLOW_ORIGINAL_CARGO_HOME="$ORIGINAL_CARGO_HOME"
 unset AGYFLOW_RUSTUP_TOOLCHAIN
 AGYFLOW_CARGO_PATH=""
+# The validated user toolchain keeps the highest precedence so a system Cargo
+# cannot shadow the rustup-managed toolchain the verifier previously used.
+HOME_CARGO_BIN="$("$READLINK_BIN" -f -- "$HOME/.cargo/bin" 2>/dev/null)" || HOME_CARGO_BIN=""
+if [[ -n "$HOME_CARGO_BIN" && -d "$HOME_CARGO_BIN" ]]; then
+    case "$HOME_CARGO_BIN" in
+        "$REPO_ROOT"|"$REPO_ROOT"/*) HOME_CARGO_BIN="" ;;
+    esac
+    if [[ -n "$HOME_CARGO_BIN" ]] && is_git_worktree "$HOME_CARGO_BIN"; then
+        HOME_CARGO_BIN=""
+    fi
+    if [[ -n "$HOME_CARGO_BIN" ]] && ! admits_tool_directory "$HOME_CARGO_BIN"; then
+        HOME_CARGO_BIN=""
+    fi
+fi
+if [[ -n "$HOME_CARGO_BIN" ]]; then
+    AGYFLOW_CARGO_PATH="$HOME_CARGO_BIN"
+fi
 while IFS= read -r path_dir; do
     if [[ -z "$path_dir" || ! -d "$path_dir" ]]; then
         continue
@@ -167,24 +190,6 @@ while IFS= read -r path_dir; do
 done <<EOF
 $(printf '%s\n' "$PATH" | tr ':' '\n')
 EOF
-HOME_CARGO_BIN="$("$READLINK_BIN" -f -- "$HOME/.cargo/bin" 2>/dev/null)" || HOME_CARGO_BIN=""
-if [[ -n "$HOME_CARGO_BIN" && -d "$HOME_CARGO_BIN" ]]; then
-    case "$HOME_CARGO_BIN" in
-        "$REPO_ROOT"|"$REPO_ROOT"/*) HOME_CARGO_BIN="" ;;
-    esac
-    if [[ -n "$HOME_CARGO_BIN" ]] && is_git_worktree "$HOME_CARGO_BIN"; then
-        HOME_CARGO_BIN=""
-    fi
-    if [[ -n "$HOME_CARGO_BIN" ]] && ! admits_tool_directory "$HOME_CARGO_BIN"; then
-        HOME_CARGO_BIN=""
-    fi
-fi
-if [[ -n "$HOME_CARGO_BIN" ]]; then
-    case ":$AGYFLOW_CARGO_PATH:" in
-        *":$HOME_CARGO_BIN:"*) ;;
-        *) AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}$HOME_CARGO_BIN" ;;
-    esac
-fi
 AGYFLOW_CARGO_PATH="${AGYFLOW_CARGO_PATH:+$AGYFLOW_CARGO_PATH:}/usr/bin:/bin"
 export AGYFLOW_CARGO_PATH
 printf 'isolated_cargo_path=%s\n' "$AGYFLOW_CARGO_PATH"
