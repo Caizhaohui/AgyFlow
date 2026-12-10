@@ -433,7 +433,7 @@ mod tests {
             decision.runtime.session.session_ref.as_deref(),
             Some("[REDACTED]")
         );
-        assert_eq!(decision.runtime.contract.status, "IMPLEMENTED");
+        assert_eq!(decision.runtime.contract.state, "IMPLEMENTED");
         assert_eq!(decision.runtime.contract.negotiated_version, Some(1));
         assert_eq!(decision.runtime.compatibility.state, "PASS");
         Ok(())

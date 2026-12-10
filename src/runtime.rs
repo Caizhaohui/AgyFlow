@@ -29,7 +29,7 @@ pub struct Runtime {
     pub blocked_reason: &'static str,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct VerifiedRuntime {
     root: PathBuf,
     release_revision: String,
