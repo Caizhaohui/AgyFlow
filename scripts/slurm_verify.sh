@@ -427,6 +427,19 @@ import os
 import pathlib
 import subprocess
 
+def precise_git_environment():
+    """Isolated Git environment for plumbing calls on the pinned tree."""
+    return {
+        "PATH": "/usr/bin:/bin",
+        "LC_ALL": "C",
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+    }
+
 snapshot = pathlib.Path(os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"])
 repository = os.environ["AGYFLOW_REPO_ROOT"]
 revision = os.environ["AGYFLOW_SOURCE_REVISION"]
@@ -434,6 +447,7 @@ git = os.environ["AGYFLOW_GIT_BIN"]
 tree = subprocess.run(
     [git, "ls-tree", "-rz", "--full-tree", revision],
     cwd=repository,
+    env=precise_git_environment(),
     check=True,
     stdout=subprocess.PIPE,
 ).stdout
@@ -455,6 +469,7 @@ for record in tree.split(b"\0"):
     content = subprocess.run(
         [git, "cat-file", "blob", object_id],
         cwd=repository,
+        env=precise_git_environment(),
         check=True,
         stdout=subprocess.PIPE,
     ).stdout
@@ -478,6 +493,16 @@ revision = os.environ["AGYFLOW_SOURCE_REVISION"]
 tree = subprocess.run(
     [os.environ["AGYFLOW_GIT_BIN"], "ls-tree", "-rz", "--full-tree", revision],
     cwd=repository,
+    env={
+        "PATH": "/usr/bin:/bin",
+        "LC_ALL": "C",
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM": "1",
+    },
     check=True,
     stdout=subprocess.PIPE,
 ).stdout
@@ -534,6 +559,7 @@ for relative, (mode, object_id) in expected_files.items():
     content = subprocess.run(
         [os.environ["AGYFLOW_GIT_BIN"], "cat-file", "blob", object_id],
         cwd=repository,
+        env=precise_git_environment(),
         check=True,
         stdout=subprocess.PIPE,
     ).stdout

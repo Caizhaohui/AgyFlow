@@ -115,6 +115,19 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def verified_environment() -> dict[str, str]:
+    """Minimal environment for running the Slurm-verified executable.
+
+    The digest binds file bytes only, so loader and interpreter overrides are
+    dropped rather than inherited from the operator's shell.
+    """
+    environment = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+    home = os.environ.get("HOME", "")
+    if os.path.isabs(home) and os.path.isdir(home):
+        environment["HOME"] = home
+    return environment
+
+
 def open_dir_nofollow(path: pathlib.Path) -> int:
     absolute = pathlib.Path(os.path.abspath(path))
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -342,6 +355,7 @@ def validate_inputs(
                 capture_output=True,
                 text=True,
                 check=False,
+                env=verified_environment(),
             )
         except OSError as error:
             staging_failure = f"cannot launch staged copy: {error}"
@@ -389,7 +403,13 @@ def run_policy(policy_dir: pathlib.Path | None, binary: pathlib.Path) -> dict:
     if policy_dir is not None:
         command += ["--policy-dir", str(policy_dir)]
     command.append("--json")
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=verified_environment(),
+    )
     if not result.stdout.strip():
         fail(f"policy command produced no JSON for {policy_dir or 'active policy'}")
     try:
@@ -1071,6 +1091,7 @@ def verify() -> None:
         capture_output=True,
         text=True,
         check=False,
+        env=verified_environment(),
     )
     if status.stdout.strip():
         try:
