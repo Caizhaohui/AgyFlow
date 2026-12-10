@@ -85,6 +85,15 @@ while IFS= read -r exported_function; do
     export -nf "$exported_function" 2>/dev/null || true
 done < <(compgen -A function)
 export AGYFLOW_SUBMIT_ORIGINAL_PATH="$SUBMIT_ORIGINAL_PATH"
-AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
-AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
-    "$SBATCH_BIN" --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
+# Give the Slurm client its own loader settings without exporting them as the
+# batch job's active environment (the verifier re-validates them).
+if [[ -n "$SUBMIT_ORIGINAL_LD_LIBRARY_PATH" ]]; then
+    AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
+    AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
+        env "LD_LIBRARY_PATH=$SUBMIT_ORIGINAL_LD_LIBRARY_PATH" \
+        "$SBATCH_BIN" --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
+else
+    AGYFLOW_SOURCE_REVISION="$SOURCE_REVISION" \
+    AGYFLOW_VERIFIER_SHA256="$VERIFIER_SHA256" \
+        "$SBATCH_BIN" --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
+fi

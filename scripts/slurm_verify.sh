@@ -172,7 +172,13 @@ while IFS= read -r discovery_dir; do
         python_discovery_failure="python3 in $discovery_dir resolves inside a Git worktree"
         continue
     fi
-    if "$candidate" -I -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+    if [[ "${#TOOLCHAIN_LIBRARY_ENV[@]}" -gt 0 ]]; then
+        if env "${TOOLCHAIN_LIBRARY_ENV[@]}" \
+            "$candidate" -I -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+            PYTHON_BIN="$candidate"
+            break
+        fi
+    elif "$candidate" -I -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
         PYTHON_BIN="$candidate"
         break
     fi
@@ -184,6 +190,11 @@ if [[ -z "$PYTHON_BIN" ]]; then
 fi
 export AGYFLOW_PYTHON_BIN="$PYTHON_BIN"
 printf 'python_interpreter=%s\n' "$PYTHON_BIN"
+# The selected interpreter may need the validated loader path; every later
+# Python and Rust command then inherits only those checked directories.
+if [[ -n "$AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH" ]]; then
+    export LD_LIBRARY_PATH="$AGYFLOW_TOOLCHAIN_LD_LIBRARY_PATH"
+fi
 
 hostname
 printf 'source_revision=%s\n' "$SOURCE_REVISION"
@@ -1449,6 +1460,7 @@ CARGO_BUILD_ENV=("${CARGO_ENV[@]}" "CARGO_TARGET_DIR=$PRIVATE_CHECK_TARGET_TO_CL
 env -i \
     "HOME=$CARGO_TEST_HOME_DIR" \
     "PATH=/usr/bin:/bin" \
+    "${TOOLCHAIN_LIBRARY_ENV[@]}" \
     "TMPDIR=$TEMP_ROOT" \
     "LC_ALL=C" \
     "$PYTHON_BIN" -I -m unittest discover \
