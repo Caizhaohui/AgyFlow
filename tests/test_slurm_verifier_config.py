@@ -21,9 +21,46 @@ def registry_configuration_program():
     return source[heredoc_start:heredoc_end]
 
 
+def checked_scratch_root():
+    """Return a trusted scratch root whose ancestors carry no Cargo config.
+
+    The generator merges configuration from every ancestor of the fixture
+    repository, so a host-level `.cargo/config` would change the expected
+    output and violate the isolated-fixture rule.
+    """
+    current_uid = os.geteuid()
+    for candidate in ("/tmp/opencode", "/tmp", "/var/tmp"):
+        root = pathlib.Path(candidate)
+        try:
+            metadata = root.stat()
+        except OSError:
+            continue
+        owned_private = (
+            metadata.st_uid in (0, current_uid) and metadata.st_mode & 0o022 == 0
+        )
+        root_sticky = (
+            metadata.st_uid == 0 and metadata.st_mode & 0o1002 == 0o1002
+        )
+        if not (owned_private or root_sticky):
+            continue
+        if any(
+            os.path.lexists(ancestor / name)
+            for ancestor in root.parents
+            for name in (".cargo/config", ".cargo/config.toml")
+        ):
+            continue
+        return root
+    raise unittest.SkipTest(
+        "no trusted scratch root without ancestor Cargo configuration"
+    )
+
+
 class SlurmVerifierCargoConfigTests(unittest.TestCase):
     def generate_config(self, registry_url):
-        with tempfile.TemporaryDirectory(prefix="agyflow-cargo-config-") as root:
+        scratch = checked_scratch_root()
+        with tempfile.TemporaryDirectory(
+            prefix="agyflow-cargo-config-", dir=scratch
+        ) as root:
             fixture = pathlib.Path(root)
             original_cargo_home = fixture / "original-cargo-home"
             private_cargo_home = fixture / "private-cargo-home"
@@ -36,8 +73,11 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
                 snapshot,
             ):
                 directory.mkdir()
+            # Explicit child environment only: inherited host settings such as
+            # CARGO_REGISTRIES_CRATES_IO_PROTOCOL must not reach the fixture.
             environment = {
-                **os.environ,
+                "PATH": "/usr/bin:/bin",
+                "LC_ALL": "C",
                 "AGYFLOW_ORIGINAL_CARGO_HOME": str(original_cargo_home),
                 "PRIVATE_CARGO_HOME_TO_CLEAN": str(private_cargo_home),
                 "AGYFLOW_REPO_ROOT": str(repository),
@@ -62,12 +102,17 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
         self.assertEqual(config["cache"]["auto-clean-frequency"], "never")
 
     def test_canonical_crates_io_override_uses_builtin_source(self):
-        output, config = self.generate_config(
-            "https://github.com/rust-lang/crates.io-index"
-        )
-        self.assertEqual(output[0], "crates.io default")
-        self.assertEqual(config["registries"]["crates-io"]["protocol"], "git")
-        self.assertNotIn("source", config)
+        for registry_url, protocol in (
+            ("https://index.crates.io/", "sparse"),
+            ("https://github.com/rust-lang/crates.io-index", "git"),
+        ):
+            with self.subTest(registry_url=registry_url):
+                output, config = self.generate_config(registry_url)
+                self.assertEqual(output[0], "crates.io default")
+                self.assertEqual(
+                    config["registries"]["crates-io"]["protocol"], protocol
+                )
+                self.assertNotIn("source", config)
 
 
 if __name__ == "__main__":

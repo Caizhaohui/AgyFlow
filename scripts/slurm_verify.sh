@@ -832,7 +832,14 @@ if effective_protocol not in (None, "git", "sparse"):
     raise SystemExit("crates.io protocol must be either 'git' or 'sparse'")
 
 def registry_protocol(url):
-    return "sparse" if url.startswith("sparse+") else "git"
+    if url.startswith("sparse+"):
+        return "sparse"
+    if is_default_crates_io(url):
+        # The built-in crates.io source serves index.crates.io over the sparse
+        # protocol and the GitHub mirror over the Git protocol.
+        parsed = urllib.parse.urlsplit(url.removeprefix("sparse+"))
+        return "sparse" if parsed.hostname.lower() == "index.crates.io" else "git"
+    return "git"
 
 override_url = os.environ.get("AGYFLOW_CARGO_REGISTRY_URL")
 if override_url:
