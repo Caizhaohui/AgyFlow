@@ -601,6 +601,33 @@ PY
             printf '%s\n' "refusing a toolchain binary inside a Git worktree: $toolchain_binary" >&2
             exit 1
         fi
+        if [[ "$toolchain_tool" == cargo ]]; then
+            TOOLCHAIN_BIN_DIR="$(dirname -- "$toolchain_binary")"
+        fi
+    done
+    # `cargo fmt` and `cargo clippy` run these binaries from the same toolchain
+    # bin directory, so they need the identical location checks.
+    for toolchain_tool in rustfmt cargo-clippy clippy-driver; do
+        toolchain_binary="$TOOLCHAIN_BIN_DIR/$toolchain_tool"
+        if [[ ! -e "$toolchain_binary" ]]; then
+            continue
+        fi
+        toolchain_binary="$("$READLINK_BIN" -f -- "$toolchain_binary")" \
+            || toolchain_binary=""
+        if [[ -z "$toolchain_binary" || ! -x "$toolchain_binary" ]]; then
+            printf '%s\n' "refusing an unusable toolchain binary: $toolchain_tool" >&2
+            exit 1
+        fi
+        case "$toolchain_binary" in
+            "$REPO_ROOT"|"$REPO_ROOT"/*)
+                printf '%s\n' "refusing a toolchain binary inside the checkout: $toolchain_binary" >&2
+                exit 1
+                ;;
+        esac
+        if is_git_worktree "$(dirname -- "$toolchain_binary")"; then
+            printf '%s\n' "refusing a toolchain binary inside a Git worktree: $toolchain_binary" >&2
+            exit 1
+        fi
     done
     printf '%s\n' "rustup_toolchain_binary_validation=cargo rustc rustdoc outside the checkout and Git worktrees"
 else

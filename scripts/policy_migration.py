@@ -308,8 +308,14 @@ def validate_inputs(
     staging_failure = "no staging root was usable"
     # Explicitly try the scratch roots the Slurm verifier approves, so a noexec
     # TMPDIR cannot block rollback while an executable root is available. Every
-    # root passes the same ownership, permission, and alias checks first.
-    staging_roots = ("/tmp/opencode", "/tmp", "/var/tmp")
+    # root passes the same ownership, permission, and alias checks first. An
+    # explicit directory lets a login node whose /tmp is noexec reuse the
+    # compute node's executable filesystem.
+    staging_roots: list[str] = []
+    explicit_staging_root = os.environ.get("AGYFLOW_STAGING_DIR")
+    if explicit_staging_root:
+        staging_roots.append(explicit_staging_root)
+    staging_roots.extend(("/tmp/opencode", "/tmp", "/var/tmp"))
     for staging_root in staging_roots:
         if not trusted_staging_root(pathlib.Path(staging_root)):
             staging_failure = f"staging root is not trusted: {staging_root}"
