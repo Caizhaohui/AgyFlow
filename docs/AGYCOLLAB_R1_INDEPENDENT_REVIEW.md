@@ -67,6 +67,6 @@ rename 完成后的验证器加固由逐轮只读复审驱动，全部发现均�
 | 12 | 独立只读会话（DeepSeek V4 Pro，`opencode run`，无写权限指令） | `dfca42e` 之前一代（`35f068d`） | `AMEND_REQUIRED`（2 × P2） | 已验证二进制执行环境清理（`LD_PRELOAD`/`LD_LIBRARY_PATH` 等）、快照物化与完整性校验 Git 调用的配置隔离 |
 | 13 | 同一独立只读会话 | `dfca42e` | `PASS`（0 P1、0 P2；3 × P3 一致性建议） | 确认上轮两项修复正确；P3 建议随后采纳并形成 `81b7d97` |
 
-修复后的代码 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b` 由 Slurm 作业 `3518435` 完成完整验证（Rust 11 单元 + 18 CLI + 2 exit-code，Python 30 项，`COMPLETED / 0:0`）。Codex 账户额度在最后一轮复审时耗尽，因此本文件下述文档 revision 尚待一次最终只读复审；代码本身已获得独立会话的 `PASS` 结论。
+修复后的代码 revision `81b7d9731b7926604160500b58e7713d0f5ddd5b` 由 Slurm 作业 `3518435` 完成完整验证（Rust 11 单元 + 18 CLI + 2 exit-code，Python 30 项，`COMPLETED / 0:0`）。独立只读会话的 `PASS` 结论（0 P1 / 0 P2）针对 revision `dfca42e`；其 3 项 P3 一致性建议随后采纳并形成 `81b7d97`，该修订未再单独复审，只做了 Slurm 验证。Codex 账户额度在后续复审时耗尽，因此文档 revision 也尚待一次最终只读复审。
 
 审查边界保持与历史记录一致：只读复审不运行生产 Runtime、不执行模型推理、不修改生产策略；其结论仅覆盖被审查的 revision 与所读 diff，不能替代 Runtime conformance 或生产授权。

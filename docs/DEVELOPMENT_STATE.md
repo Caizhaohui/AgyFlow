@@ -14,7 +14,7 @@
 | R2-B 门禁与契约 | CONTRACT_ONLY | `gate` 为 DENY；契约 v1 为 UNIMPLEMENTED；生产适配器不可用，Mock 仅用于测试 |
 | 当前代码提交 | `81b7d9731b7926604160500b58e7713d0f5ddd5b` | rename、隔离 fixture、pinned snapshot 物化与校验、job-specific release artifact 及 `AGYFLOW_BIN` 绑定；见 [rename 报告](AGYFLOW_RENAME_MIGRATION_REPORT.md) |
 | 当前树验证 | PASS | Slurm job `3518435`，干净 revision `81b7d97`；Rust 1.89.0，11 单元 + 18 CLI + 2 exit-code 测试，Python 30 项 |
-| 当前独立审查 | PASS（代码 revision） | 多轮只读复审的 P1/P2 已修复；最终代码 revision 由独立只读会话复审为 0 P1 / 0 P2；文档 revision 复审待完成 |
+| 当前独立审查 | PASS（代码 revision `dfca42e`；`81b7d97` 待复审） | 多轮只读复审的 P1/P2 已修复；独立只读会话对 `dfca42e` 给出 0 P1 / 0 P2，其 P3 一致性建议随后采纳并形成 `81b7d97`，该修订由 Slurm 作业 `3518435` 验证 |
 | Production activation | NOT_AUTHORIZED | 不启动 Runtime、不派发模型、不更改生产插件或策略 |
 | 下一阶段 | R2 Runtime 接口实现 | 需单独授权 `allow_oma_patch` 或由 Runtime 维护方提供独立分支 |
 
