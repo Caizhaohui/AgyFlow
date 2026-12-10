@@ -937,6 +937,13 @@ def apply(confirm: bool) -> None:
         )
         os.chmod(backup_dir, 0o700)
         before_files = backup_current(backup_dir)
+        # Retain a digest-verified copy beside the policy backup so the saved
+        # rollback no longer depends on a prunable build artifact.
+        retained_binary = backup_dir / "agyflow-verified-binary"
+        retained_bytes = verified.original.read_bytes()
+        if sha256_bytes(retained_bytes) != verified.digest:
+            fail("verified artifact changed while preparing the backup")
+        atomic_write(retained_binary, retained_bytes, 0o700)
         stage_dir = pathlib.Path(tempfile.mkdtemp(prefix="deploy-v42-", dir=STATE_DIR))
         os.chmod(stage_dir, 0o700)
         target_files = make_stage(stage_dir, before_version)
@@ -954,7 +961,7 @@ def apply(confirm: bool) -> None:
             fail("staged fingerprint is invalid")
         write_manifest(
             backup_dir,
-            binary=verified.original,
+            binary=retained_binary,
             digest=verified.digest,
             staging_root=verified.staging_root,
             state="IN_PROGRESS",
@@ -971,7 +978,7 @@ def apply(confirm: bool) -> None:
         if not quiet:
             write_manifest(
                 backup_dir,
-                binary=verified.original,
+                binary=retained_binary,
                 digest=verified.digest,
                 staging_root=verified.staging_root,
                 state="ABORTED",
@@ -1014,7 +1021,7 @@ def apply(confirm: bool) -> None:
             fail("post-migration verification failed; rollback attempted")
         write_manifest(
             backup_dir,
-            binary=verified.original,
+            binary=retained_binary,
             digest=verified.digest,
             staging_root=verified.staging_root,
             state="COMPLETE",
@@ -1030,7 +1037,7 @@ def apply(confirm: bool) -> None:
         print(f"manifest        : {manifest_path(backup_dir)}")
         print(f"fingerprint     : {state.get('fingerprint')}")
         print(
-            f"rollback        : {rollback_command(verified.original, verified.digest, backup_dir, verified.staging_root)}"
+            f"rollback        : {rollback_command(retained_binary, verified.digest, backup_dir, verified.staging_root)}"
         )
     finally:
         release_lock()

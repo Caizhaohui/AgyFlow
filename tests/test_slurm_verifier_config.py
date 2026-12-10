@@ -362,6 +362,17 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
         )
         self.assertEqual(output[0], "crates.io default")
 
+    def test_layered_target_arrays_are_all_evaluated(self):
+        def cargo_home_config(original_cargo_home, repository):
+            return '[build]\ntarget = ["aarch64-unknown-linux-gnu"]\n'
+
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(
+                cargo_home_config=cargo_home_config,
+                snapshot_config='[build]\ntarget = "host-tuple"\n',
+            )
+        self.assertIn("non-host build target", raised.exception.stderr)
+
     def test_environment_cross_target_is_rejected(self):
         with self.assertRaises(subprocess.CalledProcessError) as raised:
             self.generate_config(
