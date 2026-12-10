@@ -566,6 +566,27 @@ PY
     export AGYFLOW_RUSTUP_TOOLCHAIN
     RUSTUP_ENV=("RUSTUP_TOOLCHAIN=$AGYFLOW_RUSTUP_TOOLCHAIN")
     printf 'rustup_toolchain=%s\n' "$AGYFLOW_RUSTUP_TOOLCHAIN"
+    # The shims passed the PATH checks; validate the toolchain binaries the
+    # shims actually launch so a development-checkout toolchain fails closed.
+    for toolchain_tool in cargo rustc rustdoc; do
+        toolchain_binary="$("$RUSTUP_BIN" which --toolchain "$AGYFLOW_RUSTUP_TOOLCHAIN" "$toolchain_tool" 2>/dev/null)" \
+            || toolchain_binary=""
+        if [[ -z "$toolchain_binary" || ! -x "$toolchain_binary" ]]; then
+            printf '%s\n' "unable to resolve the selected toolchain binary: $toolchain_tool" >&2
+            exit 1
+        fi
+        case "$toolchain_binary" in
+            "$REPO_ROOT"|"$REPO_ROOT"/*)
+                printf '%s\n' "refusing a toolchain binary inside the checkout: $toolchain_binary" >&2
+                exit 1
+                ;;
+        esac
+        if is_git_worktree "$(dirname -- "$toolchain_binary")"; then
+            printf '%s\n' "refusing a toolchain binary inside a Git worktree: $toolchain_binary" >&2
+            exit 1
+        fi
+    done
+    printf '%s\n' "rustup_toolchain_binary_validation=cargo rustc rustdoc outside the checkout and Git worktrees"
 else
     unset AGYFLOW_RUSTUP_TOOLCHAIN
     RUSTUP_ENV=()
@@ -613,6 +634,28 @@ PRIVATE_CARGO_HOME_TO_CLEAN=""
 PRIVATE_CARGO_HOME_TO_CLEAN="$(mktemp -d "$TEMP_ROOT/agyflow-cargo-home.XXXXXX")"
 mkdir -p -- "$PRIVATE_CARGO_HOME_TO_CLEAN"
 SHARED_CARGO_CACHE_LOCKS=true
+cargo_home_canonical="$("$READLINK_BIN" -f -- "$ORIGINAL_CARGO_HOME")" || cargo_home_canonical=""
+case "$cargo_home_canonical" in
+    "$REPO_ROOT"|"$REPO_ROOT"/*)
+        # A Cargo home inside the checkout would feed live, untracked bytes
+        # into the pinned build.
+        SHARED_CARGO_CACHE_LOCKS=false
+        ;;
+esac
+if [[ "$SHARED_CARGO_CACHE_LOCKS" == true ]]; then
+    for cache in registry git; do
+        if [[ -d "$ORIGINAL_CARGO_HOME/$cache" ]]; then
+            cache_canonical="$("$READLINK_BIN" -f -- "$ORIGINAL_CARGO_HOME/$cache")" \
+                || cache_canonical=""
+            case "$cache_canonical" in
+                "$REPO_ROOT"|"$REPO_ROOT"/*)
+                    SHARED_CARGO_CACHE_LOCKS=false
+                    break
+                    ;;
+            esac
+        fi
+    done
+fi
 for lock in .package-cache .package-cache-mutate; do
     if [[ ! -f "$ORIGINAL_CARGO_HOME/$lock" || -L "$ORIGINAL_CARGO_HOME/$lock" ]]; then
         SHARED_CARGO_CACHE_LOCKS=false
@@ -643,6 +686,14 @@ else
         else
             cache_source="$cache_path"
         fi
+        cache_source_canonical="$("$READLINK_BIN" -f -- "$cache_source")" \
+            || cache_source_canonical=""
+        case "$cache_source_canonical" in
+            "$REPO_ROOT"|"$REPO_ROOT"/*)
+                printf '%s\n' "cargo_cache_bootstrap=checkout-local cache $cache excluded from the pinned build"
+                continue
+                ;;
+        esac
         mkdir -p -- "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache"
         cp -R --no-dereference --preserve=all \
             "$cache_source/." "$PRIVATE_CARGO_HOME_TO_CLEAN/$cache/"
