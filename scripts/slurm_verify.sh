@@ -494,6 +494,11 @@ PY
 CARGO_TEST_HOME_DIR="$SOURCE_SNAPSHOT_DIR/.agyflow-test-home"
 mkdir -p -- "$CARGO_TEST_HOME_DIR"
 export CARGO_TEST_HOME_DIR
+AGYFLOW_HOST_TRIPLE="$(PATH="$AGYFLOW_CARGO_PATH" rustc -vV 2>/dev/null | "$AWK_BIN" '/^host: / {print $2}')" \
+    || AGYFLOW_HOST_TRIPLE=""
+export AGYFLOW_HOST_TRIPLE
+AGYFLOW_CARGO_BUILD_TARGET="${CARGO_BUILD_TARGET:-}"
+export AGYFLOW_CARGO_BUILD_TARGET
 RUSTUP_BIN="$(PATH="$AGYFLOW_CARGO_PATH" type -P rustup || true)"
 CARGO_BIN="$(PATH="$AGYFLOW_CARGO_PATH" type -P cargo || true)"
 RUSTC_BIN="$(PATH="$AGYFLOW_CARGO_PATH" type -P rustc || true)"
@@ -1144,12 +1149,24 @@ if effective_protocol not in (None, "git", "sparse"):
     raise SystemExit("crates.io protocol must be either 'git' or 'sparse'")
 
 def target_is_host_only(value):
+    host_targets = {"host-tuple"}
+    host_triple = os.environ.get("AGYFLOW_HOST_TRIPLE", "").strip()
+    if host_triple:
+        host_targets.add(host_triple)
     if isinstance(value, str):
-        return value == "host-tuple"
+        return value in host_targets
     if isinstance(value, list) and value:
-        return all(item == "host-tuple" for item in value)
+        return all(item in host_targets for item in value)
     return False
 
+environment_target = os.environ.get("AGYFLOW_CARGO_BUILD_TARGET", "").strip()
+if environment_target and not target_is_host_only(environment_target):
+    # The isolated environment clears CARGO_BUILD_TARGET, so a cross-target
+    # submission would otherwise silently build for the host.
+    raise SystemExit(
+        "CARGO_BUILD_TARGET selects a non-host build target, which the "
+        "verifier does not exercise"
+    )
 if configured_build_target is not None and not target_is_host_only(
     configured_build_target
 ):

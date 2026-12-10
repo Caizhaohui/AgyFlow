@@ -116,6 +116,8 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
         prepare=None,
         cargo_home_config=None,
         cargo_home_symlink=None,
+        host_triple=None,
+        build_target_env=None,
     ):
         scratch = checked_scratch_root()
         with tempfile.TemporaryDirectory(
@@ -156,6 +158,10 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             }
             if registry_url is not None:
                 environment["AGYFLOW_CARGO_REGISTRY_URL"] = registry_url
+            if host_triple is not None:
+                environment["AGYFLOW_HOST_TRIPLE"] = host_triple
+            if build_target_env is not None:
+                environment["AGYFLOW_CARGO_BUILD_TARGET"] = build_target_env
             result = subprocess.run(
                 [sys.executable, "-I", "-c", registry_configuration_program()],
                 cwd=REPOSITORY,
@@ -338,6 +344,21 @@ class SlurmVerifierCargoConfigTests(unittest.TestCase):
             snapshot_config='[build]\ntarget = "host-tuple"\n'
         )
         self.assertEqual(output[0], "crates.io default")
+
+    def test_matching_host_triple_build_target_is_accepted(self):
+        output, _, _ = self.generate_config(
+            snapshot_config='[build]\ntarget = "x86_64-unknown-linux-gnu"\n',
+            host_triple="x86_64-unknown-linux-gnu",
+        )
+        self.assertEqual(output[0], "crates.io default")
+
+    def test_environment_cross_target_is_rejected(self):
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            self.generate_config(
+                host_triple="x86_64-unknown-linux-gnu",
+                build_target_env="aarch64-unknown-linux-gnu",
+            )
+        self.assertIn("CARGO_BUILD_TARGET", raised.exception.stderr)
 
     def test_external_vendor_directory_symlink_is_rejected(self):
         def cargo_home_config(original_cargo_home, repository):
