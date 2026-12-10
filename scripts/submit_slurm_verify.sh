@@ -25,9 +25,29 @@ while IFS= read -r path_entry; do
 done < <(printf '%s\n' "$SUBMIT_ORIGINAL_PATH" | tr ':' '\n')
 SUBMIT_ORIGINAL_PATH="${ANCHORED_PATH:-/usr/bin:/bin}"
 # Keep the caller's loader path for the verifier's validated toolchain use, but
-# do not let the setup commands inherit it.
-SUBMIT_ORIGINAL_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+# anchor relative entries before the wrapper changes directory, then keep it out
+# of the setup commands' environment.
+ANCHORED_LD_LIBRARY_PATH=""
+if [[ -n "${LD_LIBRARY_PATH:-}" ]]; then
+    while IFS= read -r library_entry; do
+        if [[ -z "$library_entry" ]]; then
+            continue
+        fi
+        if [[ "$library_entry" != /* ]]; then
+            library_entry="$PWD/$library_entry"
+        fi
+        ANCHORED_LD_LIBRARY_PATH="${ANCHORED_LD_LIBRARY_PATH:+$ANCHORED_LD_LIBRARY_PATH:}$library_entry"
+    done < <(printf '%s\n' "$LD_LIBRARY_PATH" | tr ':' '\n')
+fi
+SUBMIT_ORIGINAL_LD_LIBRARY_PATH="$ANCHORED_LD_LIBRARY_PATH"
 unset LD_LIBRARY_PATH
+# Anchor relative toolchain homes to the caller directory as well.
+for toolchain_home_variable in CARGO_HOME RUSTUP_HOME; do
+    toolchain_home_value="${!toolchain_home_variable:-}"
+    if [[ -n "$toolchain_home_value" && "$toolchain_home_value" != /* ]]; then
+        export "$toolchain_home_variable=$PWD/$toolchain_home_value"
+    fi
+done
 export AGYFLOW_SUBMIT_ORIGINAL_LD_LIBRARY_PATH="$SUBMIT_ORIGINAL_LD_LIBRARY_PATH"
 # Repository overrides must not redirect the wrapper's Git queries.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
@@ -138,4 +158,4 @@ CLEAN_ENV+=(
     "AGYFLOW_SUBMIT_ORIGINAL_PATH=$SUBMIT_ORIGINAL_PATH"
     "AGYFLOW_SUBMIT_ORIGINAL_LD_LIBRARY_PATH=$SUBMIT_ORIGINAL_LD_LIBRARY_PATH"
 )
-"${CLEAN_ENV[@]}" "$SBATCH_BIN" --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
+"${CLEAN_ENV[@]}" "$SBATCH_BIN" "$@" --export=ALL --chdir="$REPO_ROOT" "$SUBMIT_SCRIPT"
