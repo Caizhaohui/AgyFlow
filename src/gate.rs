@@ -7,7 +7,8 @@ use crate::{
     policy::Policy,
     project::Project,
     runtime_adapter::{
-        ConformanceStatus, OwnershipStatus, ProjectStatus, RuntimeAdapter, SessionStatus,
+        CompatibilityStatus, ConformanceStatus, ContractStatus, OwnershipStatus, ProjectStatus,
+        RuntimeAdapter, SessionStatus,
     },
 };
 
@@ -32,7 +33,8 @@ pub struct ProjectSummary {
 #[derive(Serialize)]
 pub struct RuntimeSummary {
     pub binding: &'static str,
-    pub compatibility: &'static str,
+    pub compatibility: CompatibilityStatus,
+    pub contract: ContractStatus,
     pub project: ProjectStatus,
     pub ownership: OwnershipStatus,
     pub session: SessionStatus,
@@ -44,6 +46,8 @@ pub struct ContractSummary {
     pub schema: &'static str,
     pub version: u32,
     pub status: &'static str,
+    pub negotiated_version: Option<u32>,
+    pub missing_capabilities: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -152,6 +156,9 @@ pub fn evaluate(
             if project_status.root.as_ref() != Some(&project.root) {
                 add(&mut blockers, "RUNTIME_PROJECT_ROOT_MISMATCH");
             }
+            if project_status.observed_revision.as_deref() != Some(revision) {
+                add(&mut blockers, "RUNTIME_PROJECT_REVISION_MISMATCH");
+            }
         }
         "NOT_REGISTERED" => add(&mut blockers, "RUNTIME_PROJECT_NOT_REGISTERED"),
         "MISMATCH" => add(&mut blockers, "RUNTIME_PROJECT_MISMATCH"),
@@ -167,7 +174,7 @@ pub fn evaluate(
             if ownership.controller_cli.as_deref() != Some("agy") {
                 add(&mut blockers, "CONTROLLER_NOT_ANTIGRAVITY");
             }
-            if ownership.fencing_token.as_deref().is_none_or(str::is_empty) {
+            if !ownership.fencing_token_present {
                 add(&mut blockers, "RUNTIME_OWNERSHIP_FENCE_MISSING");
             }
             if ownership.session_ref.as_deref().is_none_or(str::is_empty) {
@@ -233,27 +240,80 @@ pub fn evaluate(
         _ => {}
     }
 
-    let conformance = adapter.conformance_status(policy.fingerprint.as_deref());
+    let conformance = adapter.conformance_status(project, policy.fingerprint.as_deref());
     match conformance.state {
         "CONFORMANT" => {
             if conformance.policy_fingerprint.as_deref() != policy.fingerprint.as_deref() {
                 add(&mut blockers, "RUNTIME_CONFORMANCE_POLICY_MISMATCH");
             }
-            if conformance
-                .runtime_revision
+            if conformance.project_id.as_deref() != Some(project.id.as_str()) {
+                add(&mut blockers, "RUNTIME_CONFORMANCE_PROJECT_MISMATCH");
+            }
+            if conformance.runtime_root.as_ref() != policy.runtime.root.as_ref() {
+                add(&mut blockers, "RUNTIME_CONFORMANCE_ROOT_MISMATCH");
+            }
+            match (
+                conformance.runtime_revision.as_deref(),
+                policy.runtime.release_revision.as_deref(),
+            ) {
+                (Some(reported), Some(expected)) if reported == expected => {}
+                (Some(_), Some(_)) => {
+                    add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_MISMATCH")
+                }
+                _ => add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE"),
+            }
+            if policy
+                .runtime
+                .audited_code_revision
                 .as_deref()
                 .is_none_or(|revision| !revision_valid(revision))
             {
-                add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE");
+                add(&mut blockers, "RUNTIME_CONFORMANCE_AUDIT_REVISION_UNAVAILABLE");
             }
         }
         "DRIFT" => add(&mut blockers, "RUNTIME_CONFORMANCE_DRIFT"),
         _ => add(&mut blockers, "RUNTIME_CONFORMANCE_UNVERIFIED"),
     }
 
+    let compatibility = adapter.compatibility_status();
+    match compatibility.state {
+        "PASS" => {
+            if compatibility.controller_cli.as_deref() != Some("agy") {
+                add(&mut blockers, "CONTROLLER_NOT_ANTIGRAVITY");
+            }
+        }
+        "FAIL" => add(&mut blockers, "RUNTIME_COMPATIBILITY_FAILED"),
+        _ => add(&mut blockers, "RUNTIME_COMPATIBILITY_UNVERIFIED"),
+    }
+
+    let runtime_contract = adapter.contract_status();
+    match runtime_contract.state {
+        "IMPLEMENTED" => {
+            if runtime_contract.negotiated_version != Some(contract::VERSION) {
+                add(&mut blockers, "RUNTIME_CONTRACT_VERSION_MISMATCH");
+            }
+            for capability in &runtime_contract.missing_capabilities {
+                add(
+                    &mut blockers,
+                    match capability.as_ref() {
+                        "project_status" => "RUNTIME_CONTRACT_PROJECT_STATUS_MISSING",
+                        "ownership_status" => "RUNTIME_CONTRACT_OWNERSHIP_STATUS_MISSING",
+                        "ownership_acquire" => "RUNTIME_CONTRACT_OWNERSHIP_ACQUIRE_MISSING",
+                        "ownership_release" => "RUNTIME_CONTRACT_OWNERSHIP_RELEASE_MISSING",
+                        "session_verify" => "RUNTIME_CONTRACT_SESSION_VERIFY_MISSING",
+                        "session_bind" => "RUNTIME_CONTRACT_SESSION_BIND_MISSING",
+                        "conformance_report" => "RUNTIME_CONTRACT_CONFORMANCE_MISSING",
+                        _ => "RUNTIME_CONTRACT_CAPABILITY_MISSING",
+                    },
+                );
+            }
+        }
+        "UNSUPPORTED" => add(&mut blockers, "RUNTIME_CONTRACT_UNSUPPORTED"),
+        _ => add(&mut blockers, "RUNTIME_CONTRACT_UNIMPLEMENTED"),
+    }
+
     let mut ownership_out = ownership.clone();
     ownership_out.session_ref = redact(ownership_out.session_ref);
-    ownership_out.fencing_token = redact(ownership_out.fencing_token);
     let mut session_out = session.clone();
     session_out.session_ref = redact(session_out.session_ref);
 
@@ -279,7 +339,8 @@ pub fn evaluate(
         },
         runtime: RuntimeSummary {
             binding: policy.runtime.binding,
-            compatibility: policy.runtime.compatibility,
+            compatibility,
+            contract: runtime_contract.clone(),
             project: project_status,
             ownership: ownership_out,
             session: session_out,
@@ -288,7 +349,9 @@ pub fn evaluate(
         contract: ContractSummary {
             schema: document.schema,
             version: document.version,
-            status: document.status,
+            status: runtime_contract.state,
+            negotiated_version: runtime_contract.negotiated_version,
+            missing_capabilities: runtime_contract.missing_capabilities,
         },
     }
 }
@@ -303,6 +366,7 @@ mod tests {
         Policy {
             version: Some("4.2"),
             fingerprint: Some("f".repeat(64)),
+            source: "AUTHORITATIVE",
             registry: "PASS",
             validation: "PASS",
             reasons: Vec::new(),
@@ -320,7 +384,9 @@ mod tests {
             controller_model: Some("gemini-4-hydrogen-medium".to_owned()),
             controller_reasoning: Some("medium".to_owned()),
             runtime: Runtime {
-                root: None,
+                root: Some(PathBuf::from("/tmp/runtime")),
+                release_revision: Some("b".repeat(40)),
+                audited_code_revision: Some("c".repeat(40)),
                 binding: "PASS",
                 compatibility: "UNVERIFIED",
                 ownership: "UNVERIFIED",
@@ -357,10 +423,7 @@ mod tests {
         assert_eq!(decision.decision, "ALLOW");
         assert!(decision.blockers.is_empty());
         assert_eq!(decision.role, "R3_PRIMARY_DEVELOPER");
-        assert_eq!(
-            decision.runtime.ownership.fencing_token.as_deref(),
-            Some("[REDACTED]")
-        );
+        assert_eq!(decision.runtime.ownership.fencing_token_present, true);
         assert_eq!(
             decision.runtime.ownership.session_ref.as_deref(),
             Some("[REDACTED]")
@@ -369,6 +432,9 @@ mod tests {
             decision.runtime.session.session_ref.as_deref(),
             Some("[REDACTED]")
         );
+        assert_eq!(decision.runtime.contract.status, "IMPLEMENTED");
+        assert_eq!(decision.runtime.contract.negotiated_version, Some(1));
+        assert_eq!(decision.runtime.compatibility.state, "PASS");
         Ok(())
     }
 
@@ -391,6 +457,8 @@ mod tests {
             "RUNTIME_OWNERSHIP_UNVERIFIED",
             "RUNTIME_SESSION_UNVERIFIED",
             "RUNTIME_CONFORMANCE_UNVERIFIED",
+            "RUNTIME_COMPATIBILITY_UNVERIFIED",
+            "RUNTIME_CONTRACT_UNIMPLEMENTED",
         ] {
             assert!(decision.blockers.iter().any(|b| b == expected));
         }
@@ -519,6 +587,22 @@ mod tests {
             (
                 MockRuntime::conformance_fingerprint_mismatch(),
                 "RUNTIME_CONFORMANCE_POLICY_MISMATCH",
+            ),
+            (
+                MockRuntime::conformance_revision_mismatch(),
+                "RUNTIME_CONFORMANCE_REVISION_MISMATCH",
+            ),
+            (
+                MockRuntime::conformance_root_mismatch(),
+                "RUNTIME_CONFORMANCE_ROOT_MISMATCH",
+            ),
+            (
+                MockRuntime::compatibility_unverified(),
+                "RUNTIME_COMPATIBILITY_UNVERIFIED",
+            ),
+            (
+                MockRuntime::contract_unimplemented(),
+                "RUNTIME_CONTRACT_UNIMPLEMENTED",
             ),
         ] {
             let decision = evaluate(&policy, &project, true, "developer", &revision, &mock);

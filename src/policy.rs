@@ -66,6 +66,7 @@ struct Routing {
 pub struct Policy {
     pub version: Option<&'static str>,
     pub fingerprint: Option<String>,
+    pub source: &'static str,
     pub registry: &'static str,
     pub validation: &'static str,
     pub reasons: Vec<&'static str>,
@@ -112,11 +113,8 @@ impl Policy {
         let routing = routing
             .and_then(|doc| serde_saphyr::from_str::<Routing>(doc).ok())
             .filter(|doc| doc.schema == "v4.routing" && doc.version == 2);
-        let roles = routing
-            .as_ref()
-            .map(|routing| routing.roles.keys().cloned().collect())
-            .unwrap_or_default();
         let mut controller = None;
+        let mut routing_valid = false;
         if let Ok(contract) = toml::from_str::<Contract>(CONTRACT) {
             if let Some(registry) = &registry {
                 controller = compatible_model(registry, &contract.controller, false);
@@ -128,15 +126,26 @@ impl Policy {
             } else {
                 reasons.push("Authoritative model registry is unavailable or malformed");
             }
-            if !routing.is_some_and(|routing| contract.routing_valid(&routing)) {
+            routing_valid = routing
+                .as_ref()
+                .is_some_and(|routing| contract.routing_valid(&routing));
+            if !routing_valid {
                 reasons.push("Authoritative role mapping or fallback sequence conflicts with V4.2");
             }
         } else {
             reasons.push("Bundled V4.2 structural contract is invalid");
         }
+        // Only an approved routing shape may name roles in reports. A malformed
+        // routing document can contain arbitrary keys, including secrets.
+        let roles = routing
+            .as_ref()
+            .filter(|_| routing_valid)
+            .map(|routing| routing.roles.keys().cloned().collect())
+            .unwrap_or_default();
         Self {
             version,
             fingerprint,
+            source: config.policy_source,
             runtime,
             registry: if registry.is_some() { "PASS" } else { "FAIL" },
             validation: if reasons.is_empty() { "PASS" } else { "FAIL" },
@@ -149,6 +158,22 @@ impl Policy {
 }
 
 impl Contract {
+    fn authorized_registry_keys(&self) -> BTreeSet<&str> {
+        [
+            self.controller.registry_key.as_str(),
+            self.complex_developer.registry_key.as_str(),
+            self.routine_developer.registry_key.as_str(),
+            self.developer_fallbacks[0].registry_key.as_str(),
+            self.developer_fallbacks[1].registry_key.as_str(),
+            self.architect.registry_key.as_str(),
+            self.reviewer.registry_key.as_str(),
+            self.reviewer_fallback.registry_key.as_str(),
+            self.scientific_analyst.registry_key.as_str(),
+        ]
+        .into_iter()
+        .collect()
+    }
+
     fn models_valid(&self, registry: &Registry) -> bool {
         let mut distinct = BTreeSet::new();
         let unique = [
@@ -168,7 +193,28 @@ impl Contract {
                 .get(&role.registry_key)
                 .is_some_and(|model| distinct.insert((&model.cli, &model.model_id)))
         });
+        let authorized_keys = self.authorized_registry_keys();
+        let every_enabled_model_is_authorized = registry.models.iter().all(
+            |(key, model)| {
+                !model.enabled
+                    || (authorized_keys.contains(key.as_str())
+                        && safe_model_id(&model.model_id)
+                        && !model_is_excluded(registry, model)
+                        && (model.model_id != "deepseek/deepseek-flash"
+                            || matches!(
+                                key.as_str(),
+                                "opencode_deepseek_flash"
+                            )))
+            },
+        );
+        let no_unauthorized_deepseek_is_enabled = registry.models.values().all(|model| {
+            !model.enabled
+                || !model.model_id.starts_with("deepseek/")
+                || model.model_id == "deepseek/deepseek-flash"
+        });
         unique
+            && every_enabled_model_is_authorized
+            && no_unauthorized_deepseek_is_enabled
             && [
                 (&self.controller, false),
                 (&self.complex_developer, false),
@@ -215,7 +261,13 @@ impl Contract {
                     ),
                 ],
             )
-            && matches("R2_ARCHITECT", &[("primary", key(&self.architect))])
+            && matches(
+                "R2_ARCHITECT",
+                &[
+                    ("primary", key(&self.architect)),
+                    ("effort", self.architect.effort.clone().unwrap_or_default()),
+                ],
+            )
             && matches("R3_PRIMARY_DEVELOPER", &developer(&self.complex_developer))
             && matches(
                 "R4_SECONDARY_DEVELOPER",
@@ -243,10 +295,37 @@ impl Contract {
                         | ("L5_ARCHITECTURAL_ARBITRATION", "R2_ARCHITECT")
                 )
             })
-            && ["L2_ROUTINE_ENGINEERING", "L3_COMPLEX_ENGINEERING"]
+            && routing.complexity_levels.len() == 4
+            && ["L2_ROUTINE_ENGINEERING", "L3_COMPLEX_ENGINEERING", "L4_SCIENTIFIC_REASONING", "L5_ARCHITECTURAL_ARBITRATION"]
                 .iter()
                 .all(|level| routing.complexity_levels.contains_key(*level))
     }
+}
+
+fn model_is_excluded(registry: &Registry, model: &Model) -> bool {
+    registry.excluded_providers.iter().any(|excluded| {
+        excluded.provider.split(" / ").any(|entry| {
+            entry == model.cli
+                || entry == model.model_id
+                || entry
+                    .strip_suffix("/*")
+                    .is_some_and(|provider| model_id_has_provider(model, provider))
+                || entry.split_once("/*").is_some_and(|(provider, suffix)| {
+                    model_id_has_provider(model, provider)
+                        && model
+                            .model_id
+                            .split_once('/')
+                            .is_some_and(|(_, local)| local.ends_with(suffix))
+                })
+        })
+    })
+}
+
+fn model_id_has_provider(model: &Model, provider: &str) -> bool {
+    model
+        .model_id
+        .split_once('/')
+        .is_some_and(|(prefix, _)| prefix == provider)
 }
 
 fn compatible_model<'a>(registry: &'a Registry, role: &Role, fallback: bool) -> Option<&'a Model> {
@@ -255,18 +334,7 @@ fn compatible_model<'a>(registry: &'a Registry, role: &Role, fallback: bool) -> 
         && model.cli == role.cli
         && (!fallback || model.fallback_eligible)
         && safe_model_id(&model.model_id)
-        && !registry.excluded_providers.iter().any(|excluded| {
-            excluded.provider.split(" / ").any(|entry| {
-                entry == model.cli
-                    || entry == model.model_id
-                    || entry.strip_suffix("/*").is_some_and(|provider| {
-                        model
-                            .model_id
-                            .split_once('/')
-                            .is_some_and(|(prefix, _)| prefix == provider)
-                    })
-            })
-        })
+        && !model_is_excluded(registry, model)
         && role.effort.as_ref().is_none_or(|effort| {
             model.supported_efforts.contains(effort)
                 && (model.default_effort == *effort || matches!(role.cli.as_str(), "codex"))

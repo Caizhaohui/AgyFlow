@@ -93,6 +93,8 @@ pub enum Error {
     Config(#[from] config::Error),
     #[error(transparent)]
     Project(#[from] project::Error),
+    #[error("policy directory override is not allowed for authorization commands")]
+    PolicyOverride,
     #[error("report could not be written")]
     Output,
 }
@@ -153,6 +155,14 @@ pub fn run(args: Args) -> Result<u8, Error> {
         })?;
         return Ok(0);
     }
+    if matches!(args.policy_dir, Some(_))
+        && matches!(
+            args.command,
+            Some(Command::Gate { .. }) | Some(Command::Start { .. }) | Some(Command::Resume { .. })
+        )
+    {
+        return Err(Error::PolicyOverride);
+    }
     let config = Config::load(args.policy_dir.as_deref())?;
     let policy = Policy::inspect(&config);
     let blocked_reason = if policy.validation != "PASS" {
@@ -174,9 +184,11 @@ pub fn run(args: Args) -> Result<u8, Error> {
         None | Some(Command::Status { json: false }) => report(&status, false, 0),
         Some(Command::Status { json: true }) => report(&status, true, 0),
         Some(Command::Init) => Ok(0),
-        Some(Command::Policy { json }) => {
-            report(&policy, json, u8::from(policy.validation != "PASS") * 2)
-        }
+        Some(Command::Policy { json }) => report(
+            &policy,
+            json,
+            u8::from(policy.validation != "PASS" || policy.runtime.binding != "PASS") * 2,
+        ),
         Some(Command::Gate {
             json,
             role,

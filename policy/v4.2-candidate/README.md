@@ -1,12 +1,16 @@
 # V4.2 Candidate Policy Package
 
-Status: `DEPLOYED_2026-12-08`.
+Status: `DEPLOYED_2026-12-08`; repository candidate is
+`AHEAD_OF_DEPLOYED_PENDING_MIGRATION`.
 
 This directory is the candidate source for the authoritative files in
-`~/.config/ai-collaboration-v4/`. The package was deployed on 2026-12-08 with an
-atomic, backed-up migration. The active policy fingerprint is
+`~/.config/ai-collaboration-v4/`. The package deployed on 2026-12-08 had active
+fingerprint
 `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`.
-The repository copy remains the reviewable candidate source.
+The repository copy now adds the explicit `R2_ARCHITECT effort: high` routing
+constraint required by the policy and validator. It is **not** deployed. Any
+activation of this candidate requires a separately authorized, backed-up policy
+migration; do not infer production authorization from this source tree.
 
 Validate without changing the active configuration:
 

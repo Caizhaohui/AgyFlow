@@ -28,6 +28,7 @@ roles:
     controller_exclusivity: STRICT_ANTIGRAVITY_CONTROLLER
   R2_ARCHITECT:
     primary: codex_gpt_6_2_astra
+    effort: high
   R3_PRIMARY_DEVELOPER:
     primary: opencode_glm_5_4
     quota_fallback: opencode_gemini_4_hydrogen
@@ -46,6 +47,8 @@ roles:
 complexity_levels:
   L2_ROUTINE_ENGINEERING: R4_SECONDARY_DEVELOPER
   L3_COMPLEX_ENGINEERING: R3_PRIMARY_DEVELOPER
+  L4_SCIENTIFIC_REASONING: R7_SCIENTIFIC_ANALYST
+  L5_ARCHITECTURAL_ARBITRATION: R2_ARCHITECT
 "#;
 
 struct Fixture {
@@ -84,7 +87,9 @@ impl Fixture {
         fs::write(
             policies.join("RUNTIME_BINDING.yaml"),
             format!(
-                "schema: v4.runtime-binding\nversion: 1\nframework_id: ANTIGRAVITY_MULTI_AGENT_V4\ncontroller_policy: STRICT_ANTIGRAVITY_CONTROLLER\ndeployed_runtime_path: {}\n",
+                "schema: v4.runtime-binding\nversion: 1\nframework_id: ANTIGRAVITY_MULTI_AGENT_V4\ncontroller_policy: STRICT_ANTIGRAVITY_CONTROLLER\nrelease_revision: {}\naudited_code_revision: {}\ndeployed_runtime_path: {}\n",
+                quoted_path(Path::new("b".repeat(40).as_str()))?,
+                quoted_path(Path::new("c".repeat(40).as_str()))?,
                 quoted_path(&runtime)?
             ),
         )?;
@@ -340,12 +345,30 @@ fn rejects_unauthorized_route_shapes() -> Result<(), Box<dyn std::error::Error>>
         ROUTES.replace("secondary_quota_fallback: opencode_deepseek_flash", "secondary_quota_fallback: opencode_deepseek_flash\n    tertiary_fallback: codex_gpt_6_2_sol"),
         ROUTES.replace("routine_effort: high", "routine_effort: medium"),
         ROUTES.replace("independent_non_gpt_fallback: agy_gemini_neon_high", "independent_non_gpt_fallback: agy_gemini_hydrogen_medium"),
+        ROUTES.replace("    primary: codex_gpt_6_2_astra\n    effort: high", "    primary: codex_gpt_6_2_astra\n    effort: xhigh"),
+        ROUTES.replace("  L4_SCIENTIFIC_REASONING: R7_SCIENTIFIC_ANALYST\n", ""),
+        ROUTES.replace(
+            "  L5_ARCHITECTURAL_ARBITRATION: R2_ARCHITECT\n",
+            "  L5_ARCHITECTURAL_ARBITRATION: R2_ARCHITECT\n  L6_UNAUTHORIZED: R2_ARCHITECT\n",
+        ),
     ] {
         fs::write(f.policies.join("ROUTING.yaml"), invalid)?;
         let (output, value) = f.policy()?;
         assert_eq!(output.status.code(), Some(2));
         assert_eq!(value["validation"], "FAIL");
     }
+
+    fs::write(
+        f.policies.join("ROUTING.yaml"),
+        format!(
+            "{ROUTES}  DO_NOT_PRINT:\n    primary: codex_gpt_6_2_astra\n    effort: high\n"
+        ),
+    )?;
+    let (output, value) = f.policy()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(value["roles"], serde_json::Value::Array(Vec::new()));
+    assert!(!String::from_utf8(output.stdout)?.contains("DO_NOT_PRINT"));
+    assert!(!String::from_utf8(output.stderr)?.contains("DO_NOT_PRINT"));
     Ok(())
 }
 
@@ -381,6 +404,37 @@ fn registry_effort_policy_version_and_independence_are_required()
         assert_eq!(f.policy()?.0.status.code(), Some(2));
     }
     fs::write(&policy, POLICY)?;
+
+    // Suffix provider rules and registry-wide enablement are policy invariants,
+    // not merely compatibility checks for models named by the routing contract.
+    fs::write(
+        &registry,
+        format!(
+            "{source}excluded_providers:\n  - provider: 'fixture/*-free'\n"
+        ),
+    )?;
+    let modified = source.replace(
+        "fixture/deepseek",
+        "fixture/deepseek-free",
+    );
+    fs::write(&registry, format!("{modified}excluded_providers:\n  - provider: 'fixture/*-free'\n"))?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+
+    fs::write(&registry, &source)?;
+    fs::write(
+        &registry,
+        format!("{source}  unauthorized_extra:\n    cli: agy\n    model_id: fixture/extra\n    default_effort: high\n    supported_efforts: [high]\n    enabled: true\n    fallback_eligible: false\n"),
+    )?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+
+    fs::write(&registry, &source)?;
+    fs::write(
+        &registry,
+        format!("{source}  unauthorized_deepseek:\n    cli: opencode\n    model_id: deepseek/deepseek-unauthorized\n    default_effort: none\n    supported_efforts: []\n    enabled: true\n    fallback_eligible: true\n"),
+    )?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+
+    fs::write(&registry, &source)?;
     fs::remove_file(registry)?;
     assert_eq!(f.policy()?.1["registry"], "FAIL");
     Ok(())
@@ -462,7 +516,10 @@ fn status_keeps_missing_or_unqueryable_runtime_unknown() -> Result<(), Box<dyn s
     assert_eq!(status["policy"]["runtime"]["binding"], "FAIL");
     assert_eq!(status["policy"]["runtime"]["active_task"], "UNVERIFIED");
     fs::write(f.policies.join("RUNTIME_BINDING.yaml"), "version: [broken")?;
-    assert_eq!(f.policy()?.1["runtime"]["binding"], "FAIL");
+    let (policy_output, policy) = f.policy()?;
+    assert_eq!(policy_output.status.code(), Some(2));
+    assert_eq!(policy["runtime"]["binding"], "FAIL");
+    assert_eq!(policy["validation"], "PASS");
     Ok(())
 }
 
@@ -760,10 +817,30 @@ fn v42_candidate_package_validates_with_explicit_policy_dir()
     );
     let value: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["version"], "4.2");
+    assert_eq!(value["source"], "OVERRIDE");
     assert_eq!(value["validation"], "PASS");
     assert_eq!(value["controller_model"], "gemini-4-hydrogen-medium");
     assert_eq!(value["controller_reasoning"], "medium");
     assert_eq!(value["runtime"]["binding"], "PASS");
+
+    for args in [
+        vec!["--policy-dir", dir, "gate", "--json"],
+        vec!["--policy-dir", dir, "start"],
+        vec!["--policy-dir", dir, "resume"],
+    ] {
+        let output = f.run(&args)?;
+        assert_eq!(output.status.code(), Some(2));
+        let body = String::from_utf8_lossy(&output.stdout);
+        assert!(!body.contains("gemini-4-hydrogen-medium"));
+        if args.contains(&"--json") {
+            let value: Value = serde_json::from_slice(&output.stdout)?;
+            assert_eq!(value["state"], "FAIL");
+            assert_eq!(
+                value["error"],
+                "policy directory override is not allowed for authorization commands"
+            );
+        }
+    }
 
     let output = f.run(&["--policy-dir", "relative", "policy", "--json"])?;
     assert_eq!(output.status.code(), Some(2));
@@ -791,6 +868,8 @@ fn gate_fails_closed_until_runtime_contract_exists() -> Result<(), Box<dyn std::
         "RUNTIME_OWNERSHIP_UNVERIFIED",
         "RUNTIME_SESSION_UNVERIFIED",
         "RUNTIME_CONFORMANCE_UNVERIFIED",
+        "RUNTIME_COMPATIBILITY_UNVERIFIED",
+        "RUNTIME_CONTRACT_UNIMPLEMENTED",
     ] {
         assert!(blockers.iter().any(|blocker| blocker == expected));
     }

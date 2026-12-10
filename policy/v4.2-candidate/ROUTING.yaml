@@ -8,6 +8,7 @@ roles:
     controller_exclusivity: "STRICT_ANTIGRAVITY_CONTROLLER"
   R2_ARCHITECT:
     primary: "codex_gpt_6_2_astra"
+    effort: "high"
   R3_PRIMARY_DEVELOPER:
     primary: "opencode_glm_5_4"
     quota_fallback: "opencode_gemini_4_hydrogen"

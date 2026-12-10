@@ -35,7 +35,10 @@ fn main() -> ExitCode {
                     "state": "FAIL",
                     "error": "invalid command line"
                 });
-                println!("{value}");
+                let mut output = std::io::stdout().lock();
+                if writeln!(output, "{value}").is_err() {
+                    return ExitCode::from(2);
+                }
             } else if error.print().is_err()
                 || (matches!(
                     error.kind(),

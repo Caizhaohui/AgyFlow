@@ -41,6 +41,7 @@ pub struct Config {
     pub home: PathBuf,
     pub cli: Executables,
     pub policy_dir: PathBuf,
+    pub policy_source: &'static str,
     pub runtime_dir: Option<PathBuf>,
     pub expected_policy_fingerprint: Option<String>,
 }
@@ -95,8 +96,14 @@ impl Config {
             Some(_) => return Err(Error::PolicyDir),
             None => policy_dir.unwrap_or_else(|| home.join(".config/ai-collaboration-v4")),
         };
+        let policy_source = if policy_override.is_some() {
+            "OVERRIDE"
+        } else {
+            "AUTHORITATIVE"
+        };
         Ok(Self {
             policy_dir,
+            policy_source,
             home,
             cli,
             runtime_dir,

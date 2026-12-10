@@ -501,18 +501,31 @@ def runtime_activity(root: pathlib.Path | str | None) -> tuple[str, int, int]:
     return ("OK", int(leases), int(tasks))
 
 
-def runtime_process() -> str:
+def runtime_process(proc_root: pathlib.Path | str = "/proc") -> str:
+    """Inspect process command lines without relying on PATH utilities."""
     try:
-        result = subprocess.run(
-            ["pgrep", "-f", r"oma_runtime\.py"], capture_output=True, check=False
-        )
-    except FileNotFoundError:
+        entries = list(os.scandir(proc_root))
+    except OSError:
         return "UNKNOWN"
-    if result.returncode == 0:
-        return "RUNNING"
-    if result.returncode == 1:
-        return "NOT_RUNNING"
-    return "UNKNOWN"
+    target = b"oma_runtime.py"
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(
+                pathlib.Path(entry.path) / "cmdline", "rb"
+            ) as command_line:
+                arguments = [
+                    argument
+                    for argument in command_line.read().split(b"\0")
+                    if argument
+                ]
+        except OSError:
+            continue
+        if any(argument == target or argument.endswith(b"/" + target)
+               for argument in arguments):
+            return "RUNNING"
+    return "NOT_RUNNING"
 
 
 def runtime_quiescent(

@@ -50,7 +50,9 @@ agyflow contract --json
 8. 所有权 session 引用与会话 session 引用一致，所有权 lease ID 与会话 lease ID 一致。
 9. Runtime 执行层 conformance 为 `CONFORMANT`，策略指纹匹配，runtime revision 非空。
 
-任一条件不满足即 `DENY`，退出码 2。阻断码是稳定的 ASCII 标识，便于 CI 和 Runtime 日志消费。完整映射见 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md)。门禁 JSON 不原样回显未知角色或非法 revision，并对已填充的 fencing token / session 引用做 `[REDACTED]` 处理。
+任一条件不满足即 `DENY`，退出码 2。阻断码是稳定的 ASCII 标识，便于 CI 和 Runtime 日志消费。完整映射见 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md)。门禁 JSON 不原样回显未知角色或非法 revision，并对已填充的 session 引用做 `[REDACTED]` 处理。
+
+`gate`、`start` 和 `resume` 是授权路径，拒绝 `--policy-dir`。候选包只能用 `policy`、`status`、`doctor` 和 `contract` 等诊断命令校验；诊断输出用 `source = OVERRIDE` 标明来源。生产授权始终读取全局权威目录。
 
 ## 4. 当前真实环境结果
 

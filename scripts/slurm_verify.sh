@@ -1969,3 +1969,78 @@ if [[ "$PUBLISHED_DIGEST" != "$SMOKED_DIGEST" ]]; then
 fi
 printf 'verified_binary_for_AGYFLOW_BIN=%s\n' "$AGYFLOW_BIN"
 printf 'published_verified_sha256=%s\n' "$PUBLISHED_DIGEST"
+# Publish a self-describing manifest only after the binary and all smoke checks
+# have passed. The manifest is atomic and never overwrites an existing artifact.
+VERIFIER_SCRIPT_SHA256="$ACTUAL_VERIFIER_SHA256" \
+"$PYTHON_BIN" -I - <<'PY'
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import tempfile
+
+binary = pathlib.Path(os.environ["AGYFLOW_BIN"]).resolve(strict=True)
+artifact_root = binary.parent.parent
+manifest_path = artifact_root / "MANIFEST.json"
+if manifest_path.exists():
+    raise SystemExit("verified artifact manifest already exists")
+
+def digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+cargo_lock = pathlib.Path(
+    os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"], "Cargo.lock"
+)
+manifest = {
+    "schema": "agyflow-verified-artifact",
+    "version": 1,
+    "result": "PASS",
+    "source_revision": os.environ["AGYFLOW_SOURCE_REVISION"],
+    "verification_id": os.environ["AGYFLOW_VERIFICATION_ID"],
+    "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
+    "verifier_script_sha256": os.environ["VERIFIER_SCRIPT_SHA256"],
+    "host_triple": os.environ["AGYFLOW_HOST_TRIPLE"],
+    "python_interpreter": os.environ["AGYFLOW_PYTHON_BIN"],
+    "cargo_lock_sha256": digest(cargo_lock) if cargo_lock.is_file() else None,
+    "binary_relative_path": str(binary.relative_to(artifact_root)),
+    "binary_sha256": digest(binary),
+    "manifest_created_at_utc": datetime.datetime.now(
+        datetime.timezone.utc
+    ).isoformat(),
+    "phases_completed": [
+        "cargo_fmt",
+        "cargo_clippy",
+        "cargo_test",
+        "python_tests",
+        "release_build",
+        "isolated_smoke",
+    ],
+}
+descriptor, temporary_name = tempfile.mkstemp(
+    prefix=".agyflow-manifest-", dir=artifact_root
+)
+try:
+    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+        json.dump(manifest, output, indent=2, sort_keys=True)
+        output.write("\n")
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary_name, manifest_path)
+    directory_fd = os.open(artifact_root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+finally:
+    temporary = pathlib.Path(temporary_name)
+    if temporary.exists():
+        temporary.unlink()
+
+print(f"published_verified_manifest={manifest_path}")
+print(f"published_verified_manifest_sha256={digest(manifest_path)}")
+PY

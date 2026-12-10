@@ -61,6 +61,119 @@ def inside_git_repository(directory):
     return not result.stderr.startswith(b"fatal: not a git repository")
 
 
+class MigrationProcessBoundaryTests(unittest.TestCase):
+    def trusted_scratch(self):
+        uid = os.geteuid()
+        for candidate in ("/tmp/opencode", "/tmp", "/var/tmp"):
+            requested = pathlib.Path(os.path.abspath(candidate))
+            try:
+                parent = requested.resolve(strict=True)
+            except (OSError, RuntimeError):
+                continue
+            if (
+                parent == requested
+                and parent.is_dir()
+                and trusted_parent(parent, uid)
+                and not has_git_marker(parent)
+                and not inside_git_repository(parent)
+            ):
+                temporary = tempfile.TemporaryDirectory(
+                    prefix="agyflow-migration-boundary-'", dir=parent
+                )
+                root = pathlib.Path(temporary.name).resolve()
+                if not has_git_marker(root):
+                    return temporary, root
+                temporary.cleanup()
+        self.skipTest("no trusted scratch root without host Git configuration")
+
+    def test_runtime_process_reads_proc_without_path_tools(self):
+        temporary, root = self.trusted_scratch()
+        with temporary:
+            proc = root / "proc"
+            (proc / "1").mkdir(parents=True)
+            (proc / "2").mkdir(parents=True)
+            (proc / "1/cmdline").write_bytes(
+                b"/usr/bin/python3\x00/authority/oma_runtime.py\x00"
+            )
+            (proc / "2/cmdline").write_bytes(b"/usr/bin/sleep\x001\x00")
+            self.assertEqual(
+                policy_migration.runtime_process(proc),
+                "RUNNING",
+            )
+            (proc / "1/cmdline").unlink()
+            self.assertEqual(
+                policy_migration.runtime_process(proc),
+                "NOT_RUNNING",
+            )
+            self.assertEqual(
+                policy_migration.runtime_process(root / "missing"),
+                "UNKNOWN",
+            )
+
+    def test_wrapper_selects_absolute_interpreter_without_path_lookup(self):
+        temporary, root = self.trusted_scratch()
+        with temporary:
+            marker = root / "interpreter-invocation"
+            interpreter = root / "stub-python"
+            interpreter.write_text(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '"
+                + str(marker)
+                + "'\nexit 42\n"
+            )
+            interpreter.chmod(0o700)
+            wrapper = (
+                pathlib.Path(__file__).resolve().parents[1]
+                / "scripts/migrate_policy_v42.sh"
+            )
+            environment = {
+                "PATH": "/usr/bin:/bin",
+                "LC_ALL": "C",
+                "AGYFLOW_PYTHON": str(interpreter),
+            }
+            result = subprocess.run(
+                [str(wrapper), "--probe"],
+                env=environment,
+                cwd=root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 42)
+            self.assertIn("policy_migration.py", marker.read_text())
+            self.assertIn("--probe", marker.read_text())
+
+    def test_wrapper_rejects_relative_and_checkout_interpreters(self):
+        wrapper = (
+            pathlib.Path(__file__).resolve().parents[1]
+            / "scripts/migrate_policy_v42.sh"
+        )
+        environment = {
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C",
+            "AGYFLOW_PYTHON": "relative-python",
+        }
+        result = subprocess.run(
+            [str(wrapper), "plan"],
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"absolute Python interpreter", result.stderr)
+
+        environment["AGYFLOW_PYTHON"] = str(wrapper)
+        result = subprocess.run(
+            [str(wrapper), "plan"],
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"must not live in the checkout", result.stderr)
+
+
 class PolicyBinaryBindingTests(unittest.TestCase):
     def setUp(self):
         uid = os.geteuid()

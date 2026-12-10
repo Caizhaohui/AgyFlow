@@ -11,11 +11,15 @@ struct Manifest {
     deployed_runtime_path: PathBuf,
     framework_id: String,
     controller_policy: String,
+    release_revision: String,
+    audited_code_revision: String,
 }
 
 #[derive(Serialize)]
 pub struct Runtime {
     pub root: Option<PathBuf>,
+    pub release_revision: Option<String>,
+    pub audited_code_revision: Option<String>,
     pub binding: &'static str,
     pub compatibility: &'static str,
     pub ownership: &'static str,
@@ -25,17 +29,30 @@ pub struct Runtime {
     pub blocked_reason: &'static str,
 }
 
+#[derive(Clone, Copy)]
+struct VerifiedRuntime {
+    root: PathBuf,
+    release_revision: String,
+    audited_code_revision: String,
+}
+
 impl Runtime {
     pub fn inspect(config: &Config, manifest: Option<&str>) -> Self {
-        let root = verified_root(config, manifest);
+        let verified = verified_runtime(config, manifest);
         Self {
-            binding: if root.is_some() { "PASS" } else { "FAIL" },
-            blocked_reason: if root.is_some() {
+            binding: if verified.is_some() { "PASS" } else { "FAIL" },
+            blocked_reason: if verified.is_some() {
                 "No verified project-scoped, side-effect-free state and ownership interface"
             } else {
                 "Authoritative runtime binding is unavailable or incompatible"
             },
-            root,
+            root: verified.as_ref().map(|runtime| runtime.root.clone()),
+            release_revision: verified
+                .as_ref()
+                .map(|runtime| runtime.release_revision.clone()),
+            audited_code_revision: verified
+                .as_ref()
+                .map(|runtime| runtime.audited_code_revision.clone()),
             compatibility: "UNVERIFIED",
             ownership: "UNVERIFIED",
             session: "UNVERIFIED",
@@ -45,13 +62,20 @@ impl Runtime {
     }
 }
 
-fn verified_root(config: &Config, manifest: Option<&str>) -> Option<PathBuf> {
+fn valid_revision(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn verified_runtime(config: &Config, manifest: Option<&str>) -> Option<VerifiedRuntime> {
     let manifest: Manifest = serde_saphyr::from_str(manifest?).ok()?;
     if manifest.schema != "v4.runtime-binding"
         || manifest.version != 1
         || manifest.framework_id != "ANTIGRAVITY_MULTI_AGENT_V4"
         || manifest.controller_policy != "STRICT_ANTIGRAVITY_CONTROLLER"
         || !manifest.deployed_runtime_path.is_absolute()
+        || !valid_revision(&manifest.release_revision)
+        || !valid_revision(&manifest.audited_code_revision)
     {
         return None;
     }
@@ -67,6 +91,13 @@ fn verified_root(config: &Config, manifest: Option<&str>) -> Option<PathBuf> {
         "src/oma/lease.py",
     ]
     .into_iter()
-    .all(|file| root.join(file).is_file())
-    .then_some(root)
+    .all(|file| {
+        fs::symlink_metadata(root.join(file))
+            .is_ok_and(|metadata| metadata.is_file())
+    })
+    .then_some(VerifiedRuntime {
+        root,
+        release_revision: manifest.release_revision,
+        audited_code_revision: manifest.audited_code_revision,
+    })
 }

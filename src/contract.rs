@@ -147,6 +147,7 @@ pub fn document() -> Contract {
                     "project_id",
                     "root",
                     "observed_revision",
+                    "policy_fingerprint",
                     "tasks_total",
                     "tasks_active",
                 ],
@@ -173,6 +174,7 @@ pub fn document() -> Contract {
                     "state",
                     "reason_code",
                     "project_id",
+                    "policy_fingerprint",
                     "fencing_token",
                     "lease_id",
                     "expires_at",
@@ -181,7 +183,13 @@ pub fn document() -> Contract {
             ),
             (
                 "ownership_release",
-                vec!["state", "reason_code", "released"],
+                vec![
+                    "state",
+                    "reason_code",
+                    "project_id",
+                    "policy_fingerprint",
+                    "released",
+                ],
             ),
             (
                 "session_verify",
@@ -214,7 +222,10 @@ pub fn document() -> Contract {
                 vec![
                     "state",
                     "reason_code",
+                    "project_id",
+                    "deployed_runtime_path",
                     "runtime_revision",
+                    "audited_code_revision",
                     "policy_fingerprint",
                     "issues",
                 ],
@@ -261,13 +272,13 @@ pub fn document() -> Contract {
             "UNSUPPORTED",
         ],
         proposed_commands: vec![
-            "oma-runtime contract project-status --project-id <id> --root <path> --json",
-            "oma-runtime contract ownership-status --project-id <id> --revision <rev> --policy-fingerprint <fp> --json",
-            "oma-runtime contract ownership-acquire --project-id <id> --revision <rev> --policy-fingerprint <fp> --json",
-            "oma-runtime contract ownership-release --fencing-token <token> --json",
-            "oma-runtime contract session-verify --project-id <id> --revision <rev> --policy-fingerprint <fp> --json",
+            "oma-runtime contract project-status --project-id <id> --root <path> --worktree <path> --revision <rev> --policy-fingerprint <fp> --json",
+            "oma-runtime contract ownership-status --project-id <id> --worktree <path> --revision <rev> --policy-fingerprint <fp> --json",
+            "oma-runtime contract ownership-acquire --project-id <id> --root <path> --worktree <path> --revision <rev> --policy-fingerprint <fp> --json",
+            "oma-runtime contract ownership-release --project-id <id> --fencing-token <token> --policy-fingerprint <fp> --json",
+            "oma-runtime contract session-verify --project-id <id> --worktree <path> --revision <rev> --policy-fingerprint <fp> --json",
             "oma-runtime contract session-bind --project-id <id> --worktree <path> --revision <rev> --policy-fingerprint <fp> --session-ref <ref> --fencing-token <token> --json",
-            "oma-runtime contract conformance --policy-fingerprint <fp> --json",
+            "oma-runtime contract conformance --project-id <id> --policy-fingerprint <fp> --json",
         ],
     }
 }
