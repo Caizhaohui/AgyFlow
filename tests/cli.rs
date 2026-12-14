@@ -428,6 +428,7 @@ fn registry_effort_policy_version_and_independence_are_required()
         format!("{source}excluded_providers:\n  - provider: 'fixture/*'\n"),
     )?;
     assert_eq!(f.policy()?.0.status.code(), Some(2));
+    // A missing exclusion list is a policy failure, not a registry parse failure.
     fs::write(
         &registry,
         source.replace(
@@ -435,7 +436,19 @@ fn registry_effort_policy_version_and_independence_are_required()
             "",
         ),
     )?;
-    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    let (output, value) = f.policy()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(value["registry"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
+    // A list that survives parsing but names nothing must not be accepted either.
+    fs::write(
+        &registry,
+        source.replace("provider: 'fixture-excluded/*'", "provider: '   '"),
+    )?;
+    let (output, value) = f.policy()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(value["registry"], "FAIL");
+    assert_eq!(value["validation"], "FAIL");
     fs::write(&registry, &source)?;
     let policy = f.policies.join("POLICY_V4.md");
     for wrong in [

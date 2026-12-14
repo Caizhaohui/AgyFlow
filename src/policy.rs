@@ -197,7 +197,8 @@ impl Contract {
             return false;
         };
         let controller_is_exclusive = self.controller_is_exclusive(registry, constraints);
-        let reviewer_is_independent = self.reviewer_is_independent();
+        let reviewer_is_independent = self.reviewer_is_independent(registry, constraints);
+        let exclusions_are_usable = exclusion_source_is_usable(registry, constraints);
         let scopes = [
             (&self.controller, &["R0_CONTROLLER"][..]),
             (&self.complex_developer, &["R3_PRIMARY_DEVELOPER"][..]),
@@ -257,7 +258,7 @@ impl Contract {
         controller_is_exclusive
             && reviewer_is_independent
             && every_role_is_scoped
-            && !registry.excluded_providers_are_empty()
+            && exclusions_are_usable
             && unique
             && every_enabled_model_is_authorized
             && no_unauthorized_deepseek_is_enabled
@@ -293,10 +294,18 @@ impl Contract {
             })
     }
 
-    fn reviewer_is_independent(&self) -> bool {
+    fn reviewer_is_independent(&self, registry: &Registry, constraints: &Constraints) -> bool {
+        let reviewer_agent = registry
+            .model(&self.reviewer.registry_key)
+            .map(|model| model.cli.as_str());
+        let fallback_agent = registry
+            .model(&self.reviewer_fallback.registry_key)
+            .map(|model| model.cli.as_str());
         self.reviewer.cli != self.complex_developer.cli
             && self.reviewer.cli != self.routine_developer.cli
             && self.reviewer_fallback.cli != self.reviewer.cli
+            && reviewer_agent == Some(constraints.reviewer_agent())
+            && fallback_agent == Some(constraints.reviewer_fallback_agent())
     }
 
     fn routing_valid(&self, routing: &Routing) -> bool {
@@ -376,6 +385,10 @@ impl Contract {
     }
 }
 
+fn exclusion_source_is_usable(registry: &Registry, constraints: &Constraints) -> bool {
+    !constraints.exclusions_must_be_non_empty() || !registry.excluded_providers_are_empty()
+}
+
 fn role_is_scoped(registry: &Registry, role: &Role, scopes: &[&str]) -> bool {
     registry
         .model(&role.registry_key)
@@ -448,6 +461,22 @@ models:
     enabled: true
     fallback_eligible: false
     authorization_scope: [R3_PRIMARY_DEVELOPER]
+  reviewer:
+    cli: codex
+    model_id: gpt-6.2-sol
+    default_effort: high
+    supported_efforts: [high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R8_INDEPENDENT_REVIEWER]
+  reviewer_fallback:
+    cli: agy
+    model_id: gemini-4-neon-high
+    default_effort: high
+    supported_efforts: [high]
+    enabled: true
+    fallback_eligible: true
+    authorization_scope: [R8_INDEPENDENT_REVIEWER_FALLBACK]
 excluded_providers:
   - provider: "cursor"
 "#;
@@ -480,12 +509,12 @@ cli = "opencode"
 effort = "high"
 
 [reviewer]
-registry_key = "developer"
+registry_key = "reviewer"
 cli = "codex"
 effort = "high"
 
 [reviewer_fallback]
-registry_key = "developer"
+registry_key = "reviewer_fallback"
 cli = "agy"
 effort = "high"
 
@@ -509,12 +538,16 @@ effort = "high"
         }
     }
 
-    #[test]
-    fn controller_must_use_the_constraint_agent_and_have_no_fallback() {
-        let constraints = match constraints::load() {
+    fn loaded_constraints() -> Constraints {
+        match constraints::load() {
             Ok(constraints) => constraints,
             Err(_) => panic!("embedded constraints must load"),
-        };
+        }
+    }
+
+    #[test]
+    fn controller_must_use_the_constraint_agent_and_have_no_fallback() {
+        let constraints = loaded_constraints();
         let contract = contract();
         assert!(contract.controller_is_exclusive(&registry(), &constraints));
         let wrong_agent = REGISTRY_FIXTURE.replacen("cli: agy", "cli: opencode", 1);
@@ -534,13 +567,36 @@ effort = "high"
 
     #[test]
     fn reviewer_must_be_independent_from_developers_and_its_fallback() {
-        assert!(contract().reviewer_is_independent());
+        let constraints = loaded_constraints();
+        let registry = registry();
+        assert!(contract().reviewer_is_independent(&registry, &constraints));
         let mut shared_agent = contract();
         shared_agent.reviewer.cli = "opencode".to_string();
-        assert!(!shared_agent.reviewer_is_independent());
+        assert!(!shared_agent.reviewer_is_independent(&registry, &constraints));
         let mut same_fallback = contract();
         same_fallback.reviewer_fallback.cli = "codex".to_string();
-        assert!(!same_fallback.reviewer_is_independent());
+        assert!(!same_fallback.reviewer_is_independent(&registry, &constraints));
+        // The Agents come from the registry, not from the contract's own wording.
+        let codex_fallback = REGISTRY_FIXTURE.replace(
+            "  reviewer_fallback:\n    cli: agy",
+            "  reviewer_fallback:\n    cli: codex",
+        );
+        assert_ne!(codex_fallback, REGISTRY_FIXTURE);
+        let codex_fallback = match registry::parse(&codex_fallback) {
+            Some(registry) => registry,
+            None => panic!("fixture must parse"),
+        };
+        assert!(!contract().reviewer_is_independent(&codex_fallback, &constraints));
+        let opencode_reviewer = REGISTRY_FIXTURE.replace(
+            "  reviewer:\n    cli: codex",
+            "  reviewer:\n    cli: opencode",
+        );
+        assert_ne!(opencode_reviewer, REGISTRY_FIXTURE);
+        let opencode_reviewer = match registry::parse(&opencode_reviewer) {
+            Some(registry) => registry,
+            None => panic!("fixture must parse"),
+        };
+        assert!(!contract().reviewer_is_independent(&opencode_reviewer, &constraints));
     }
 
     #[test]
@@ -602,14 +658,18 @@ effort = "high"
 
     #[test]
     fn the_exclusion_list_must_be_declared() {
-        assert!(!registry().excluded_providers_are_empty());
+        let constraints = loaded_constraints();
+        let with = registry();
+        assert!(exclusion_source_is_usable(&with, &constraints));
         let without =
             REGISTRY_FIXTURE.replace("excluded_providers:\n  - provider: \"cursor\"\n", "");
+        assert_ne!(without, REGISTRY_FIXTURE);
         let without = match registry::parse(&without) {
             Some(registry) => registry,
             None => panic!("fixture without exclusions must parse"),
         };
         assert!(without.excluded_providers_are_empty());
+        assert!(!exclusion_source_is_usable(&without, &constraints));
     }
 
     #[test]

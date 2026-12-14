@@ -23,6 +23,8 @@ fallback_models = [
 
 [reviewer]
 role = "R8_INDEPENDENT_REVIEWER"
+agent = "codex"
+fallback_agent = "agy"
 effort = "high"
 fallbacks = 1
 fallback_model = "agy_gemini_neon_high"

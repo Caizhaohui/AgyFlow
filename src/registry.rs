@@ -37,11 +37,30 @@ struct ExcludedProvider {
     provider: String,
 }
 
-/// Parses a registry document and accepts only the supported schema version.
+impl ExcludedProvider {
+    /// An entry must name something. A blank segment keeps the list "non-empty"
+    /// while excluding nothing, which would silently disable M6.
+    fn is_well_formed(&self) -> bool {
+        !self.provider.trim().is_empty()
+            && self.provider.split(" / ").all(|entry| {
+                let entry = entry.trim();
+                !entry.is_empty() && entry.len() <= 96
+            })
+    }
+}
+
+/// Parses a registry document and accepts only the supported schema version and
+/// well-formed exclusion entries.
 pub(crate) fn parse(doc: &str) -> Option<Registry> {
     serde_saphyr::from_str::<Registry>(doc)
         .ok()
         .filter(|registry| registry.schema == "v4.model-registry" && registry.version == 2)
+        .filter(|registry| {
+            registry
+                .excluded_providers
+                .iter()
+                .all(ExcludedProvider::is_well_formed)
+        })
 }
 
 impl Registry {
@@ -169,6 +188,14 @@ models:
     enabled: true
     fallback_eligible: false
     authorization_scope: [R7_SCIENTIFIC_ANALYST]
+  unknown_agent_model:
+    cli: unknown-agent
+    model_id: unknown/agent-model
+    default_effort: high
+    supported_efforts: [high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: []
 excluded_providers:
   - provider: "cursor / cursor/* / omo/*-free"
 "#;
@@ -250,6 +277,38 @@ excluded_providers:
         let model = &registry.models["dev_fallback"];
         assert!(is_authorized_for(model, "R3_QUOTA_FALLBACK"));
         assert!(!is_authorized_for(model, "R3_PRIMARY_DEVELOPER"));
+    }
+
+    #[test]
+    fn blank_exclusion_entries_are_rejected() {
+        assert!(!registry().excluded_providers_are_empty());
+        for provider in [
+            "\"\"",
+            "\"   \"",
+            "\"cursor / \"",
+            "\"cursor /  / omo/*-free\"",
+        ] {
+            let doc = DOC.replace(
+                "  - provider: \"cursor / cursor/* / omo/*-free\"",
+                &format!("  - provider: {provider}"),
+            );
+            assert_ne!(doc, DOC, "fixture must change the exclusion entry");
+            assert!(
+                parse(&doc).is_none(),
+                "blank exclusion entry {provider} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn agents_outside_the_builtin_registry_are_rejected() {
+        let registry = registry();
+        assert!(
+            registry
+                .compatible("unknown_agent_model", "unknown-agent", None, false)
+                .is_none()
+        );
+        assert!(agents::lookup("unknown-agent").is_none());
     }
 
     #[test]

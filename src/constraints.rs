@@ -13,7 +13,7 @@ const DOC: &str = include_str!("../constraints/v4.2-constraints.toml");
 ///
 /// The length frame keeps concatenated-document ambiguity out of the digest;
 /// the domain prefix keeps it separate from policy and profile fingerprints.
-const FROZEN_FINGERPRINT: &str = "85f27d642d79fa31d1ebe16447d838c3ba5d8a0ac4b5607a6137a7720ed3374d";
+const FROZEN_FINGERPRINT: &str = "948fcf23937a1dfd0bc006e9c7d087076be06b38f4d8ffa572c6ce3976d5ea13";
 
 const SCHEMA: &str = "agyflow.constraints";
 const VERSION: u32 = 1;
@@ -82,6 +82,8 @@ struct Developer {
 #[serde(deny_unknown_fields)]
 struct Reviewer {
     role: String,
+    agent: String,
+    fallback_agent: String,
     effort: String,
     fallbacks: usize,
     fallback_model: String,
@@ -137,6 +139,21 @@ impl Constraints {
     /// Registry key of the independent reviewer fallback.
     pub(crate) fn reviewer_fallback_model(&self) -> &str {
         &self.reviewer.fallback_model
+    }
+
+    /// Agent the independent reviewer must use.
+    pub(crate) fn reviewer_agent(&self) -> &str {
+        &self.reviewer.agent
+    }
+
+    /// Agent the independent reviewer fallback must use; M3 requires non-codex.
+    pub(crate) fn reviewer_fallback_agent(&self) -> &str {
+        &self.reviewer.fallback_agent
+    }
+
+    /// Whether the authoritative registry must declare a non-empty exclusion list.
+    pub(crate) fn exclusions_must_be_non_empty(&self) -> bool {
+        self.excluded_providers.require_non_empty
     }
 
     /// Exact number of fallback entries required for an authorized role slot.
@@ -195,6 +212,12 @@ impl Constraints {
         if self.reviewer.fallbacks != 1 || !key_ok(&self.reviewer.fallback_model) {
             return Err(ConstraintError::Invalid);
         }
+        if !agent_ok(&self.reviewer.agent)
+            || !agent_ok(&self.reviewer.fallback_agent)
+            || self.reviewer.agent == self.reviewer.fallback_agent
+        {
+            return Err(ConstraintError::Invalid);
+        }
         if !range_ok(self.limits.timeout_s, 1)
             || !range_ok(self.limits.max_attempts, 1)
             || !range_ok(self.limits.max_repair_rounds, 0)
@@ -242,6 +265,14 @@ fn fingerprint_of(doc: &str) -> String {
     digest.update((doc.len() as u64).to_be_bytes());
     digest.update(doc.as_bytes());
     format!("{:x}", digest.finalize())
+}
+
+fn agent_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
 fn key_ok(value: &str) -> bool {
@@ -316,6 +347,13 @@ mod tests {
             ]
         );
         assert_eq!(constraints.reviewer.fallback_model, "agy_gemini_neon_high");
+        assert_eq!(constraints.reviewer_agent(), "codex");
+        assert_eq!(constraints.reviewer_fallback_agent(), "agy");
+        assert_ne!(
+            constraints.reviewer_agent(),
+            constraints.reviewer_fallback_agent()
+        );
+        assert!(constraints.exclusions_must_be_non_empty());
         assert_eq!(constraints.limits.timeout_s, [60, 1800]);
         assert_eq!(constraints.limits.max_attempts, [1, 4]);
         assert_eq!(constraints.limits.max_repair_rounds, [0, 3]);
@@ -400,6 +438,25 @@ mod tests {
             "policy_document_version = \"4.1\"",
         );
         assert!(matches!(parsed(&doc), Err(ConstraintError::Schema)));
+    }
+
+    #[test]
+    fn reviewer_agents_are_pinned_and_separated() {
+        let doc = DOC.replace("agent = \"codex\"", "agent = \"agy\"");
+        assert_ne!(doc, DOC, "fixture must change the reviewer agent");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
+        let doc = DOC.replace("fallback_agent = \"agy\"", "fallback_agent = \"codex\"");
+        assert_ne!(doc, DOC, "fixture must change the reviewer fallback agent");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
+        let doc = DOC.replace("agent = \"codex\"", "agent = \"\"");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
+    }
+
+    #[test]
+    fn exclusion_requirements_are_not_decorative() {
+        let doc = DOC.replace("require_non_empty = true", "require_non_empty = false");
+        assert_ne!(doc, DOC, "fixture must change the requirement flag");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
     }
 
     #[test]
