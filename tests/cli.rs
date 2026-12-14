@@ -1388,10 +1388,7 @@ fn config_show_and_explain_follow_the_same_envelope() -> Result<(), Box<dyn std:
     // Array-valued leaf fields carry provenance and must stay answerable,
     // including the empty fallback arrays of slots that forbid fallbacks.
     for (field, winner) in [
-        (
-            "roles.R3_PRIMARY_DEVELOPER.required_capabilities",
-            "PROFILE",
-        ),
+        ("roles.R2_ARCHITECT.required_capabilities", "PROFILE"),
         ("roles.R0_CONTROLLER.fallbacks", "BUILTIN"),
     ] {
         let output = f.run(&[
