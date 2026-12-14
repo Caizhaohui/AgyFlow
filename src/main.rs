@@ -1,3 +1,4 @@
+mod agents;
 mod cli;
 mod config;
 mod constraints;
@@ -7,6 +8,7 @@ mod policy;
 mod probe;
 mod project;
 mod project_metadata;
+mod registry;
 mod runtime;
 mod runtime_adapter;
 

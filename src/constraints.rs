@@ -20,6 +20,11 @@ const VERSION: u32 = 1;
 const POLICY_DOCUMENT_VERSION: &str = "4.2";
 const FRAMING_DOMAIN: &[u8] = b"agyflow/constraints/v1\0";
 const EXCLUDED_PROVIDER_SOURCE: &str = "MODEL_REGISTRY.excluded_providers";
+const CONTROLLER_SLOT: &str = "R0_CONTROLLER";
+const ARCHITECT_SLOT: &str = "R2_ARCHITECT";
+const DEVELOPER_SLOTS: [&str; 2] = ["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"];
+const REVIEWER_SLOT: &str = "R8_INDEPENDENT_REVIEWER";
+const SCIENTIST_SLOT: &str = "R7_SCIENTIFIC_ANALYST";
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ConstraintError {
@@ -119,6 +124,21 @@ impl Constraints {
         }
     }
 
+    /// CLI that the exclusive controller must use.
+    pub(crate) fn controller_agent(&self) -> &str {
+        &self.controller.agent
+    }
+
+    /// Registry keys of the ordered developer fallback chain.
+    pub(crate) fn developer_fallback_models(&self) -> &[String] {
+        &self.developer.fallback_models
+    }
+
+    /// Registry key of the independent reviewer fallback.
+    pub(crate) fn reviewer_fallback_model(&self) -> &str {
+        &self.reviewer.fallback_model
+    }
+
     /// Exact number of fallback entries required for an authorized role slot.
     pub(crate) fn fallback_count(&self, slot: &str) -> Option<usize> {
         match slot {
@@ -132,10 +152,12 @@ impl Constraints {
     }
 
     fn check(&self) -> Result<(), ConstraintError> {
-        if !slot_ok(&self.controller.role)
-            || !slot_ok(&self.architect.role)
-            || !slot_ok(&self.reviewer.role)
-            || !slot_ok(&self.scientist.role)
+        let developer_slots: Vec<&str> = self.developer.roles.iter().map(String::as_str).collect();
+        if self.controller.role != CONTROLLER_SLOT
+            || self.architect.role != ARCHITECT_SLOT
+            || self.reviewer.role != REVIEWER_SLOT
+            || self.scientist.role != SCIENTIST_SLOT
+            || developer_slots != DEVELOPER_SLOTS
         {
             return Err(ConstraintError::Invalid);
         }
@@ -155,12 +177,6 @@ impl Constraints {
         if self.controller.fallbacks != 0
             || self.architect.fallbacks != 0
             || self.scientist.fallbacks != 0
-        {
-            return Err(ConstraintError::Invalid);
-        }
-        if self.developer.roles.len() != 2
-            || self.developer.roles[0] == self.developer.roles[1]
-            || self.developer.roles.iter().any(|role| !slot_ok(role))
         {
             return Err(ConstraintError::Invalid);
         }
@@ -228,15 +244,6 @@ fn fingerprint_of(doc: &str) -> String {
     format!("{:x}", digest.finalize())
 }
 
-fn slot_ok(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 64
-        && value.starts_with('R')
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-}
-
 fn key_ok(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 96
@@ -268,6 +275,17 @@ mod tests {
     fn embedded_constraints_pin_m1_m2_m4_m6_m8() {
         let constraints = loaded();
         assert_eq!(constraints.controller.agent, "agy");
+        assert_eq!(constraints.controller.role, "R0_CONTROLLER");
+        assert_eq!(constraints.architect.role, "R2_ARCHITECT");
+        assert_eq!(
+            constraints.developer.roles,
+            [
+                "R3_PRIMARY_DEVELOPER".to_string(),
+                "R4_SECONDARY_DEVELOPER".to_string()
+            ]
+        );
+        assert_eq!(constraints.reviewer.role, "R8_INDEPENDENT_REVIEWER");
+        assert_eq!(constraints.scientist.role, "R7_SCIENTIFIC_ANALYST");
         assert_eq!(constraints.role_effort("R0_CONTROLLER"), Some("medium"));
         assert_eq!(constraints.role_effort("R2_ARCHITECT"), Some("high"));
         assert_eq!(
@@ -320,13 +338,61 @@ mod tests {
     }
 
     #[test]
-    fn unknown_fields_are_rejected() {
-        let doc = format!("{DOC}\nunexpected = 1\n");
+    fn unknown_fields_are_rejected_in_every_table() {
+        let doc = format!("unexpected = 1\n{DOC}");
         assert!(matches!(parsed(&doc), Err(ConstraintError::Parse)));
+        for header in [
+            "[controller]",
+            "[architect]",
+            "[developer]",
+            "[reviewer]",
+            "[scientist]",
+            "[limits]",
+            "[excluded_providers]",
+        ] {
+            let doc = DOC.replace(header, &format!("{header}\nunexpected = 1"));
+            assert!(
+                matches!(parsed(&doc), Err(ConstraintError::Parse)),
+                "unknown field under {header} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn role_labels_are_pinned_not_only_shape_checked() {
+        for (from, to) in [
+            ("role = \"R0_CONTROLLER\"", "role = \"R9_CONTROLLER\""),
+            ("role = \"R2_ARCHITECT\"", "role = \"R2_ARCHITECTURE\""),
+            (
+                "role = \"R8_INDEPENDENT_REVIEWER\"",
+                "role = \"R8_INDEPENDENT_AUDITOR\"",
+            ),
+            (
+                "role = \"R7_SCIENTIFIC_ANALYST\"",
+                "role = \"R7_SCIENTIFIC_REVIEWER\"",
+            ),
+            (
+                "[\"R3_PRIMARY_DEVELOPER\", \"R4_SECONDARY_DEVELOPER\"]",
+                "[\"R4_SECONDARY_DEVELOPER\", \"R3_PRIMARY_DEVELOPER\"]",
+            ),
+        ] {
+            let doc = DOC.replace(from, to);
+            assert_ne!(doc, DOC, "fixture must change {from}");
+            assert!(
+                matches!(parsed(&doc), Err(ConstraintError::Invalid)),
+                "role label {to} must be rejected"
+            );
+        }
     }
 
     #[test]
     fn unsupported_schema_version_is_rejected() {
+        let doc = DOC.replace(
+            "schema = \"agyflow.constraints\"",
+            "schema = \"agyflow.constraint\"",
+        );
+        assert_ne!(doc, DOC, "fixture must change the schema string");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Schema)));
         let doc = DOC.replace("version = 1", "version = 2");
         assert!(matches!(parsed(&doc), Err(ConstraintError::Schema)));
         let doc = DOC.replace(
@@ -353,6 +419,22 @@ mod tests {
         assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
         let doc = DOC.replace("[1, 4]", "[0, 4]");
         assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
+    }
+
+    #[test]
+    fn limits_can_only_tighten_after_the_digest_changes() {
+        // M8 ceilings live in the versioned document: raising one is rejected
+        // by the frozen digest until the reviewed digest is updated as well.
+        for (from, to) in [
+            ("[60, 1800]", "[60, 3600]"),
+            ("[1, 4]", "[1, 8]"),
+            ("[0, 3]", "[0, 6]"),
+            ("[1, 1]", "[1, 4]"),
+        ] {
+            let doc = DOC.replace(from, to);
+            assert_ne!(doc, DOC, "fixture must change {from}");
+            assert!(matches!(parsed(&doc), Err(ConstraintError::DigestMismatch)));
+        }
     }
 
     #[test]

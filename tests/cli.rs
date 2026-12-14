@@ -96,38 +96,75 @@ impl Fixture {
         fs::write(policies.join("POLICY_V4.md"), POLICY)?;
         fs::write(policies.join("ROUTING.yaml"), ROUTES)?;
         let mut registry = "schema: v4.model-registry\nversion: 2\nmodels:\n".to_owned();
-        for (key, cli, model, effort) in [
+        for (key, cli, model, effort, scope, fallback) in [
             (
                 "agy_gemini_hydrogen_medium",
                 "agy",
                 "fixture-hydrogen",
                 "medium",
+                "R0_CONTROLLER",
+                false,
             ),
-            ("agy_gemini_neon_high", "agy", "fixture-neon", "high"),
-            ("opencode_glm_5_4", "opencode", "fixture/glm", "none"),
+            (
+                "agy_gemini_neon_high",
+                "agy",
+                "fixture-neon",
+                "high",
+                "R7_SCIENTIFIC_ANALYST, R8_INDEPENDENT_REVIEWER_FALLBACK",
+                true,
+            ),
+            (
+                "opencode_glm_5_4",
+                "opencode",
+                "fixture/glm",
+                "none",
+                "R3_PRIMARY_DEVELOPER",
+                false,
+            ),
             (
                 "opencode_glm_5_3_flash",
                 "opencode",
                 "fixture/flash",
                 "none",
+                "R4_SECONDARY_DEVELOPER",
+                false,
             ),
             (
                 "opencode_gemini_4_hydrogen",
                 "opencode",
                 "fixture/hydrogen",
                 "none",
+                "R3_QUOTA_FALLBACK, R4_QUOTA_FALLBACK",
+                true,
             ),
             (
                 "opencode_deepseek_flash",
                 "opencode",
                 "fixture/deepseek",
                 "none",
+                "R3_SECONDARY_QUOTA_FALLBACK, R4_SECONDARY_QUOTA_FALLBACK",
+                true,
             ),
-            ("codex_gpt_6_2_astra", "codex", "fixture-astra", "high"),
-            ("codex_gpt_6_2_sol", "codex", "fixture-sol", "high"),
+            (
+                "codex_gpt_6_2_astra",
+                "codex",
+                "fixture-astra",
+                "high",
+                "R2_ARCHITECT",
+                false,
+            ),
+            (
+                "codex_gpt_6_2_sol",
+                "codex",
+                "fixture-sol",
+                "high",
+                "R8_INDEPENDENT_REVIEWER",
+                false,
+            ),
         ] {
-            registry.push_str(&format!("  {key}:\n    cli: {cli}\n    model_id: {model}\n    default_effort: {effort}\n    supported_efforts: [{effort}]\n    enabled: true\n    fallback_eligible: true\n"));
+            registry.push_str(&format!("  {key}:\n    cli: {cli}\n    model_id: {model}\n    default_effort: {effort}\n    supported_efforts: [{effort}]\n    enabled: true\n    fallback_eligible: {fallback}\n    authorization_scope: [{scope}]\n"));
         }
+        registry.push_str("excluded_providers:\n  - provider: 'fixture-excluded/*'\n");
         fs::write(policies.join("MODEL_REGISTRY.yaml"), registry)?;
         Ok(Self {
             temp,
@@ -389,6 +426,14 @@ fn registry_effort_policy_version_and_independence_are_required()
     fs::write(
         &registry,
         format!("{source}excluded_providers:\n  - provider: 'fixture/*'\n"),
+    )?;
+    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    fs::write(
+        &registry,
+        source.replace(
+            "excluded_providers:\n  - provider: 'fixture-excluded/*'\n",
+            "",
+        ),
     )?;
     assert_eq!(f.policy()?.0.status.code(), Some(2));
     fs::write(&registry, &source)?;

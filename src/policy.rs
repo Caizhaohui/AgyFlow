@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     config::{Config, read_text},
     constraints::{self, Constraints},
+    registry::{self, Registry, is_authorized_for, safe_model_id},
     runtime::Runtime,
 };
 
@@ -28,30 +29,6 @@ struct Role {
     registry_key: String,
     cli: String,
     effort: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Registry {
-    schema: String,
-    version: u32,
-    models: BTreeMap<String, Model>,
-    #[serde(default)]
-    excluded_providers: Vec<ExcludedProvider>,
-}
-
-#[derive(Deserialize)]
-struct ExcludedProvider {
-    provider: String,
-}
-
-#[derive(Deserialize)]
-struct Model {
-    cli: String,
-    model_id: String,
-    default_effort: String,
-    supported_efforts: Vec<String>,
-    enabled: bool,
-    fallback_eligible: bool,
 }
 
 #[derive(Deserialize)]
@@ -87,9 +64,7 @@ impl Policy {
         ]
         .map(|name| read_text(&config.policy_dir.join(name)).ok());
         let [policy, routing, registry, binding] = docs.each_ref().map(Option::as_deref);
-        let registry = registry
-            .and_then(|doc| serde_saphyr::from_str::<Registry>(doc).ok())
-            .filter(|doc| doc.schema == "v4.model-registry" && doc.version == 2);
+        let registry = registry.and_then(registry::parse);
         let runtime = Runtime::inspect(config, binding);
         let version = policy.and_then(policy_version);
         let fingerprint = match (policy, routing, docs[2].as_deref(), binding) {
@@ -127,8 +102,13 @@ impl Policy {
                 reasons.push("Bundled constraint set conflicts with the structural contract");
             }
             if let Some(registry) = &registry {
-                controller = compatible_model(registry, &contract.controller, false);
-                if !contract.models_valid(registry) {
+                controller = registry.compatible(
+                    &contract.controller.registry_key,
+                    &contract.controller.cli,
+                    contract.controller.effort.as_deref(),
+                    false,
+                );
+                if !contract.models_valid(registry, constraints.as_ref().ok()) {
                     reasons.push(
                         "A required Registry model, CLI, effort, or fallback is incompatible",
                     );
@@ -182,6 +162,18 @@ impl Contract {
             && constraints.fallback_count("R4_SECONDARY_DEVELOPER")
                 == Some(self.developer_fallbacks.len())
             && constraints.fallback_count("R8_INDEPENDENT_REVIEWER") == Some(1)
+            // Counts alone cannot tell two fallback chains apart: the
+            // constraint set names the exact CLI and registry keys (M1/M4).
+            && constraints.controller_agent() == self.controller.cli
+            && constraints.reviewer_fallback_model() == self.reviewer_fallback.registry_key
+            && constraints
+                .developer_fallback_models()
+                .iter()
+                .map(String::as_str)
+                .eq(self
+                    .developer_fallbacks
+                    .iter()
+                    .map(|role| role.registry_key.as_str()))
     }
 
     fn authorized_registry_keys(&self) -> BTreeSet<&str> {
@@ -200,31 +192,41 @@ impl Contract {
         .collect()
     }
 
-    fn models_valid(&self, registry: &Registry) -> bool {
-        let mut distinct = BTreeSet::new();
-        let unique = [
-            &self.controller,
-            &self.complex_developer,
-            &self.routine_developer,
-            &self.developer_fallbacks[0],
-            &self.developer_fallbacks[1],
-            &self.architect,
-            &self.reviewer,
-            &self.reviewer_fallback,
-        ]
-        .into_iter()
-        .all(|role| {
-            registry
-                .models
-                .get(&role.registry_key)
-                .is_some_and(|model| distinct.insert((&model.cli, &model.model_id)))
-        });
+    fn models_valid(&self, registry: &Registry, constraints: Option<&Constraints>) -> bool {
+        let Some(constraints) = constraints else {
+            return false;
+        };
+        let controller_is_exclusive = self.controller_is_exclusive(registry, constraints);
+        let reviewer_is_independent = self.reviewer_is_independent();
+        let scopes = [
+            (&self.controller, &["R0_CONTROLLER"][..]),
+            (&self.complex_developer, &["R3_PRIMARY_DEVELOPER"][..]),
+            (&self.routine_developer, &["R4_SECONDARY_DEVELOPER"][..]),
+            (
+                &self.developer_fallbacks[0],
+                &["R3_QUOTA_FALLBACK", "R4_QUOTA_FALLBACK"][..],
+            ),
+            (
+                &self.developer_fallbacks[1],
+                &["R3_SECONDARY_QUOTA_FALLBACK", "R4_SECONDARY_QUOTA_FALLBACK"][..],
+            ),
+            (&self.architect, &["R2_ARCHITECT"][..]),
+            (&self.reviewer, &["R8_INDEPENDENT_REVIEWER"][..]),
+            (
+                &self.reviewer_fallback,
+                &["R8_INDEPENDENT_REVIEWER_FALLBACK"][..],
+            ),
+            (&self.scientific_analyst, &["R7_SCIENTIFIC_ANALYST"][..]),
+        ];
+        let every_role_is_scoped = scopes
+            .iter()
+            .all(|(role, required)| role_is_scoped(registry, role, required));
         let authorized_keys = self.authorized_registry_keys();
         let every_enabled_model_is_authorized = registry.models.iter().all(|(key, model)| {
             !model.enabled
                 || (authorized_keys.contains(key.as_str())
                     && safe_model_id(&model.model_id)
-                    && !model_is_excluded(registry, model)
+                    && !registry.is_excluded(model)
                     && (model.model_id != "deepseek/deepseek-flash"
                         || matches!(key.as_str(), "opencode_deepseek_flash")))
         });
@@ -233,7 +235,30 @@ impl Contract {
                 || !model.model_id.starts_with("deepseek/")
                 || model.model_id == "deepseek/deepseek-flash"
         });
-        unique
+        let unique = {
+            let mut distinct = BTreeSet::new();
+            [
+                &self.controller,
+                &self.complex_developer,
+                &self.routine_developer,
+                &self.developer_fallbacks[0],
+                &self.developer_fallbacks[1],
+                &self.architect,
+                &self.reviewer,
+                &self.reviewer_fallback,
+            ]
+            .into_iter()
+            .all(|role| {
+                registry
+                    .model(&role.registry_key)
+                    .is_some_and(|model| distinct.insert((&model.cli, &model.model_id)))
+            })
+        };
+        controller_is_exclusive
+            && reviewer_is_independent
+            && every_role_is_scoped
+            && !registry.excluded_providers_are_empty()
+            && unique
             && every_enabled_model_is_authorized
             && no_unauthorized_deepseek_is_enabled
             && [
@@ -248,7 +273,30 @@ impl Contract {
                 (&self.developer_fallbacks[1], true),
             ]
             .into_iter()
-            .all(|(role, fallback)| compatible_model(registry, role, fallback).is_some())
+            .all(|(role, fallback)| {
+                registry
+                    .compatible(
+                        &role.registry_key,
+                        &role.cli,
+                        role.effort.as_deref(),
+                        fallback,
+                    )
+                    .is_some()
+            })
+    }
+
+    fn controller_is_exclusive(&self, registry: &Registry, constraints: &Constraints) -> bool {
+        registry
+            .model(&self.controller.registry_key)
+            .is_some_and(|model| {
+                model.cli == constraints.controller_agent() && !model.fallback_eligible
+            })
+    }
+
+    fn reviewer_is_independent(&self) -> bool {
+        self.reviewer.cli != self.complex_developer.cli
+            && self.reviewer.cli != self.routine_developer.cli
+            && self.reviewer_fallback.cli != self.reviewer.cli
     }
 
     fn routing_valid(&self, routing: &Routing) -> bool {
@@ -328,61 +376,10 @@ impl Contract {
     }
 }
 
-fn model_is_excluded(registry: &Registry, model: &Model) -> bool {
-    registry.excluded_providers.iter().any(|excluded| {
-        excluded.provider.split(" / ").any(|entry| {
-            entry == model.cli
-                || entry == model.model_id
-                || entry
-                    .strip_suffix("/*")
-                    .is_some_and(|provider| model_id_has_provider(model, provider))
-                || entry.split_once("/*").is_some_and(|(provider, suffix)| {
-                    model_id_has_provider(model, provider)
-                        && model
-                            .model_id
-                            .split_once('/')
-                            .is_some_and(|(_, local)| local.ends_with(suffix))
-                })
-        })
-    })
-}
-
-fn model_id_has_provider(model: &Model, provider: &str) -> bool {
-    model
-        .model_id
-        .split_once('/')
-        .is_some_and(|(prefix, _)| prefix == provider)
-}
-
-fn compatible_model<'a>(registry: &'a Registry, role: &Role, fallback: bool) -> Option<&'a Model> {
-    let model = registry.models.get(&role.registry_key)?;
-    (model.enabled
-        && model.cli == role.cli
-        && (!fallback || model.fallback_eligible)
-        && safe_model_id(&model.model_id)
-        && !model_is_excluded(registry, model)
-        && role.effort.as_ref().is_none_or(|effort| {
-            model.supported_efforts.contains(effort)
-                && (model.default_effort == *effort || matches!(role.cli.as_str(), "codex"))
-        }))
-    .then_some(model)
-}
-
-fn safe_model_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 96
-        && value
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        && value.bytes().all(
-            |b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'/' | b'.'),
-        )
-        && !value.split('/').any(|part| {
-            ["sk-", "sk_", "ghp_", "AIza", "ya29."]
-                .iter()
-                .any(|prefix| part.starts_with(prefix))
-        })
+fn role_is_scoped(registry: &Registry, role: &Role, scopes: &[&str]) -> bool {
+    registry
+        .model(&role.registry_key)
+        .is_some_and(|model| scopes.iter().all(|scope| is_authorized_for(model, scope)))
 }
 
 fn policy_version(doc: &str) -> Option<&'static str> {
@@ -429,6 +426,190 @@ mod tests {
     fn fingerprint_is_framed_and_ordered() {
         assert_ne!(digest(["ab", "c", "", ""]), digest(["a", "bc", "", ""]));
         assert_ne!(digest(["a", "b", "", ""]), digest(["b", "a", "", ""]));
+    }
+
+    const REGISTRY_FIXTURE: &str = r#"
+schema: v4.model-registry
+version: 2
+models:
+  controller:
+    cli: agy
+    model_id: gemini-4-hydrogen-medium
+    default_effort: medium
+    supported_efforts: [medium]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R0_CONTROLLER]
+  developer:
+    cli: opencode
+    model_id: google/gemini-4
+    default_effort: high
+    supported_efforts: [high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R3_PRIMARY_DEVELOPER]
+excluded_providers:
+  - provider: "cursor"
+"#;
+
+    const CONTRACT_FIXTURE: &str = r#"
+[controller]
+registry_key = "controller"
+cli = "agy"
+effort = "medium"
+
+[complex_developer]
+registry_key = "developer"
+cli = "opencode"
+
+[routine_developer]
+registry_key = "developer"
+cli = "opencode"
+
+[[developer_fallbacks]]
+registry_key = "developer"
+cli = "opencode"
+
+[[developer_fallbacks]]
+registry_key = "developer"
+cli = "opencode"
+
+[architect]
+registry_key = "developer"
+cli = "opencode"
+effort = "high"
+
+[reviewer]
+registry_key = "developer"
+cli = "codex"
+effort = "high"
+
+[reviewer_fallback]
+registry_key = "developer"
+cli = "agy"
+effort = "high"
+
+[scientific_analyst]
+registry_key = "developer"
+cli = "opencode"
+effort = "high"
+"#;
+
+    fn contract() -> Contract {
+        match toml::from_str(CONTRACT_FIXTURE) {
+            Ok(contract) => contract,
+            Err(_) => panic!("contract fixture must parse"),
+        }
+    }
+
+    fn registry() -> Registry {
+        match registry::parse(REGISTRY_FIXTURE) {
+            Some(registry) => registry,
+            None => panic!("registry fixture must parse"),
+        }
+    }
+
+    #[test]
+    fn controller_must_use_the_constraint_agent_and_have_no_fallback() {
+        let constraints = match constraints::load() {
+            Ok(constraints) => constraints,
+            Err(_) => panic!("embedded constraints must load"),
+        };
+        let contract = contract();
+        assert!(contract.controller_is_exclusive(&registry(), &constraints));
+        let wrong_agent = REGISTRY_FIXTURE.replacen("cli: agy", "cli: opencode", 1);
+        let wrong_agent = match registry::parse(&wrong_agent) {
+            Some(registry) => registry,
+            None => panic!("fixture must parse"),
+        };
+        assert!(!contract.controller_is_exclusive(&wrong_agent, &constraints));
+        let fallback_eligible =
+            REGISTRY_FIXTURE.replacen("fallback_eligible: false", "fallback_eligible: true", 1);
+        let fallback_eligible = match registry::parse(&fallback_eligible) {
+            Some(registry) => registry,
+            None => panic!("fixture must parse"),
+        };
+        assert!(!contract.controller_is_exclusive(&fallback_eligible, &constraints));
+    }
+
+    #[test]
+    fn reviewer_must_be_independent_from_developers_and_its_fallback() {
+        assert!(contract().reviewer_is_independent());
+        let mut shared_agent = contract();
+        shared_agent.reviewer.cli = "opencode".to_string();
+        assert!(!shared_agent.reviewer_is_independent());
+        let mut same_fallback = contract();
+        same_fallback.reviewer_fallback.cli = "codex".to_string();
+        assert!(!same_fallback.reviewer_is_independent());
+    }
+
+    #[test]
+    fn role_scope_must_be_declared_by_the_registry() {
+        let registry = registry();
+        let contract = contract();
+        assert!(role_is_scoped(
+            &registry,
+            &contract.controller,
+            &["R0_CONTROLLER"]
+        ));
+        assert!(!role_is_scoped(
+            &registry,
+            &contract.controller,
+            &["R2_ARCHITECT"]
+        ));
+        assert!(!role_is_scoped(
+            &registry,
+            &contract.architect,
+            &["R2_ARCHITECT"]
+        ));
+    }
+
+    #[test]
+    fn missing_constraints_fail_closed() {
+        assert!(!contract().models_valid(&registry(), None));
+    }
+
+    #[test]
+    fn embedded_contract_agrees_with_the_constraint_set_on_identity() {
+        let constraints = match constraints::load() {
+            Ok(constraints) => constraints,
+            Err(_) => panic!("embedded constraints must load"),
+        };
+        let contract = match toml::from_str::<Contract>(CONTRACT) {
+            Ok(contract) => contract,
+            Err(_) => panic!("embedded contract must parse"),
+        };
+        assert!(contract.matches_constraints(&constraints));
+        let mut swapped = match toml::from_str::<Contract>(CONTRACT) {
+            Ok(contract) => contract,
+            Err(_) => panic!("embedded contract must parse"),
+        };
+        swapped.developer_fallbacks.swap(0, 1);
+        assert!(!swapped.matches_constraints(&constraints));
+        let mut wrong_agent = match toml::from_str::<Contract>(CONTRACT) {
+            Ok(contract) => contract,
+            Err(_) => panic!("embedded contract must parse"),
+        };
+        wrong_agent.controller.cli = "opencode".to_string();
+        assert!(!wrong_agent.matches_constraints(&constraints));
+        let mut wrong_reviewer_fallback = match toml::from_str::<Contract>(CONTRACT) {
+            Ok(contract) => contract,
+            Err(_) => panic!("embedded contract must parse"),
+        };
+        wrong_reviewer_fallback.reviewer_fallback.registry_key = "codex_gpt_6_2_sol".to_string();
+        assert!(!wrong_reviewer_fallback.matches_constraints(&constraints));
+    }
+
+    #[test]
+    fn the_exclusion_list_must_be_declared() {
+        assert!(!registry().excluded_providers_are_empty());
+        let without =
+            REGISTRY_FIXTURE.replace("excluded_providers:\n  - provider: \"cursor\"\n", "");
+        let without = match registry::parse(&without) {
+            Some(registry) => registry,
+            None => panic!("fixture without exclusions must parse"),
+        };
+        assert!(without.excluded_providers_are_empty());
     }
 
     #[test]
