@@ -9,13 +9,10 @@
 //! `resolve` derives the ROUTING baseline from the embedded contract itself, so
 //! a caller cannot supply a baseline that disagrees with the validated policy.
 //!
-//! 4A-3.2 lands the resolver and its tests; the CLI consumer (`config
-//! validate`/`show`/`explain`) arrives in 4A-3.3, so the non-test target has no
-//! caller yet. Two defensive branches (`ROLE_BINDING_MISSING`,
-//! `FALLBACK_CHAIN_TOO_LONG`) are unreachable for a Profile that `profile::parse`
-//! accepted; they stay so a future parser change fails closed instead of
-//! panicking. Remove the allowance when the wiring lands.
-#![allow(dead_code)]
+//! 4A-3.3 wires the CLI (`config validate`/`show`/`explain`). Two defensive
+//! branches (`ROLE_BINDING_MISSING`, `FALLBACK_CHAIN_TOO_LONG`) are unreachable
+//! for a Profile that `profile::parse` accepted; they stay so a future parser
+//! change fails closed instead of panicking.
 
 use std::collections::BTreeMap;
 
@@ -1191,19 +1188,28 @@ effort = "high"
     #[test]
     fn capability_gaps_are_reported_per_slot() {
         let registry = registry();
-        let doc = PROFILE.replace(
-            "model = \"opencode_glm_5_4\"",
-            "model = \"opencode_glm_5_4\"\nrequired_capabilities = [\"model_call\", \"session_ref\"]",
-        );
-        let config = resolve_profile(&doc, &registry);
-        assert!(codes(&config).contains(&"CAPABILITY_UNVERIFIED"));
-        let path = config
-            .violations
-            .iter()
-            .find(|violation| violation.code == "CAPABILITY_UNVERIFIED")
-            .map(|violation| violation.path.as_str())
-            .unwrap_or_default();
-        assert_eq!(path, "roles.R3_PRIMARY_DEVELOPER.required_capabilities");
+        // Both Schema §3.8 capabilities that no built-in Agent verifies must
+        // block the slot through the resolver, not only in the frozen table.
+        for capability in ["session_ref", "tool_permissions"] {
+            let doc = PROFILE.replace(
+                "model = \"opencode_glm_5_4\"",
+                &format!(
+                    "model = \"opencode_glm_5_4\"\nrequired_capabilities = [\"model_call\", \"{capability}\"]"
+                ),
+            );
+            let config = resolve_profile(&doc, &registry);
+            let paths: Vec<&str> = config
+                .violations
+                .iter()
+                .filter(|violation| violation.code == "CAPABILITY_UNVERIFIED")
+                .map(|violation| violation.path.as_str())
+                .collect();
+            assert!(
+                paths.contains(&"roles.R3_PRIMARY_DEVELOPER.required_capabilities"),
+                "{capability}: {paths:?}"
+            );
+            assert_eq!(config.authorization, "NOT_AUTHORIZED", "{capability}");
+        }
     }
 
     #[test]

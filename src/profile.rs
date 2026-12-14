@@ -31,7 +31,7 @@ pub(crate) const AUTHORIZED_SLOTS: [&str; 6] = [
     "R8_INDEPENDENT_REVIEWER",
 ];
 
-const KNOWN_SLOTS: [&str; 11] = [
+pub(crate) const KNOWN_SLOTS: [&str; 11] = [
     "R0_CONTROLLER",
     "R1_SENIOR_PLANNER",
     "R2_ARCHITECT",
@@ -107,6 +107,9 @@ pub(crate) struct Profile {
 #[derive(Debug, Serialize)]
 pub(crate) struct Source {
     pub(crate) kind: &'static str,
+    /// Set for a Profile source; omitted for sources without a stable id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) id: Option<String>,
     pub(crate) path: String,
     pub(crate) sha256: String,
 }
@@ -278,15 +281,8 @@ pub(crate) fn load(name: &str) -> Result<(Profile, String), LoadError> {
             "name",
         )]));
     }
-    let home = env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_dir())
-        .ok_or(LoadError::Path)?;
-    let xdg = env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".config"));
-    let root = match fs::canonicalize(&xdg) {
+    let root = config_root().ok_or(LoadError::Path)?;
+    let root = match fs::canonicalize(&root) {
         Ok(root) => root,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(LoadError::Unknown),
         Err(_) => return Err(LoadError::Path),
@@ -693,6 +689,71 @@ fn is_param_key(key: &str) -> bool {
     matches!(
         key,
         "timeout_s" | "max_attempts" | "max_repair_rounds" | "concurrency"
+    )
+}
+
+/// Enumerates `$XDG_CONFIG_HOME/agyflow/profiles` with the same component-wise
+/// `NOFOLLOW` walk as `load`. A missing root or `profiles/` directory is an
+/// empty list; any other open or read failure is a path defect. Entries whose
+/// stem is not an addressable name are skipped, so an arbitrary file name is
+/// never echoed.
+pub(crate) fn list_names() -> Result<Vec<(String, String)>, LoadError> {
+    let Some(root) = config_root() else {
+        return Err(LoadError::Path);
+    };
+    let root = match fs::canonicalize(&root) {
+        Ok(root) => root,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(LoadError::Path),
+    };
+    let agyflow = match open_component(open_directory(&root)?, "agyflow") {
+        Ok(directory) => directory,
+        Err(LoadError::Unknown) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let profiles = match open_component(agyflow, "profiles") {
+        Ok(directory) => directory,
+        Err(LoadError::Unknown) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let directory = rustix::fs::Dir::read_from(&profiles).map_err(|_| LoadError::Path)?;
+    let mut names = Vec::new();
+    for entry in directory {
+        let Ok(entry) = entry else {
+            return Err(LoadError::Path);
+        };
+        let Some(file_name) = entry.file_name().to_str().ok() else {
+            continue;
+        };
+        let Some(stem) = file_name.strip_suffix(".toml") else {
+            continue;
+        };
+        if name_pattern_ok(stem) {
+            let path = root
+                .join("agyflow")
+                .join("profiles")
+                .join(file_name)
+                .to_string_lossy()
+                .into_owned();
+            names.push((stem.to_owned(), path));
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+/// `$XDG_CONFIG_HOME`, the canonicalised base both `load` and `list_names`
+/// start from. `HOME` must be an absolute directory.
+fn config_root() -> Option<std::path::PathBuf> {
+    let home = env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute() && path.is_dir())?;
+    Some(
+        env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".config")),
     )
 }
 

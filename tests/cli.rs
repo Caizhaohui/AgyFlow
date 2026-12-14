@@ -126,6 +126,78 @@ model = "fixture_reviewer_fallback"
 effort = "high"
 "#;
 
+/// A Profile whose bindings equal `ROUTING.yaml` for the fixture Registry, so
+/// the resolver reaches `AUTHORIZED`. `PROFILE` above deliberately keeps model
+/// keys the fixture Registry does not contain, for the fail-closed tests.
+const VALID_PROFILE: &str = r#"
+schema = "agyflow.profile"
+version = 1
+name = "standard"
+description = "authorized fixture profile"
+
+[roles.R0_CONTROLLER]
+agent = "agy"
+provider = "fixture"
+model = "agy_gemini_hydrogen_medium"
+effort = "medium"
+
+[roles.R2_ARCHITECT]
+agent = "codex"
+provider = "fixture"
+model = "codex_gpt_6_2_astra"
+effort = "high"
+required_capabilities = ["model_call", "read_only", "effort_control"]
+
+[roles.R3_PRIMARY_DEVELOPER]
+agent = "opencode"
+provider = "fixture"
+model = "opencode_glm_5_4"
+
+[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "fixture"
+model = "opencode_gemini_4_hydrogen"
+
+[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "fixture"
+model = "opencode_deepseek_flash"
+
+[roles.R4_SECONDARY_DEVELOPER]
+agent = "opencode"
+provider = "fixture"
+model = "opencode_glm_5_3_flash"
+
+[[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "fixture"
+model = "opencode_gemini_4_hydrogen"
+
+[[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "fixture"
+model = "opencode_deepseek_flash"
+
+[roles.R7_SCIENTIFIC_ANALYST]
+agent = "agy"
+provider = "fixture"
+model = "agy_gemini_neon_high"
+effort = "high"
+
+[roles.R8_INDEPENDENT_REVIEWER]
+agent = "codex"
+provider = "fixture"
+model = "codex_gpt_6_2_sol"
+effort = "high"
+required_capabilities = ["model_call", "read_only", "effort_control"]
+
+[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]
+agent = "agy"
+provider = "fixture"
+model = "agy_gemini_neon_high"
+effort = "high"
+"#;
+
 struct Fixture {
     temp: TempDir,
     project: PathBuf,
@@ -237,7 +309,9 @@ impl Fixture {
                 false,
             ),
         ] {
-            registry.push_str(&format!("  {key}:\n    cli: {cli}\n    model_id: {model}\n    default_effort: {effort}\n    supported_efforts: [{effort}]\n    enabled: true\n    fallback_eligible: {fallback}\n    authorization_scope: [{scope}]\n"));
+            registry.push_str(&format!(
+                "  {key}:\n    cli: {cli}\n    provider: fixture\n    model_id: {model}\n    default_effort: {effort}\n    supported_efforts: [{effort}]\n    enabled: true\n    fallback_eligible: {fallback}\n    authorization_scope: [{scope}]\n"
+            ));
         }
         registry.push_str("excluded_providers:\n  - provider: 'fixture-excluded/*'\n");
         fs::write(policies.join("MODEL_REGISTRY.yaml"), registry)?;
@@ -1088,40 +1162,381 @@ fn profile_fingerprint(doc: &str) -> Result<String, Box<dyn std::error::Error>> 
     Ok(format!("{:x}", digest.finalize()))
 }
 
+fn effective_fingerprint(input: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"agyflow/effective-config/v1\0");
+    digest.update((input.len() as u64).to_be_bytes());
+    digest.update(input.as_bytes());
+    format!("{:x}", digest.finalize())
+}
+
 #[test]
-fn config_validate_reports_the_structure_stage() -> Result<(), Box<dyn std::error::Error>> {
+fn config_validate_runs_the_full_pipeline() -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
-    f.profile("standard", PROFILE)?;
+    f.profile("standard", VALID_PROFILE)?;
     let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
     assert_eq!(output.status.code(), Some(0));
     let value: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["schema"], "agyflow.config");
     assert_eq!(value["command"], "config.validate");
     assert_eq!(value["state"], "PASS");
-    assert_eq!(value["stage"], "STRUCTURE");
+    assert_eq!(value["stage"], "AUTHORIZE");
     assert_eq!(value["dry_run"], Value::Bool(true));
     assert_eq!(value["validation"], "PASS");
-    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["authorization"], "AUTHORIZED");
     assert_eq!(value["binding"], "NOT_BOUND");
+    assert_eq!(value["pending"], serde_json::json!(["BIND"]));
     assert_eq!(value["violations"].as_array().map(Vec::len), Some(0));
 
     let fingerprint = value["profile"]["fingerprint"]
         .as_str()
         .ok_or("fingerprint")?;
     assert_eq!(fingerprint.len(), 64);
-    assert_eq!(fingerprint, profile_fingerprint(PROFILE)?);
+    assert_eq!(fingerprint, profile_fingerprint(VALID_PROFILE)?);
+    assert_eq!(value["profile"]["name"], "standard");
     assert!(
         value["profile"]["path"]
             .as_str()
             .is_some_and(|path| path.ends_with("/agyflow/profiles/standard.toml"))
     );
 
+    let effective = &value["effective"];
+    assert_eq!(effective["schema"], "agyflow.effective-config");
+    assert_eq!(effective["version"], 1);
+    assert_eq!(effective["profile"]["fingerprint"], fingerprint);
+    assert_eq!(effective["authorization"], "AUTHORIZED");
+    assert_eq!(effective["origin"], "FILE");
+    assert_eq!(
+        effective["roles"].as_object().map(|roles| roles.len()),
+        Some(6)
+    );
+    assert_eq!(
+        effective["roles"]["R3_PRIMARY_DEVELOPER"]["model"],
+        "opencode_glm_5_4"
+    );
+    assert_eq!(
+        effective["roles"]["R3_PRIMARY_DEVELOPER"]["fallbacks"][1]["model"],
+        "opencode_deepseek_flash"
+    );
+    assert_eq!(effective["defaults"]["timeout_s"], 1800);
+    for nested in ["fingerprint", "fingerprint_input", "provenance"] {
+        assert!(
+            effective.get(nested).is_none(),
+            "{nested} must stay in the envelope"
+        );
+    }
+
+    let input = value["fingerprint_input"]
+        .as_str()
+        .ok_or("fingerprint_input")?;
+    assert_eq!(value["fingerprint"], effective_fingerprint(input));
+    let parsed: Value = serde_json::from_str(input)?;
+    assert_eq!(&parsed, effective);
+
     let source_sha256 = value["sources"][0]["sha256"].as_str().ok_or("sha256")?;
     assert_eq!(
         source_sha256,
-        format!("{:x}", Sha256::digest(PROFILE.as_bytes()))
+        format!("{:x}", Sha256::digest(VALID_PROFILE.as_bytes()))
     );
     assert_eq!(value["sources"][0]["kind"], "PROFILE");
+    assert_eq!(value["sources"][0]["id"], "standard");
+    assert_eq!(
+        value["provenance"]["roles.R3_PRIMARY_DEVELOPER.model"]["winner"],
+        "PROFILE"
+    );
+    assert_eq!(value["policy"]["source"], "AUTHORITATIVE");
+    assert_eq!(value["policy"]["validation"], "PASS");
+    assert_eq!(
+        value["constraints"]["fingerprint"].as_str().map(str::len),
+        Some(64)
+    );
+    Ok(())
+}
+
+#[test]
+fn config_validate_never_widens_an_unauthorized_profile() -> Result<(), Box<dyn std::error::Error>>
+{
+    let f = Fixture::new()?;
+    f.profile(
+        "standard",
+        &VALID_PROFILE.replace(
+            "model = \"opencode_glm_5_4\"",
+            "model = \"fixture_primary\"",
+        ),
+    )?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    // The command completed; only authorization is withheld.
+    assert_eq!(value["state"], "PASS");
+    assert_eq!(value["validation"], "PASS");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["stage"], "AUTHORIZE");
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        let codes: Vec<&str> = violations
+            .iter()
+            .filter_map(|item| item["code"].as_str())
+            .collect();
+        codes.contains(&"MODEL_UNKNOWN") && codes.contains(&"PROFILE_NOT_AUTHORIZED")
+    }));
+    let role = &value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"];
+    assert_eq!(role["model"], "[REDACTED_MODEL]");
+    assert_eq!(role["provider"], "[REDACTED_PROVIDER]");
+    let body = String::from_utf8_lossy(&output.stdout);
+    assert!(!body.contains("fixture_primary"));
+    Ok(())
+}
+
+#[test]
+fn config_show_and_explain_follow_the_same_envelope() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    let validated: Value = serde_json::from_slice(
+        &f.run(&["config", "validate", "--profile", "standard", "--json"])?
+            .stdout,
+    )?;
+    let output = f.run(&["config", "show", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let shown: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(shown["command"], "config.show");
+    assert_eq!(shown["effective"], validated["effective"]);
+    assert_eq!(shown["fingerprint"], validated["fingerprint"]);
+    assert_eq!(shown["fingerprint_input"], validated["fingerprint_input"]);
+    assert_eq!(shown["provenance"], validated["provenance"]);
+
+    let output = f.run(&["config", "show", "--profile", "standard"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout)?;
+    assert!(text.contains("effective.roles.R3_PRIMARY_DEVELOPER.model = \"opencode_glm_5_4\""));
+    assert!(!text.contains("provenance"));
+
+    for (field, winner) in [
+        ("roles.R3_PRIMARY_DEVELOPER.model", "PROFILE"),
+        ("defaults.timeout_s", "BUILTIN"),
+        ("roles.R3_PRIMARY_DEVELOPER.fallbacks.0.effort", "PROFILE"),
+        ("authorization", "BUILTIN"),
+    ] {
+        let output = f.run(&[
+            "config",
+            "explain",
+            "--profile",
+            "standard",
+            "--field",
+            field,
+            "--json",
+        ])?;
+        assert_eq!(output.status.code(), Some(0), "{field}");
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["explain"]["field"], field);
+        assert_eq!(value["explain"]["winner"], winner, "{field}");
+    }
+
+    let output = f.run(&[
+        "config",
+        "explain",
+        "--profile",
+        "standard",
+        "--field",
+        "roles.R3_PRIMARY_DEVELOPER.model",
+        "--json",
+    ])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["explain"]["value"], "opencode_glm_5_4");
+    assert_eq!(value["explain"]["shadowed"], serde_json::json!(["BUILTIN"]));
+
+    let output = f.run(&[
+        "config",
+        "explain",
+        "--profile",
+        "standard",
+        "--field",
+        "secret_role.model",
+        "--json",
+    ])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "CONFIG_FIELD_UNKNOWN")
+    }));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("secret_role"));
+    Ok(())
+}
+
+#[test]
+fn list_commands_report_structure_and_fail_closed() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    // Pin the probes to absent paths so `agents list` never reports a host
+    // installation as a fixture fact.
+    let absent = f.temp.path().join("absent");
+    f.global(&format!(
+        "schema = 1\n[cli]\nagy = {}\nopencode = {}\ncodex = {}\n",
+        quoted_path(&absent)?,
+        quoted_path(&absent)?,
+        quoted_path(&absent)?
+    ))?;
+
+    let output = f.run(&["profiles", "list", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let empty: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(empty["profiles"].as_array().map(Vec::len), Some(0));
+
+    f.profile("standard", VALID_PROFILE)?;
+    f.profile("broken", "schema = 1\n")?;
+    fs::write(f.xdg.join("agyflow/profiles/Bad Name.toml"), VALID_PROFILE)?;
+    fs::write(f.xdg.join("agyflow/profiles/notes.txt"), "ignored")?;
+    let output = f.run(&["profiles", "list", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let listed: Value = serde_json::from_slice(&output.stdout)?;
+    let entries = listed["profiles"].as_array().ok_or("profiles")?;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["name"], "broken");
+    assert_eq!(entries[0]["validation"], "FAIL");
+    assert_eq!(entries[0]["authorization"], "NOT_AUTHORIZED");
+    assert!(entries[0]["violations"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item["code"] == "PROFILE_SCHEMA_INVALID")
+    }));
+    assert_eq!(entries[1]["name"], "standard");
+    assert_eq!(entries[1]["validation"], "PASS");
+    assert_eq!(entries[1]["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(entries[1]["selected"], false);
+    assert_eq!(entries[1]["allowed_for_project"], false);
+    assert_eq!(
+        entries[1]["fingerprint"],
+        profile_fingerprint(VALID_PROFILE)?
+    );
+    let body = String::from_utf8_lossy(&output.stdout);
+    assert!(!body.contains("Bad Name"));
+    assert!(!body.contains("notes.txt"));
+
+    let output = f.run(&["roles", "list", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let roles: Value = serde_json::from_slice(&output.stdout)?;
+    let roles = roles["roles"].as_array().ok_or("roles")?;
+    assert_eq!(roles.len(), 11);
+    assert_eq!(roles[0]["slot"], "R0_CONTROLLER");
+    assert_eq!(roles[0]["authorization"], "AUTHORIZED");
+    assert_eq!(roles[0]["required_effort"], "medium");
+    assert_eq!(roles[1]["slot"], "R1_SENIOR_PLANNER");
+    assert_eq!(roles[1]["authorization"], "KNOWN_NOT_AUTHORIZED");
+    assert_eq!(roles[1]["max_fallbacks"], 0);
+    assert_eq!(roles[1]["required_effort"], Value::Null);
+    assert_eq!(roles[2]["slot"], "R2_ARCHITECT");
+    assert_eq!(roles[2]["required_effort"], "high");
+    assert_eq!(roles[3]["max_fallbacks"], 2);
+    assert_eq!(roles[8]["slot"], "R8_INDEPENDENT_REVIEWER");
+    assert_eq!(roles[8]["max_fallbacks"], 1);
+
+    let output = f.run(&["agents", "list", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let agents: Value = serde_json::from_slice(&output.stdout)?;
+    let agents = agents["agents"].as_array().ok_or("agents")?;
+    assert_eq!(agents.len(), 3);
+    for (index, cli) in ["agy", "opencode", "codex"].into_iter().enumerate() {
+        assert_eq!(agents[index]["id"], cli);
+        assert_eq!(agents[index]["cli"], cli);
+        assert_eq!(
+            agents[index]["capabilities"]
+                .as_object()
+                .map(|items| items.len()),
+            Some(6)
+        );
+        assert_eq!(agents[index]["capabilities"]["session_ref"], "UNVERIFIED");
+        assert_eq!(
+            agents[index]["capabilities"]["tool_permissions"],
+            "UNVERIFIED"
+        );
+        assert!(agents[index].get("executable").is_none());
+    }
+    assert_eq!(agents[0]["capabilities"]["effort_control"], "DECLARED");
+    assert_eq!(agents[1]["capabilities"]["effort_control"], "UNVERIFIED");
+    assert_eq!(agents[2]["capabilities"]["effort_control"], "VERIFIED");
+
+    let output = f.run(&["models", "list", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let models: Value = serde_json::from_slice(&output.stdout)?;
+    let models = models["models"].as_array().ok_or("models")?;
+    assert_eq!(models.len(), 8);
+    assert!(models.iter().all(|model| model["provider"] == "fixture"));
+    assert_eq!(models[0]["key"], "agy_gemini_hydrogen_medium");
+    assert_eq!(models[0]["model_id"], "fixture-hydrogen");
+
+    let output = f.run(&["models", "list", "--role", "R3_PRIMARY_DEVELOPER", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let filtered: Value = serde_json::from_slice(&output.stdout)?;
+    let filtered = filtered["models"].as_array().ok_or("models")?;
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0]["key"], "opencode_glm_5_4");
+
+    let output = f.run(&["models", "list", "--role", "R1_SENIOR_PLANNER", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let filtered: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(
+        filtered["models"].as_array().map(Vec::len),
+        Some(0),
+        "no model is authorized for an unimplemented slot"
+    );
+
+    let output = f.run(&["models", "list", "--role", "NOPE", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations.iter().any(|item| item["code"] == "ROLE_UNKNOWN")
+    }));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("NOPE"));
+
+    // An unsafe Registry identifier is redacted, never echoed.
+    let registry = f.policies.join("MODEL_REGISTRY.yaml");
+    let source = fs::read_to_string(&registry)?;
+    fs::write(
+        &registry,
+        source.replace("model_id: fixture/glm", "model_id: sk-fixture"),
+    )?;
+    let output = f.run(&["models", "list", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "MODEL_ID_UNSAFE")
+    }));
+    let glm = value["models"]
+        .as_array()
+        .and_then(|models| {
+            models
+                .iter()
+                .find(|model| model["key"] == "opencode_glm_5_4")
+        })
+        .ok_or("glm entry")?;
+    assert_eq!(glm["model_id"], "[REDACTED]");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("sk-fixture"));
+    Ok(())
+}
+
+#[test]
+fn profiles_list_refuses_a_symlinked_config_root() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let elsewhere = f.temp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere)?;
+    fs::write(elsewhere.join("standard.toml"), VALID_PROFILE)?;
+    let profiles = f.xdg.join("agyflow/profiles");
+    fs::create_dir_all(&profiles)?;
+    fs::remove_dir(&profiles)?;
+    symlink(&elsewhere, &profiles)?;
+    let output = f.run(&["profiles", "list", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+    }));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("standard"));
     Ok(())
 }
 
@@ -1187,8 +1602,12 @@ fn config_validate_without_a_profile_never_passes() -> Result<(), Box<dyn std::e
 fn config_validate_enforces_the_size_encoding_and_bom_rules()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
-    // The boundary is inclusive: exactly 64 KiB is still inside the limit.
-    let padded = format!("{PROFILE}{}", " ".repeat(64 * 1024 - PROFILE.len()));
+    // The boundary is inclusive: exactly 64 KiB is still inside the limit, and
+    // the padded Profile is resolver-valid so exit 0 means the whole pipeline.
+    let padded = format!(
+        "{VALID_PROFILE}{}",
+        " ".repeat(64 * 1024 - VALID_PROFILE.len())
+    );
     assert_eq!(padded.len(), 64 * 1024);
     f.profile("standard", &padded)?;
     let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;

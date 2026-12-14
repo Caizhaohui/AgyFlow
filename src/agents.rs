@@ -32,6 +32,11 @@ const AGENTS: [Agent; 3] = [
     },
 ];
 
+/// The frozen built-in table, in Schema §3.8 order.
+pub(crate) fn all() -> &'static [Agent] {
+    &AGENTS
+}
+
 /// Looks up an agent by its CLI name.
 pub(crate) fn lookup(cli: &str) -> Option<&'static Agent> {
     AGENTS.iter().find(|agent| agent.cli == cli)

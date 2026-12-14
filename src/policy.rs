@@ -107,7 +107,8 @@ struct Routing {
 /// constructor: no other module can build a `Policy` literal or rewrite
 /// `validation`, `version` or `fingerprint`, and `PolicyRef` can therefore
 /// trust the values it reads. `runtime` stays crate-visible because it is not
-/// part of that proof.
+/// part of that proof: it is the diagnostic Runtime summary that `gate` reads,
+/// and mutating it cannot mint a `PolicyRef` or change `resolve`'s result.
 #[derive(Serialize)]
 pub struct Policy {
     version: Option<&'static str>,
@@ -129,6 +130,10 @@ impl Policy {
 
     pub(crate) fn fingerprint(&self) -> Option<&str> {
         self.fingerprint.as_deref()
+    }
+
+    pub(crate) fn source(&self) -> &'static str {
+        self.source
     }
 
     pub(crate) fn validation(&self) -> &'static str {
@@ -279,6 +284,13 @@ impl Policy {
         self.controller_model = Some(model.to_owned());
         self.controller_reasoning = Some(reasoning.to_owned());
     }
+}
+
+/// The authoritative Registry the resolver must use for this policy directory.
+/// `None` means the document is missing or fails the closed parse, which makes
+/// the full pipeline fail closed before any binding is authorized.
+pub(crate) fn registry(config: &Config) -> Option<Registry> {
+    registry::parse(&read_text(&config.policy_dir.join("MODEL_REGISTRY.yaml")).ok()?)
 }
 
 impl Contract {

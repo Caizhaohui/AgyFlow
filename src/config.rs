@@ -5,6 +5,7 @@ use std::{
 };
 
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -44,6 +45,9 @@ pub struct Config {
     pub policy_source: &'static str,
     pub runtime_dir: Option<PathBuf>,
     pub expected_policy_fingerprint: Option<String>,
+    /// The global file that was actually read, with the SHA-256 of its raw
+    /// bytes, for the `sources[]` audit trail.
+    pub global_source: Option<(PathBuf, String)>,
 }
 
 impl Config {
@@ -58,7 +62,7 @@ impl Config {
             .unwrap_or_else(|| home.join(".config"));
         let path = xdg.join("agyflow/config.toml");
         let legacy_path = xdg.join("agy-collab/config.toml");
-        let global = read_global(&path, &legacy_path)?;
+        let (global, global_source) = read_global(&path, &legacy_path)?;
         let Global {
             schema,
             policy_dir,
@@ -108,25 +112,35 @@ impl Config {
             cli,
             runtime_dir,
             expected_policy_fingerprint,
+            global_source,
         })
     }
 }
 
-fn read_global(path: &Path, legacy_path: &Path) -> Result<Global, Error> {
+type GlobalSource = Option<(PathBuf, String)>;
+
+fn read_global(path: &Path, legacy_path: &Path) -> Result<(Global, GlobalSource), Error> {
     for candidate in [path, legacy_path] {
         match read_text(candidate) {
-            Ok(data) => return toml::from_str(&data).map_err(|_| Error::Schema),
+            Ok(data) => {
+                let global = toml::from_str(&data).map_err(|_| Error::Schema)?;
+                let sha256 = format!("{:x}", Sha256::digest(data.as_bytes()));
+                return Ok((global, Some((candidate.to_path_buf(), sha256))));
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(_) => return Err(Error::Read),
         }
     }
-    Ok(Global {
-        schema: 1,
-        policy_dir: None,
-        runtime_dir: None,
-        expected_policy_fingerprint: None,
-        cli: Executables::default(),
-    })
+    Ok((
+        Global {
+            schema: 1,
+            policy_dir: None,
+            runtime_dir: None,
+            expected_policy_fingerprint: None,
+            cli: Executables::default(),
+        },
+        None,
+    ))
 }
 
 pub fn read_text(path: &Path) -> io::Result<String> {
