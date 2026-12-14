@@ -423,6 +423,8 @@ roles.R3_PRIMARY_DEVELOPER.[REDACTED_FIELD]  PROFILE_UNKNOWN_FIELD
 
 未知**角色名**不回显，响应为 `roles.[REDACTED_ROLE]`；未知顶层段同理。这样「把敏感串粘进键名」不会通过错误信息泄露。
 
+文档级固定路径：`document`（解析、编码、BOM、规范化失败）与 `constraints`（内嵌约束集自相矛盾，属二进制缺陷，不是用户字段）。两者都不来自用户输入。
+
 ## 7. 规范化与指纹
 
 ### 7.1 定义

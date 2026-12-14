@@ -160,16 +160,17 @@ impl Constraints {
     }
 
     /// Authorized slots in the Profile document order (R0, R2, R3, R4, R7, R8).
-    /// The parser refuses to run if this diverges from its own table.
-    pub(crate) fn slot_names(&self) -> [&str; 6] {
-        [
+    /// `None` means the developer slots are not the expected pair; the parser
+    /// treats that as a divergence and fails closed instead of indexing.
+    pub(crate) fn slot_names(&self) -> Option<[&str; 6]> {
+        Some([
             self.controller.role.as_str(),
             self.architect.role.as_str(),
-            self.developer.roles[0].as_str(),
-            self.developer.roles[1].as_str(),
+            self.developer.roles.first()?.as_str(),
+            self.developer.roles.get(1)?.as_str(),
             self.scientist.role.as_str(),
             self.reviewer.role.as_str(),
-        ]
+        ])
     }
 
     /// Declared ranges for execution parameters, in `[limits]` order:
@@ -265,6 +266,16 @@ impl Constraints {
 /// Loads and verifies the embedded constraint set.
 pub(crate) fn load() -> Result<Constraints, ConstraintError> {
     parse(DOC)
+}
+
+/// A verified constraint set with a truncated developer slot pair, so the
+/// parser's divergence guard can be exercised without touching the frozen
+/// document or its digest.
+#[cfg(test)]
+pub(crate) fn divergent_for_test() -> Constraints {
+    let mut constraints = load().expect("embedded constraints must load");
+    constraints.developer.roles.truncate(1);
+    constraints
 }
 
 fn parse(doc: &str) -> Result<Constraints, ConstraintError> {

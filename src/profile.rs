@@ -141,7 +141,7 @@ pub(crate) fn parse_with(
     }
     // The slot table lives in the embedded constraint set; a divergence means
     // the binary and the reviewed constraints disagree, so fail closed.
-    if constraints.slot_names() != AUTHORIZED_SLOTS {
+    if constraints.slot_names() != Some(AUTHORIZED_SLOTS) {
         return Err(vec![violation("PROFILE_SCHEMA_INVALID", "constraints")]);
     }
     let mut violations = Vec::new();
@@ -1160,6 +1160,33 @@ required_capabilities = ["model_call", "read_only"]
             codes(&DOC.replace("schema = \"agyflow.profile\"", "schema = \"agyflow.profile"))
                 .contains(&"PROFILE_SCHEMA_INVALID")
         );
+    }
+
+    #[test]
+    fn a_divergent_constraint_table_fails_closed() {
+        let constraints = crate::constraints::divergent_for_test();
+        match parse_with(DOC, Some("standard"), &constraints) {
+            Ok(_) => panic!("a divergent slot table must be rejected"),
+            Err(violations) => assert!(violations.iter().any(|item| {
+                item.code == "PROFILE_SCHEMA_INVALID" && item.path == "constraints"
+            })),
+        }
+    }
+
+    #[test]
+    fn a_wrong_typed_fallback_member_names_the_fallback() {
+        let doc = DOC.replace(
+            "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"",
+            "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = 5",
+        );
+        assert_ne!(doc, DOC);
+        match parse(&doc, Some("standard")) {
+            Ok(_) => panic!("a wrong-typed fallback member must be rejected"),
+            Err(violations) => assert!(violations.iter().any(|item| {
+                item.code == "PROFILE_SCHEMA_INVALID"
+                    && item.path == "roles.R8_INDEPENDENT_REVIEWER.fallbacks.agent"
+            })),
+        }
     }
 
     fn profile_load(name: &str) -> LoadError {

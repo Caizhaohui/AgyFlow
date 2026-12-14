@@ -7,6 +7,7 @@ use std::{
     process::{Command, Output},
 };
 
+use rustix::fs::{CWD, Mode, mkfifoat};
 use rustix::process::geteuid;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -1211,7 +1212,7 @@ fn config_validate_enforces_the_size_encoding_and_bom_rules()
     assert!(value["violations"].as_array().is_some_and(|violations| {
         violations
             .iter()
-            .any(|item| item["code"] == "PROFILE_SCHEMA_INVALID")
+            .any(|item| item["code"] == "PROFILE_SCHEMA_INVALID" && item["path"] == "document")
     }));
 
     // A BOM is rejected even though the TOML lexer would silently skip it.
@@ -1222,7 +1223,7 @@ fn config_validate_enforces_the_size_encoding_and_bom_rules()
     assert!(value["violations"].as_array().is_some_and(|violations| {
         violations
             .iter()
-            .any(|item| item["code"] == "PROFILE_SCHEMA_INVALID")
+            .any(|item| item["code"] == "PROFILE_SCHEMA_INVALID" && item["path"] == "document")
     }));
     Ok(())
 }
@@ -1246,7 +1247,13 @@ fn config_validate_refuses_non_regular_and_symlinked_profile_files()
     }));
 
     fs::remove_file(profiles.join("standard.toml"))?;
-    fs::create_dir(profiles.join("standard.toml"))?;
+    // A FIFO is openable but not a regular file: without the `is_file` guard
+    // the read would succeed with zero bytes and report a schema defect.
+    mkfifoat(
+        CWD,
+        profiles.join("standard.toml"),
+        Mode::from_bits_truncate(0o600),
+    )?;
     let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
     assert_eq!(output.status.code(), Some(2));
     let value: Value = serde_json::from_slice(&output.stdout)?;
@@ -1290,6 +1297,39 @@ fn config_validate_reports_role_specific_fallback_ceilings()
         violations
             .iter()
             .any(|item| item["code"] == "ESCALATION_FORBIDDEN")
+    }));
+
+    // R8 authorizes exactly one fallback; a second exceeds the chain ceiling.
+    let reviewer = PROFILE.replace(
+        "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"\nprovider = \"fixture\"\nmodel = \"fixture_reviewer_fallback\"\neffort = \"high\"",
+        "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"\nprovider = \"fixture\"\nmodel = \"fixture_reviewer_fallback\"\neffort = \"high\"\n\n[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"opencode\"\nprovider = \"fixture\"\nmodel = \"fixture_secondary_quota\"\neffort = \"high\"",
+    );
+    assert_ne!(reviewer, PROFILE);
+    f.profile("standard", &reviewer)?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "FALLBACK_CHAIN_TOO_LONG")
+    }));
+    Ok(())
+}
+
+#[test]
+fn config_validate_reports_a_missing_config_root_as_unknown()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", PROFILE)?;
+    fs::remove_dir_all(&f.xdg)?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_UNKNOWN")
     }));
     Ok(())
 }

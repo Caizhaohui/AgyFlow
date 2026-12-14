@@ -98,7 +98,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 `config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。在 4A-4 授权记录格式冻结前，任何偏离 `ROUTING.yaml` 的 Profile 都返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0。
 
-4A-3.1 的 `STRUCTURE` 阶段尚未求值授权与绑定：此时 `0` 仅表示「Profile 文档结构通过」，`authorization = NOT_AUTHORIZED`、`binding = NOT_BOUND`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`。未提供 `--profile` 时命令**不读取任何文件**，返回 `PROFILE_NOT_RESOLVED` 与退出码 2，绝不返回 `0`。
+4A-3.1 的 `STRUCTURE` 阶段尚未求值授权与绑定：此时 `0` 仅表示「Profile 文档结构通过」，`authorization = NOT_AUTHORIZED`、`binding = NOT_BOUND`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`。未提供 `--profile` 时命令**不读取任何 Profile 文件**（全局配置与项目元数据仍照常加载），返回 `PROFILE_NOT_RESOLVED` 与退出码 2，绝不返回 `0`；全局配置本身不可读或版本不符时更早失败关闭。
 
 ## 7. JSON 契约
 
