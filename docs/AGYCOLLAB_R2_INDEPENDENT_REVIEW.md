@@ -800,3 +800,24 @@ P2：provenance 对未声明的 `effort`/`fallbacks` 误记 `PROFILE`；`PolicyR
 | 结论 | 待复核（修复涉及授权入口与脱敏，需独立确认） |
 
 处置：provenance 改按声明判定；`PolicyRef::new` 拒绝未通过验证的策略；未注册模型替换为 `[REDACTED_MODEL]`；`resolve` 返回 `Result`；违规按阶段排序；`E` 字段表与 null/物化规则写入 Schema §7；矩阵计划名与向量标为未落地并把 `CFG-FB-06`/`CFG-LIM-08` 绑定到真实测试；`policy = PASS` 不保证可解析的边界写明；行号引用改为函数名。
+
+## 4A-3.2 第二轮复审（2026-12-14，`709eb1b`/`d49ce4c`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `709eb1b`（代码）+ `d49ce4c`（文档），Slurm job `3552182` |
+| 结论 | **`ACCEPT_WITH_LIMITATIONS`**（0 个 FAIL/P1；3 个 P2 + 8 个 P3） |
+
+已确认关闭：P2-1 provenance 只在声明时记 `PROFILE` 且断言可失败；P2-2 `PolicyRef` 私有字段 + 验证门槛；P2-3 未注册模型键脱敏；P3-1 `E` 字段集/可空/物化规则三处一致；P3-2 `resolve` 传播序列化错误；P3-3 文档注释回位；P3-5 行号引用改函数名；P3-6 死代码豁免写明防御分支；P3-7 `policy = PASS` 不保证可解析的边界。
+
+新发现 P2：`resolve` 单独接收 `baseline`，调用方可传入与已验证策略不一致的 baseline（授权证明不结构化）；§14 仍称「全绿；§12.1 逐行可追溯」，而 §12.1 是计划名。
+新发现 P3：`agent`/`provider` 仍原样输出用户文本；能力与回退的排序阶段与 Schema §6 步骤顺序相反；Architecture 仍列 `UNVERIFIED` 且把 `provenance` 画在 `effective` 内；`SerialisationError` 无 `Display`；脱敏/`PolicyRef`/排除/不安全标识符/升级用测试强度不足；`[REDACTED_MODEL]` 可能与未来 Registry 键冲突；DEVELOPMENT_STATE 与矩阵仍停在 `c7635ca`。
+
+## 4A-3.2 第二轮复审修复（2026-12-14，`a7d49dd`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `a7d49dd`（`f345801` + 三个编译/断言修复），Slurm job `3552319` |
+| 结论 | 待复核（改动再次触及授权入口、脱敏与 Registry 解析） |
+
+处置：`resolve` 自行派生 baseline；`PolicyRef::new` 追加非空版本与小写十六进制；`SerialisationError` 实现 `Display`/`Error`；agent/provider 按 Registry 与内置表脱敏；能力先于回退排序；Registry 模型键改为闭合文法；§12.1 改为「计划名 / 实际测试」双列并标注 `DESIGNED`；Architecture/Schema 统一 authorization 取值与 provenance 信封位置；补齐 provenance、`PolicyRef`、脱敏、排除、不安全标识符、升级、Profile 省略与键文法测试。失败作业 `3552270`（模块路径）、`3552287`（借用）、`3552306`（断言期望）如实保留。
