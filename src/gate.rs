@@ -175,7 +175,7 @@ pub fn evaluate(
     }
     let role_name = role.unwrap_or("UNKNOWN");
     if !policy
-        .roles
+        .roles()
         .iter()
         .any(|authorized| authorized == role_name)
     {
