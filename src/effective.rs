@@ -209,7 +209,10 @@ pub(crate) fn resolve(
         "NOT_AUTHORIZED"
     };
     if !authorized {
-        violations.push(violation("PROFILE_NOT_AUTHORIZED", "authorization"));
+        violations.push(violation(
+            "PROFILE_NOT_AUTHORIZED",
+            "authorization".to_string(),
+        ));
     }
     sort_violations(&mut violations);
 
@@ -307,14 +310,14 @@ fn resolve_role(
     for (index, entry) in binding.fallbacks.iter().enumerate() {
         let entry_path = format!("{path}.fallbacks[{index}]");
         let Some(scope) = fallback_scope(slot, index) else {
-            violations.push(violation("FALLBACK_UNAUTHORIZED", &entry_path));
+            violations.push(violation("FALLBACK_UNAUTHORIZED", entry_path.clone()));
             continue;
         };
         if expected_keys
             .get(index)
             .is_none_or(|key| key != &entry.model)
         {
-            violations.push(violation("FALLBACK_UNAUTHORIZED", &entry_path));
+            violations.push(violation("FALLBACK_UNAUTHORIZED", entry_path.clone()));
         }
         if let Some(model) = check_model(
             registry,
@@ -373,8 +376,8 @@ fn resolve_role(
 /// Model, Agent, Provider, enablement, exclusion, identifier safety and the
 /// `authorization_scope` assertion, in Schema §6 step 7 order.
 #[allow(clippy::too_many_arguments)]
-fn check_model(
-    registry: &Registry,
+fn check_model<'a>(
+    registry: &'a Registry,
     path: &str,
     agent: &str,
     provider: &str,
@@ -382,7 +385,7 @@ fn check_model(
     scope: &str,
     fallback: bool,
     violations: &mut Vec<Violation>,
-) -> Option<&Model> {
+) -> Option<&'a Model> {
     let Some(model) = registry.model(key) else {
         violations.push(violation("MODEL_UNKNOWN", format!("{path}.model")));
         return None;

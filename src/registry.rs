@@ -251,6 +251,7 @@ excluded_providers:
     fn model(cli: &str, model_id: &str) -> Model {
         Model {
             cli: cli.to_string(),
+            provider: None,
             model_id: model_id.to_string(),
             default_effort: "high".to_string(),
             supported_efforts: vec!["high".to_string()],
