@@ -122,12 +122,11 @@ pub(crate) enum LoadError {
 /// Parses a Profile document. All structural violations are collected.
 pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, Vec<Violation>> {
     let mut violations = Vec::new();
-    let value: toml::Value = match doc.parse() {
-        Ok(value) => value,
+    // `Value::from_str` parses a TOML *value*; a document needs the
+    // document deserializer, otherwise every Profile would fail to parse.
+    let root: toml::Table = match toml::from_str(doc) {
+        Ok(root) => root,
         Err(_) => return Err(vec![violation("PROFILE_SCHEMA_INVALID", "")]),
-    };
-    let Some(root) = value.as_table() else {
-        return Err(vec![violation("PROFILE_SCHEMA_INVALID", "")]);
     };
     for key in root.keys() {
         if !matches!(
@@ -238,7 +237,7 @@ pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, V
         name,
         defaults,
         roles,
-        canonical: canonicalise(&value),
+        canonical: canonicalise(&root),
         source_sha256: hex(&Sha256::digest(doc.as_bytes())),
     })
 }
@@ -296,8 +295,8 @@ pub(crate) fn fingerprint(profile: &Profile) -> String {
 
 /// TOML value -> canonical JSON. `serde_json::Map` sorts keys by UTF-8 byte
 /// order, and TOML keys are always strings, so this is deterministic.
-fn canonicalise(value: &toml::Value) -> String {
-    let mut root = value.as_table().cloned().unwrap_or_default();
+fn canonicalise(root: &toml::Table) -> String {
+    let mut root = root.clone();
     root.remove("description");
     serde_json::to_string(&root).unwrap_or_default()
 }
@@ -1036,7 +1035,7 @@ required_capabilities = ["model_call", "read_only"]
     #[test]
     fn canonical_form_is_the_document_without_description() {
         let profile = parse(DOC, Some("standard")).expect("valid");
-        let mut root: toml::Table = DOC.parse().expect("toml");
+        let mut root: toml::Table = toml::from_str(DOC).expect("toml");
         root.remove("description");
         let expected = serde_json::to_string(&root).expect("json");
         assert_eq!(canonical_json(&profile), expected);
