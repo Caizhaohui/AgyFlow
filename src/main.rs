@@ -6,6 +6,7 @@ mod contract;
 mod gate;
 mod policy;
 mod probe;
+mod profile;
 mod project;
 mod project_metadata;
 mod registry;

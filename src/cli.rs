@@ -11,6 +11,7 @@ use crate::{
     contract, gate,
     policy::Policy,
     probe::{self, Probe, Tool},
+    profile,
     project::{self, Project},
     runtime_adapter,
 };
@@ -35,6 +36,9 @@ impl Args {
                     | Command::Policy { json: true }
                     | Command::Gate { json: true, .. }
                     | Command::Contract { json: true }
+                    | Command::Config {
+                        command: ConfigCommand::Validate { json: true, .. }
+                    }
             )
         )
     }
@@ -75,6 +79,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Inspect Profile documents without touching the Runtime
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
     /// Check whether a dedicated native session can be started
     Start {
         #[arg(long)]
@@ -84,6 +93,18 @@ enum Command {
     Resume {
         #[arg(long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigCommand {
+    /// Parse and fingerprint a Profile document (structure stage)
+    Validate {
+        /// Profile name under $XDG_CONFIG_HOME/agyflow/profiles
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -119,6 +140,31 @@ struct Doctor<'a> {
     model_availability: &'static str,
     native_plugin: &'static str,
     launch: &'static str,
+}
+
+#[derive(Serialize)]
+struct ValidateReport {
+    schema: &'static str,
+    version: u32,
+    command: &'static str,
+    state: &'static str,
+    stage: &'static str,
+    dry_run: bool,
+    profile: Option<ProfileSummary>,
+    sources: Vec<profile::Source>,
+    validation: &'static str,
+    authorization: &'static str,
+    binding: &'static str,
+    /// Stages the resolver still has to implement in 4A-3.
+    pending: [&'static str; 3],
+    violations: Vec<profile::Violation>,
+}
+
+#[derive(Serialize)]
+struct ProfileSummary {
+    name: String,
+    fingerprint: String,
+    path: String,
 }
 
 #[derive(Serialize)]
@@ -211,6 +257,9 @@ pub fn run(args: Args) -> Result<u8, Error> {
             report(&decision, json, code)
         }
         Some(Command::Contract { json }) => report(&contract::document(), json, 0),
+        Some(Command::Config {
+            command: ConfigCommand::Validate { profile, json },
+        }) => validate(profile.as_deref(), json),
         Some(Command::Doctor { json }) => {
             let cli = [
                 (Tool::Antigravity, &config.cli.agy),
@@ -245,6 +294,64 @@ pub fn run(args: Args) -> Result<u8, Error> {
         Some(Command::Start { dry_run }) => launch(status, &config, "start", dry_run),
         Some(Command::Resume { dry_run }) => launch(status, &config, "resume", dry_run),
     }
+}
+
+fn validate(name: Option<&str>, json: bool) -> Result<u8, Error> {
+    let mut output = ValidateReport {
+        schema: "agyflow.config",
+        version: 1,
+        command: "config.validate",
+        state: "PASS",
+        stage: "STRUCTURE",
+        dry_run: true,
+        profile: None,
+        sources: Vec::new(),
+        validation: "PASS",
+        authorization: "NOT_AUTHORIZED",
+        binding: "NOT_BOUND",
+        pending: ["RESOLVE", "AUTHORIZE", "BIND"],
+        violations: Vec::new(),
+    };
+    if let Some(name) = name {
+        match profile::load(name) {
+            Ok((parsed, path)) => {
+                let fingerprint = profile::fingerprint(&parsed);
+                output.sources.push(profile::Source {
+                    kind: "PROFILE",
+                    path: path.clone(),
+                    sha256: parsed.source_sha256.clone(),
+                });
+                output.profile = Some(ProfileSummary {
+                    name: parsed.name.clone(),
+                    fingerprint,
+                    path,
+                });
+            }
+            Err(profile::LoadError::Invalid(violations)) => {
+                output.state = "FAIL";
+                output.validation = "FAIL";
+                output.violations = violations;
+            }
+            Err(profile::LoadError::Unknown) => {
+                output.state = "FAIL";
+                output.validation = "FAIL";
+                output.violations.push(profile::Violation {
+                    code: "PROFILE_UNKNOWN",
+                    path: "profile".to_string(),
+                });
+            }
+            Err(profile::LoadError::Path) => {
+                output.state = "FAIL";
+                output.validation = "FAIL";
+                output.violations.push(profile::Violation {
+                    code: "PROFILE_PATH_INVALID",
+                    path: "profile".to_string(),
+                });
+            }
+        }
+    }
+    let code = u8::from(output.validation != "PASS") * 2;
+    report(&output, json, code)
 }
 
 fn launch(

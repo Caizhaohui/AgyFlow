@@ -9,6 +9,7 @@ use std::{
 
 use rustix::process::geteuid;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 fn quoted_path(path: &Path) -> io::Result<String> {
@@ -49,6 +50,79 @@ complexity_levels:
   L3_COMPLEX_ENGINEERING: R3_PRIMARY_DEVELOPER
   L4_SCIENTIFIC_REASONING: R7_SCIENTIFIC_ANALYST
   L5_ARCHITECTURAL_ARBITRATION: R2_ARCHITECT
+"#;
+
+const PROFILE: &str = r#"
+schema = "agyflow.profile"
+version = 1
+name = "standard"
+description = "fixture profile"
+
+[roles.R0_CONTROLLER]
+agent = "agy"
+provider = "fixture"
+model = "fixture_controller"
+effort = "medium"
+required_capabilities = ["model_call", "read_only"]
+
+[roles.R2_ARCHITECT]
+agent = "codex"
+provider = "fixture"
+model = "fixture_architect"
+effort = "high"
+required_capabilities = ["model_call", "read_only", "effort_control"]
+
+[roles.R3_PRIMARY_DEVELOPER]
+agent = "opencode"
+provider = "fixture"
+model = "fixture_primary"
+required_capabilities = ["model_call", "worktree_write"]
+
+[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "fixture"
+model = "fixture_quota"
+
+[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "fixture"
+model = "fixture_secondary_quota"
+
+[roles.R4_SECONDARY_DEVELOPER]
+agent = "opencode"
+provider = "fixture"
+model = "fixture_secondary"
+required_capabilities = ["model_call", "worktree_write"]
+
+[[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "fixture"
+model = "fixture_quota"
+
+[[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "fixture"
+model = "fixture_secondary_quota"
+
+[roles.R7_SCIENTIFIC_ANALYST]
+agent = "agy"
+provider = "fixture"
+model = "fixture_scientist"
+effort = "high"
+required_capabilities = ["model_call", "read_only"]
+
+[roles.R8_INDEPENDENT_REVIEWER]
+agent = "codex"
+provider = "fixture"
+model = "fixture_reviewer"
+effort = "high"
+required_capabilities = ["model_call", "read_only", "effort_control"]
+
+[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]
+agent = "agy"
+provider = "fixture"
+model = "fixture_reviewer_fallback"
+effort = "high"
 "#;
 
 struct Fixture {
@@ -177,6 +251,12 @@ impl Fixture {
 
     fn global(&self, text: &str) -> io::Result<()> {
         fs::write(self.xdg.join("agyflow/config.toml"), text)
+    }
+
+    fn profile(&self, name: &str, text: &str) -> io::Result<()> {
+        let dir = self.xdg.join("agyflow/profiles");
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join(format!("{name}.toml")), text)
     }
 
     fn init_git(&self) -> io::Result<()> {
@@ -993,5 +1073,136 @@ fn doctor_contains_probe_writes_and_reaps_its_process_group()
     std::thread::sleep(std::time::Duration::from_millis(1200));
     assert!(!marker.exists());
     assert!(!f.temp.path().join("home/probe-write").exists());
+    Ok(())
+}
+
+fn profile_fingerprint(doc: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let mut root: toml::Table = doc.parse()?;
+    root.remove("description");
+    let canonical = serde_json::to_string(&root)?;
+    let mut digest = Sha256::new();
+    digest.update(b"agyflow/profile/v1\0");
+    digest.update((canonical.len() as u64).to_be_bytes());
+    digest.update(canonical.as_bytes());
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+#[test]
+fn config_validate_reports_the_structure_stage() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", PROFILE)?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["schema"], "agyflow.config");
+    assert_eq!(value["command"], "config.validate");
+    assert_eq!(value["state"], "PASS");
+    assert_eq!(value["stage"], "STRUCTURE");
+    assert_eq!(value["dry_run"], Value::Bool(true));
+    assert_eq!(value["validation"], "PASS");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["binding"], "NOT_BOUND");
+    assert_eq!(value["violations"].as_array().map(Vec::len), Some(0));
+
+    let fingerprint = value["profile"]["fingerprint"]
+        .as_str()
+        .ok_or("fingerprint")?;
+    assert_eq!(fingerprint.len(), 64);
+    assert_eq!(fingerprint, profile_fingerprint(PROFILE)?);
+    assert!(
+        value["profile"]["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("/agyflow/profiles/standard.toml"))
+    );
+
+    let source_sha256 = value["sources"][0]["sha256"].as_str().ok_or("sha256")?;
+    assert_eq!(
+        source_sha256,
+        format!("{:x}", Sha256::digest(PROFILE.as_bytes()))
+    );
+    assert_eq!(value["sources"][0]["kind"], "PROFILE");
+    Ok(())
+}
+
+#[test]
+fn config_validate_fails_closed_and_redacts_unknown_keys() -> Result<(), Box<dyn std::error::Error>>
+{
+    let f = Fixture::new()?;
+    f.profile(
+        "standard",
+        &PROFILE.replace("description", "surprise = 1\ndescription"),
+    )?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let body = String::from_utf8_lossy(&output.stdout);
+    assert!(!body.contains("surprise"));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert_eq!(value["validation"], "FAIL");
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations.iter().any(|item| {
+            item["code"] == "PROFILE_UNKNOWN_FIELD" && item["path"] == "[REDACTED_FIELD]"
+        })
+    }));
+
+    f.profile(
+        "standard",
+        &PROFILE.replace(
+            "model = \"fixture_controller\"",
+            "model = \"fixture_controller\"\nmodel_id = \"raw\"",
+        ),
+    )?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let body = String::from_utf8_lossy(&output.stdout);
+    assert!(!body.contains("model_id"));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["path"] == "roles.R0_CONTROLLER.[REDACTED_FIELD]")
+    }));
+    Ok(())
+}
+
+#[test]
+fn config_validate_rejects_unknown_names_and_symlinked_sources()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let output = f.run(&["config", "validate", "--profile", "missing", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_UNKNOWN")
+    }));
+
+    // Names are validated before a path is built, so traversal never runs.
+    let output = f.run(&["config", "validate", "--profile", "../standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_UNKNOWN")
+    }));
+
+    // A symlinked `profiles/` component is refused by the NOFOLLOW open.
+    let elsewhere = f.temp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere)?;
+    fs::write(elsewhere.join("standard.toml"), PROFILE)?;
+    let profiles = f.xdg.join("agyflow/profiles");
+    fs::create_dir_all(&profiles)?;
+    fs::remove_dir(&profiles)?;
+    symlink(&elsewhere, &profiles)?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+    }));
     Ok(())
 }
