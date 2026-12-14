@@ -23,6 +23,10 @@ pub(crate) struct Registry {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Model {
     pub(crate) cli: String,
+    /// Present in the authoritative registry; optional so older fixtures still
+    /// parse. The resolver fails closed when a binding needs it and it is absent.
+    #[serde(default)]
+    pub(crate) provider: Option<String>,
     pub(crate) model_id: String,
     pub(crate) default_effort: String,
     pub(crate) supported_efforts: Vec<String>,

@@ -31,6 +31,71 @@ struct Role {
     effort: Option<String>,
 }
 
+/// Authorized role shape normalized from the embedded contract. `Policy::inspect`
+/// requires this shape to equal `ROUTING.yaml` before `validation = PASS`, so the
+/// resolver can treat it as the authorized baseline.
+#[derive(Debug, Clone)]
+pub(crate) struct Baseline {
+    pub(crate) primary: String,
+    pub(crate) effort: Option<String>,
+    pub(crate) fallbacks: Vec<String>,
+}
+
+pub(crate) fn baseline() -> Option<BTreeMap<&'static str, Baseline>> {
+    let contract: Contract = toml::from_str(CONTRACT).ok()?;
+    let developer = |primary: &Role| Baseline {
+        primary: primary.registry_key.clone(),
+        effort: primary.effort.clone(),
+        fallbacks: contract
+            .developer_fallbacks
+            .iter()
+            .map(|role| role.registry_key.clone())
+            .collect(),
+    };
+    Some(BTreeMap::from([
+        (
+            "R0_CONTROLLER",
+            Baseline {
+                primary: contract.controller.registry_key.clone(),
+                effort: contract.controller.effort.clone(),
+                fallbacks: Vec::new(),
+            },
+        ),
+        (
+            "R2_ARCHITECT",
+            Baseline {
+                primary: contract.architect.registry_key.clone(),
+                effort: contract.architect.effort.clone(),
+                fallbacks: Vec::new(),
+            },
+        ),
+        (
+            "R3_PRIMARY_DEVELOPER",
+            developer(&contract.complex_developer),
+        ),
+        (
+            "R4_SECONDARY_DEVELOPER",
+            developer(&contract.routine_developer),
+        ),
+        (
+            "R7_SCIENTIFIC_ANALYST",
+            Baseline {
+                primary: contract.scientific_analyst.registry_key.clone(),
+                effort: contract.scientific_analyst.effort.clone(),
+                fallbacks: Vec::new(),
+            },
+        ),
+        (
+            "R8_INDEPENDENT_REVIEWER",
+            Baseline {
+                primary: contract.reviewer.registry_key.clone(),
+                effort: contract.reviewer.effort.clone(),
+                fallbacks: vec![contract.reviewer_fallback.registry_key.clone()],
+            },
+        ),
+    ]))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Routing {

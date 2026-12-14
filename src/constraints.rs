@@ -184,6 +184,18 @@ impl Constraints {
         ]
     }
 
+    /// Declared execution-parameter defaults: the upper bound of each range,
+    /// except concurrency, whose single legal value is also its default.
+    /// Deriving them here keeps the numbers out of the resolver.
+    pub(crate) fn limit_defaults(&self) -> [u32; 4] {
+        [
+            self.limits.timeout_s[1],
+            self.limits.max_attempts[1],
+            self.limits.max_repair_rounds[1],
+            self.limits.concurrency[0],
+        ]
+    }
+
     /// Exact number of fallback entries required for an authorized role slot.
     pub(crate) fn fallback_count(&self, slot: &str) -> Option<usize> {
         match slot {
@@ -264,6 +276,16 @@ impl Constraints {
 }
 
 /// Loads and verifies the embedded constraint set.
+/// Frozen digest of the embedded document, for `effective.constraints.fingerprint`.
+pub(crate) const fn fingerprint() -> &'static str {
+    FROZEN_FINGERPRINT
+}
+
+/// Frozen schema version of the embedded document.
+pub(crate) const fn version() -> u32 {
+    VERSION
+}
+
 pub(crate) fn load() -> Result<Constraints, ConstraintError> {
     parse(DOC)
 }
