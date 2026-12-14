@@ -423,11 +423,15 @@ fn registry_effort_policy_version_and_independence_are_required()
         source.replace("fixture/deepseek", "fixture/hydrogen"),
     )?;
     assert_eq!(f.policy()?.0.status.code(), Some(2));
+    // A replacement entry must parse; only the exclusion semantics may reject.
     fs::write(
         &registry,
-        format!("{source}excluded_providers:\n  - provider: 'fixture/*'\n"),
+        source.replace("'fixture-excluded/*'", "'fixture/*'"),
     )?;
-    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    let (output, value) = f.policy()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(value["registry"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
     // A missing exclusion list is a policy failure, not a registry parse failure.
     fs::write(
         &registry,
@@ -463,16 +467,16 @@ fn registry_effort_policy_version_and_independence_are_required()
 
     // Suffix provider rules and registry-wide enablement are policy invariants,
     // not merely compatibility checks for models named by the routing contract.
-    fs::write(
-        &registry,
-        format!("{source}excluded_providers:\n  - provider: 'fixture/*-free'\n"),
-    )?;
-    let modified = source.replace("fixture/deepseek", "fixture/deepseek-free");
-    fs::write(
-        &registry,
-        format!("{modified}excluded_providers:\n  - provider: 'fixture/*-free'\n"),
-    )?;
-    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    // The pattern alone matches nothing, so the unmodified registry stays valid.
+    let suffix = source.replace("'fixture-excluded/*'", "'fixture/*-free'");
+    fs::write(&registry, &suffix)?;
+    assert!(f.policy()?.0.status.success());
+    let modified = suffix.replace("fixture/deepseek", "fixture/deepseek-free");
+    fs::write(&registry, &modified)?;
+    let (output, value) = f.policy()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(value["registry"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
 
     fs::write(&registry, &source)?;
     fs::write(

@@ -33,7 +33,7 @@
 | 能力采用三态且 `DECLARED` 不满足下限 | OpenCode effort 与 session/tool 权限尚无证据，不得凭声明放行 |
 | linked worktree 绑定必须含 worktree | 同一项目身份可有不同有效配置，避免跨 worktree 配置串用 |
 | 4A 阶段零代码改动 | 先冻结设计与契约，再实施；避免在授权未定时引入可执行路径 |
-| 约束集指纹采用域前缀 + u64be 长度分帧 | 与 Profile/Effective 指纹同一构造，域为 `agyflow/constraints/v1`；4A-2 以冻结摘要自检，公式待 4A-2 复审纳入 Schema §5 |
+| 约束集指纹采用域前缀 + u64be 长度分帧 | 与 Profile/Effective 指纹同一构造，域为 `agyflow/constraints/v1`；4A-2 以冻结摘要自检，公式已纳入 Schema §5（4A-2 增量 2 文档提交） |
 | 授权谓词冻结为四项逐槽位相等 | 模型 key、回退 key 序列、effort、agent 必须与 `ROUTING.yaml` 及 Registry 完全一致；禁止「只比模型」的宽松实现 |
 | 执行参数不属于授权值 | `timeout_s`/`max_attempts`/`max_repair_rounds`/`concurrency` 只受上限钳制并参与指纹；修改它们不能获得或洗白路由 |
 | 指纹 = 域前缀 + u64be 长度 + 规范化 JSON | 消除分帧歧义；Rust 与 Python 必须逐字一致，并用共享向量验证 |
@@ -43,6 +43,8 @@
 | effort 拆为 `default_effort` 与 `effort_control` | 模型属性不等于 Agent 能力；`agy` 只能记 `DECLARED`，非默认 effort 需 `VERIFIED` |
 | 排除清单唯一来源是 Registry | 约束集不复制 Provider 清单，避免第二套权威在落地首日漂移 |
 | 回退数量必须精确复现策略 | 「最多 N」不等于可以少给；缺级或占位即 `FALLBACK_UNAUTHORIZED` / `FALLBACK_DUPLICATE` |
+| M3 的 Agent 分离由约束集数据 pin | `[reviewer].agent`/`fallback_agent` 必须存在且不同，并与 Registry 模型 CLI 比对；不在内置 Agent 表中的 CLI 一律拒绝 |
+| 排除清单必须「非空且有效」 | 校验与匹配共用同一分段归一化（`" / "` 分割后 `trim`）；空白段、`"*"`、`"a/*/"`、零宽字符等无法命中任何形状的条目在解析阶段即拒绝。`require_non_empty` 是由 `check()` 固定的不变量，消费方仍读取它 |
 | `PROFILE_UNBOUND` 只在已解析 Profile 时追加 | 未选择 Profile 时 `gate.blockers` 必须逐字节不变，避免破坏既有契约 |
 | v1 并发收紧为 1、timeout 上限 1800 | 未取证 Runtime `--max-concurrent` 默认值，先取更紧的声明上限；放宽需证据与复审 |
 | 错误码以 Schema §8 为唯一词表 | 其他文档只能引用；Runtime v2 新码单列并同步契约，避免实现期各自发明 |

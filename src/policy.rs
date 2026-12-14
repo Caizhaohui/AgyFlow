@@ -165,6 +165,8 @@ impl Contract {
             // Counts alone cannot tell two fallback chains apart: the
             // constraint set names the exact CLI and registry keys (M1/M4).
             && constraints.controller_agent() == self.controller.cli
+            && constraints.reviewer_agent() == self.reviewer.cli
+            && constraints.reviewer_fallback_agent() == self.reviewer_fallback.cli
             && constraints.reviewer_fallback_model() == self.reviewer_fallback.registry_key
             && constraints
                 .developer_fallback_models()
@@ -654,6 +656,16 @@ effort = "high"
         };
         wrong_reviewer_fallback.reviewer_fallback.registry_key = "codex_gpt_6_2_sol".to_string();
         assert!(!wrong_reviewer_fallback.matches_constraints(&constraints));
+        // Swapping both reviewer Agents keeps every inequality intact, so only
+        // the pinned identities can reject it (M3).
+        let mut swapped_agents = match toml::from_str::<Contract>(CONTRACT) {
+            Ok(contract) => contract,
+            Err(_) => panic!("embedded contract must parse"),
+        };
+        swapped_agents.reviewer.cli = "agy".to_string();
+        swapped_agents.reviewer_fallback.cli = "codex".to_string();
+        assert!(!swapped_agents.matches_constraints(&constraints));
+        assert!(!swapped_agents.models_valid(&registry(), Some(&constraints)));
     }
 
     #[test]

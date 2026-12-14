@@ -38,15 +38,40 @@ struct ExcludedProvider {
 }
 
 impl ExcludedProvider {
-    /// An entry must name something. A blank segment keeps the list "non-empty"
-    /// while excluding nothing, which would silently disable M6.
+    /// Segments are the unit of both validation and matching, and both trim.
+    /// Validating raw bytes while matching trimmed ones would let a typo such
+    /// as `" cursor"` keep the list non-empty while excluding nothing.
+    fn segments(&self) -> impl Iterator<Item = &str> {
+        self.provider.split(" / ").map(str::trim)
+    }
+
+    /// Every segment must be able to match something: a built-in Agent name, an
+    /// exact CLI or model identifier, or a `<provider>/*<suffix>` pattern.
+    /// `"*"`, `"a/*/"` and zero-width characters can never match and are
+    /// rejected, so a non-empty list always excludes at least one shape.
     fn is_well_formed(&self) -> bool {
         !self.provider.trim().is_empty()
-            && self.provider.split(" / ").all(|entry| {
-                let entry = entry.trim();
-                !entry.is_empty() && entry.len() <= 96
+            && self.segments().all(|entry| {
+                agents::lookup(entry).is_some()
+                    || safe_model_id(entry)
+                    || entry.split_once("/*").is_some_and(|(provider, suffix)| {
+                        provider_pattern_ok(provider) && suffix_pattern_ok(suffix)
+                    })
             })
     }
+}
+
+fn provider_pattern_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+fn suffix_pattern_ok(value: &str) -> bool {
+    value.bytes().all(|b| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_' || b == b'.'
+    })
 }
 
 /// Parses a registry document and accepts only the supported schema version and
@@ -77,7 +102,7 @@ impl Registry {
     /// pattern. Entries are matched exactly and against `provider/*` forms.
     pub(crate) fn is_excluded(&self, model: &Model) -> bool {
         self.excluded_providers.iter().any(|excluded| {
-            excluded.provider.split(" / ").any(|entry| {
+            excluded.segments().any(|entry| {
                 entry == model.cli
                     || entry == model.model_id
                     || entry
@@ -280,13 +305,17 @@ excluded_providers:
     }
 
     #[test]
-    fn blank_exclusion_entries_are_rejected() {
+    fn exclusion_entries_must_be_able_to_match() {
         assert!(!registry().excluded_providers_are_empty());
         for provider in [
             "\"\"",
             "\"   \"",
             "\"cursor / \"",
             "\"cursor /  / omo/*-free\"",
+            "\"*\"",
+            "\"a/*/\"",
+            "\"\u{3000}\"",
+            "\"\u{200b}\"",
         ] {
             let doc = DOC.replace(
                 "  - provider: \"cursor / cursor/* / omo/*-free\"",
@@ -295,9 +324,26 @@ excluded_providers:
             assert_ne!(doc, DOC, "fixture must change the exclusion entry");
             assert!(
                 parse(&doc).is_none(),
-                "blank exclusion entry {provider} must be rejected"
+                "exclusion entry {provider} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn exclusion_matching_tolerates_surrounding_whitespace() {
+        let registry = registry();
+        assert!(registry.is_excluded(&model("cursor", "cursor/composer")));
+        let spaced = DOC.replace(
+            "  - provider: \"cursor / cursor/* / omo/*-free\"",
+            "  - provider: \" cursor  /  omo/*-free \"",
+        );
+        assert_ne!(spaced, DOC);
+        let spaced = match parse(&spaced) {
+            Some(registry) => registry,
+            None => panic!("padded entry must still parse"),
+        };
+        assert!(spaced.is_excluded(&model("cursor", "cursor/composer")));
+        assert!(spaced.is_excluded(&model("opencode", "omo/foo-free")));
     }
 
     #[test]

@@ -152,6 +152,9 @@ impl Constraints {
     }
 
     /// Whether the authoritative registry must declare a non-empty exclusion list.
+    /// `check` requires this flag to be `true`, so it is a declared invariant
+    /// rather than a switch: the gate still reads it so the requirement lives in
+    /// one place.
     pub(crate) fn exclusions_must_be_non_empty(&self) -> bool {
         self.excluded_providers.require_non_empty
     }

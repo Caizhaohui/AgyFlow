@@ -371,7 +371,7 @@ forbid_additional = true
 
 约束集说明：
 
-- **排除清单不在约束集复制。** 唯一权威是 `MODEL_REGISTRY.yaml` 的 `excluded_providers`；约束集只声明「必须消费该清单、必须非空、不得再有第二份清单」。约束集声明的 `source` 必须逐字等于 `MODEL_REGISTRY.excluded_providers`，权威 Registry 缺少清单或清单为空时校验失败（M6）；一致性测试在 fixture 中加入一个新的排除项，验证无需改代码即被拒绝。
+- **排除清单不在约束集复制。** 唯一权威是 `MODEL_REGISTRY.yaml` 的 `excluded_providers`；约束集只声明「必须消费该清单、必须非空、不得再有第二份清单」。约束集声明的 `source` 必须逐字等于 `MODEL_REGISTRY.excluded_providers`；权威 Registry 缺少清单、清单为空，或任一条目在分段归一化后无法匹配任何形状时校验失败（M6）。CLI 测试在隔离 fixture 中把原排除项替换为 `fixture/*`，断言 `registry = PASS` 而 `validation = FAIL`，证明清单被真实消费而非解析失败。
 - 约束集在编译期嵌入（`include_str!("../constraints/v4.2-constraints.toml")`），字节即上方代码块（含末尾换行）。其摘要为 `sha256("agyflow/constraints/v1\0" || u64be(len(DOC)) || DOC)`，冻结值 `948fcf23937a1dfd0bc006e9c7d087076be06b38f4d8ffa572c6ce3976d5ea13`；域前缀 `agyflow/constraints/v1` 与 `agyflow/profile/v1`、`agyflow/effective-config/v1` 及既有 `agy-collab/policy/v1` 互不相同，长度帧消除拼接歧义。修改约束集必须同变更更新摘要并经独立复审，否则 `ConstraintError::DigestMismatch` 使 `policy.validation = FAIL`。
 - 约束集摘要目前**不**参与任何对外输出的指纹：`policy` 的 `fingerprint` 仍只覆盖 `POLICY_V4.md`、`ROUTING.yaml`、`MODEL_REGISTRY.yaml`、`RUNTIME_BINDING.yaml` 四份文档。Effective Configuration 绑定约束集指纹（M10）随 4A-3/4A-4 落地，在此之前不得声称已绑定。
 - 约束集不可被任何用户文档覆盖或追加；出现同名用户文件不生效。
