@@ -201,6 +201,8 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 执行完整流水线，输出 `validation`、`authorization`、`violations`、`effective.fingerprint`。退出码 0/2。
 
+4A-3.1 中间态：resolver 落地前，命令只执行「文件读取 + TOML 结构校验 + 规范化指纹」，输出 `stage = "STRUCTURE"`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`，并固定 `authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`。该中间态不得被当作授权或派发依据；`effective` 与完整流水线随 4A-3.2/4A-3.3 落地。
+
 ### 8.7 `config explain`
 
 按字段路径解释来源与遮蔽链，支持 `--field <path>`：

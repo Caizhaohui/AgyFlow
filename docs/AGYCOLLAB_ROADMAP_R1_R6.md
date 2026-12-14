@@ -23,7 +23,7 @@
 |---|---|---|---|
 | 4A-1 | 五份设计文档与约束矩阵冻结 | 无 | **已 PASS，绑定 `c11ef7a`**（五轮只读复审）；设计提交零代码/零配置改动，代码基线 `f4189a6` 由 job `3550483` 验证 |
 | 4A-2 | 约束集外置、Registry 解析器、约束指纹 | 4A-1 PASS | **已关闭（`c97b047`，Slurm `3551672`）**：约束集嵌入（`9ee2655`）、Registry 解析与授权匹配外置（`58c7a69`）、Agent pinning/排除归一化/身份等式/文法对齐（`b4a4c67`…`c97b047`）；三轮复审均 `ACCEPT*`。M3 模型家族、M8 参数钳制、M10 指纹绑定随 4A-3/4A-4 落地；现有 CLI 输出不变 |
-| 4A-3 | Profile 解析、合并、provenance、`config validate/explain`、四个 `list` | 4A-2 | 负例矩阵全覆盖；不接触 Runtime |
+| 4A-3 | Profile 解析、合并、provenance、`config validate/explain`、四个 `list` | 4A-2 | 进行中：3.1 已完成 Profile 文档解析、规范化指纹与 `config validate` 结构阶段（`901fcf7`，Slurm `3551742`，待独立复审）；3.2 resolver 与 3.3 命令/四个 `list` 未实现。负例矩阵全覆盖；不接触 Runtime |
 | 4A-4 | Profile 授权记录格式与迁移工具 | 4A-3 | 授权记录与策略/Profile 指纹双向绑定 |
 | 4B | Runtime 契约 v2 与配置消费 | 4A-4 + OMA 授权 | 真实只读 `conformance_report` 回显有效配置指纹；`gate` 仍因租约/会话 `DENY` |
 | 4C | ownership/session 原子化 | 4B 通过 | 端到端隔离测试 + 独立复审；才允许 `ALLOW` |
@@ -38,7 +38,7 @@
 | 授权路径拒绝策略覆盖 | 已实现 | — | — |
 | 兼容性/契约/conformance/部署身份门禁 | 已实现（Mock 验证） | — | 真实 adapter |
 | 多 Profile 与角色→模型选择 | 未实现 | 4A-2/4A-3 | 约束集外置 |
-| `config validate/show/explain`、四类 `list` | 未实现 | 4A-3 | Profile 解析 |
+| `config validate/show/explain`、四类 `list` | 部分实现 | 4A-3 | `config validate` 仅 `STRUCTURE` 阶段 |
 | `--profile` / `--role-model` / `--role-effort` | 未实现 | 4A-3 | CLI 契约 |
 | 有效配置指纹与 provenance | 未实现 | 4A-2/4A-3 | 规范化算法 |
 | Profile 授权记录 | 未实现 | 4A-4 | 格式决策 |

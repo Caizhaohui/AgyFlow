@@ -446,6 +446,8 @@ effective_fingerprint = sha256("agyflow/effective-config/v1\0" || u64be(len(E)) 
 - 数组保持声明顺序；
 - 字符串最小转义（`"`、`\`、控制字符）。
 
+`profile_without_description` 的投影固定为**解析后的 TOML 文档本身**：仅在顶层移除 `description`，其余表、键与数组按声明保留（TOML 表映射为 JSON 对象、数组映射为 JSON 数组、整数映射为 JSON 整数）。`roles` 的主绑定与回退全部按文档参与，缺省值**不**物化进 `P`：`P` 是「文件声明了什么」的内容指纹，缺省补齐与合并结果属于 `E`。因此键序与空白被规范化消除，但「省略 `timeout_s`」与「显式写出 `timeout_s = 1800`」得到不同 `P`——这是有意的：项目固定的 `expected_profile_fingerprint` 只对同一份声明成立，语义等价由 `E` 表达。第三方可仅凭文件字节复现 `P`，无需知道实现的类型结构。
+
 ### 7.2 授权谓词（冻结）
 
 ```text

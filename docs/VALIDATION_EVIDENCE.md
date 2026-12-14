@@ -34,6 +34,11 @@
 | qfree / vnode1 | 3551627 | `1d73ef00203c51463c5fa9f5af1b092b05c6e125`，Slurm COMPLETED / 0:0；格式、Clippy、41 单元 + 18 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `a28deb55…5a67`，manifest `7b9f9ba7…4549` |
 | qfree / vnode1 | 3551652 | `d882056c29cf8b0f532acabdad78c6519f30a569`，Slurm COMPLETED / 0:0；格式、Clippy、41 单元 + 18 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `b731dbfc…c8c3`，manifest `6526ddfc…a986` |
 | qfree / vnode1 | 3551672 | `c97b0472b5e905cc583047966cc26c7b4b72e700`，Slurm COMPLETED / 0:0；格式、Clippy、41 单元 + 18 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `0326eb00…5d9d`，manifest `31995200…9d4e` |
+| qfree / vnode1 | 3551717 | `8a59c9c5f0c1ab5715d895bd3e4e8b0c27c0feef`，Slurm FAILED / 0:0；Clippy 阶段拒绝 3 处（`single_match`、`redundant_guards`、`unwrap_used` 命中 `unwrap_err`），未运行测试、未发布产物；已由 `ca536d4` 修复 |
+| qfree / vnode1 | 3551722 | `ca536d455781c78cb89dff94a5c214e1392aaab7`，Slurm FAILED / 1:0；单元测试 43 通过 / 11 失败——`toml::Value::from_str` 只解析 TOML 值而非文档，Profile 正文全部解析失败；已由 `93d80da` 改为 `toml::from_str::<toml::Table>` |
+| qfree / vnode1 | 3551742 | `901fcf7ed2351c262618023bce9e030f545e5376`，Slurm COMPLETED / 0:0；格式、Clippy、54 单元 + 21 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `0209b8f2…4d44`，manifest `c656e930…1dcd` |
+
+作业 `3551742` 验证 4A-3 增量 3.1（Profile 文档解析与规范化指纹）：`src/profile.rs` 严格 TOML 文档解析、关闭字段集、64 KiB 上限、`$XDG_CONFIG_HOME/agyflow/profiles` 的逐分量 `NOFOLLOW` 读取、违规路径脱敏、Schema §7.1 规范化 JSON 与 `agyflow/profile/v1` 域分离指纹。`agyflow config validate --profile <name>` 仅报告结构阶段（`stage = "STRUCTURE"`、`authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`、`pending = RESOLVE/AUTHORIZE/BIND`），有效、未知、缺失、穿越与符号链接来源均失败关闭（退出码 2）。单元测试由 41 增至 54，CLI 由 18 增至 21。发布二进制 SHA-256 为 `0209b8f23c3fdc3b1598ca4e23502d1094138d37a0cbbfaee24c9eceaf444d44`，`MANIFEST.json` SHA-256 为 `c656e9302124d7548730de55a693f0974e2c278268069e127c68995099aa1dcd`，日志为 `target/slurm-3551742.log`。两个失败作业（Clippy 3 处、TOML 值/文档解析混淆）如实保留；`3551717` 与 `3551722` 均未产生可用产物。
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
