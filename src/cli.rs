@@ -732,7 +732,7 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
     // answer, not a placeholder. Selection itself waits for global schema 2.
     let registry = policy::registry(config);
     let constraints = constraints::load().ok();
-    if let Some(constraints) = &constraints {
+    if constraints.is_some() {
         report.constraints = Some(ConstraintSummary {
             version: constraints::version().to_string(),
             fingerprint: constraints::fingerprint().to_string(),
