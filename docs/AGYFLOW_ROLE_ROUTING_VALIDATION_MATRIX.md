@@ -47,27 +47,27 @@
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-ROLE-01 | 槽位名必须属于 Role Registry | `ROLE_UNKNOWN` | A | DESIGNED |
-| CFG-ROLE-02 | `KNOWN_NOT_AUTHORIZED` 槽位不可绑定 | `ROLE_NOT_AUTHORIZED` | A | DESIGNED |
-| CFG-ROLE-03 | 六个必需槽位必须齐全 | `ROLE_BINDING_MISSING` | A | DESIGNED |
+| CFG-ROLE-01 | 槽位名必须属于 Role Registry | `ROLE_UNKNOWN` | A | IMPLEMENTED（4A-3.1/3.2，待复审） |
+| CFG-ROLE-02 | `KNOWN_NOT_AUTHORIZED` 槽位不可绑定 | `ROLE_NOT_AUTHORIZED` | A | IMPLEMENTED（4A-3.1/3.2，待复审） |
+| CFG-ROLE-03 | 六个必需槽位必须齐全 | `ROLE_BINDING_MISSING` | A | IMPLEMENTED（4A-3.1/3.2，待复审） |
 | CFG-ROLE-04 | Controller Agent 必须为 `agy` | `CONTROLLER_EXCLUSIVITY_VIOLATION` | A+R | DESIGNED |
 | CFG-ROLE-05 | Controller 恰好一个绑定 | `CONTROLLER_EXCLUSIVITY_VIOLATION` | A | DESIGNED |
-| CFG-ROLE-06 | Controller 无回退 | `CONTROLLER_FALLBACK_FORBIDDEN` | A+R | DESIGNED |
-| CFG-ROLE-07 | Scientist 无升级 | `ESCALATION_FORBIDDEN` | A+R | DESIGNED |
-| CFG-ROLE-08 | 未知槽位键不得回显，路径为 `roles.[REDACTED_ROLE]` | `ROLE_UNKNOWN` | A | DESIGNED |
+| CFG-ROLE-06 | Controller 无回退 | `CONTROLLER_FALLBACK_FORBIDDEN` | A+R | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-ROLE-07 | Scientist 无升级 | `ESCALATION_FORBIDDEN` | A+R | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-ROLE-08 | 未知槽位键不得回显，路径为 `roles.[REDACTED_ROLE]` | `ROLE_UNKNOWN` | A | IMPLEMENTED（4A-3.1，待复审） |
 
 ## 4. Agent、Provider、模型
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-MODEL-01 | Agent 必须在内置注册表 | `AGENT_UNREGISTERED` | A | DESIGNED |
-| CFG-MODEL-02 | Agent 必须与 Registry 条目 `cli` 一致 | `AGENT_CLI_MISMATCH` | A | DESIGNED |
-| CFG-MODEL-03 | Provider 必须等于 Registry `provider` | `PROVIDER_MISMATCH` | A | DESIGNED |
-| CFG-MODEL-04 | 排除 Provider 一律拒绝；清单**只**来自 `MODEL_REGISTRY.excluded_providers` | `PROVIDER_EXCLUDED` | A | DESIGNED（BASE-03 部分覆盖 Registry 侧） |
-| CFG-MODEL-05 | 模型必须用 Registry key，禁止原始 `model_id` | `MODEL_UNKNOWN` / `PROFILE_UNKNOWN_FIELD` | A | DESIGNED |
-| CFG-MODEL-06 | 模型必须 `enabled = true` | `MODEL_DISABLED` | A | DESIGNED（BASE-03 已覆盖 Registry 侧） |
-| CFG-MODEL-07 | `model_id` 必须通过安全字符与前缀检查 | `MODEL_ID_UNSAFE` | A | DESIGNED（`safe_model_id` 已存在） |
-| CFG-MODEL-08 | `authorization_scope` 必须覆盖槽位或回退伪槽位 | `MODEL_NOT_AUTHORIZED_FOR_ROLE` | A | DESIGNED |
+| CFG-MODEL-01 | Agent 必须在内置注册表 | `AGENT_UNREGISTERED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-MODEL-02 | Agent 必须与 Registry 条目 `cli` 一致 | `AGENT_CLI_MISMATCH` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-MODEL-03 | Provider 必须等于 Registry `provider` | `PROVIDER_MISMATCH` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-MODEL-04 | 排除 Provider 一律拒绝；清单**只**来自 `MODEL_REGISTRY.excluded_providers` | `PROVIDER_EXCLUDED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-MODEL-05 | 模型必须用 Registry key，禁止原始 `model_id` | `MODEL_UNKNOWN` / `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-MODEL-06 | 模型必须 `enabled = true` | `MODEL_DISABLED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-MODEL-07 | `model_id` 必须通过安全字符与前缀检查 | `MODEL_ID_UNSAFE` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-MODEL-08 | `authorization_scope` 必须覆盖槽位或回退伪槽位 | `MODEL_NOT_AUTHORIZED_FOR_ROLE` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-MODEL-09 | 同一 Profile 内主绑定不得重复 | `MODEL_DUPLICATE_BINDING` | A | DESIGNED |
 | CFG-MODEL-10 | 新增排除项无需改代码即被拒绝（清单单一来源） | `PROVIDER_EXCLUDED` | A | DESIGNED |
 
@@ -75,51 +75,51 @@
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-EFFORT-01 | Architect 必须 `high` | `EFFORT_CONSTRAINT_CONFLICT` | A+R | DESIGNED（BASE-05 结构侧） |
-| CFG-EFFORT-02 | Reviewer routine/critical 必须 `high` | `EFFORT_CONSTRAINT_CONFLICT` | A+R | DESIGNED |
-| CFG-EFFORT-03 | Controller 必须 `medium` | `EFFORT_CONSTRAINT_CONFLICT` | A | DESIGNED |
-| CFG-EFFORT-04 | Scientist 必须 `high` | `EFFORT_CONSTRAINT_CONFLICT` | A | DESIGNED |
-| CFG-EFFORT-05 | effort 必须在 `supported_efforts` 内 | `EFFORT_UNSUPPORTED` | A | DESIGNED |
-| CFG-EFFORT-06 | `default_effort = EFFORT_UNVERIFIED` 时不得声明显式 effort | `EFFORT_UNSUPPORTED` | A | DESIGNED |
-| CFG-EFFORT-07 | 要求 `effort_control` 能力时 Agent 必须 VERIFIED | `CAPABILITY_UNVERIFIED` | A | DESIGNED |
-| CFG-EFFORT-08 | 声明值 ≠ `default_effort` 时 Agent 必须 `effort_control = VERIFIED` 且可显式传值 | `EFFORT_UNSUPPORTED` | A | DESIGNED |
-| CFG-EFFORT-09 | `agy` 的 `effort_control` 只能记为 `DECLARED`，不得用于 E2 例外 | `EFFORT_UNSUPPORTED` | A | DESIGNED |
+| CFG-EFFORT-01 | Architect 必须 `high` | `EFFORT_CONSTRAINT_CONFLICT` | A+R | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-EFFORT-02 | Reviewer routine/critical 必须 `high` | `EFFORT_CONSTRAINT_CONFLICT` | A+R | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-EFFORT-03 | Controller 必须 `medium` | `EFFORT_CONSTRAINT_CONFLICT` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-EFFORT-04 | Scientist 必须 `high` | `EFFORT_CONSTRAINT_CONFLICT` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-EFFORT-05 | effort 必须在 `supported_efforts` 内 | `EFFORT_UNSUPPORTED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-EFFORT-06 | `default_effort = EFFORT_UNVERIFIED` 时不得声明显式 effort | `EFFORT_UNSUPPORTED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-EFFORT-07 | 要求 `effort_control` 能力时 Agent 必须 VERIFIED | `CAPABILITY_UNVERIFIED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-EFFORT-08 | 声明值 ≠ `default_effort` 时 Agent 必须 `effort_control = VERIFIED` 且可显式传值 | `EFFORT_UNSUPPORTED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-EFFORT-09 | `agy` 的 `effort_control` 只能记为 `DECLARED`，不得用于 E2 例外 | `EFFORT_UNSUPPORTED` | A | IMPLEMENTED（4A-3.2，待复审） |
 
 ## 6. 回退链
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-FB-01 | Developer 回退必须**恰好** 2 个，Reviewer 恰好 1 个，其余 0 个 | `FALLBACK_CHAIN_TOO_LONG` / `FALLBACK_UNAUTHORIZED` | A | DESIGNED |
-| CFG-FB-02 | 第 1 回退必须是 `opencode_gemini_4_hydrogen`（`google` / opencode） | `FALLBACK_UNAUTHORIZED` | A | DESIGNED |
-| CFG-FB-03 | 第 2 回退必须是 `opencode_deepseek_flash` | `FALLBACK_UNAUTHORIZED` | A | DESIGNED |
-| CFG-FB-04 | 回退候选必须 `fallback_eligible` | `FALLBACK_UNAUTHORIZED` | A | DESIGNED |
-| CFG-FB-05 | 回退候选必须满足与主绑定相同的能力与安全约束 | `FALLBACK_UNAUTHORIZED` | A | DESIGNED |
-| CFG-FB-06 | Reviewer 回退 Agent 必须非 `codex`；模型家族分离在无 `family` 字段前为 `UNVERIFIED` | `REVIEWER_FALLBACK_MUST_BE_NON_GPT` | A+R | DESIGNED |
-| CFG-FB-07 | 回退顺序即优先级，不允许重复、占位或与主绑定相同 | `FALLBACK_DUPLICATE` | A | DESIGNED |
+| CFG-FB-01 | Developer 回退必须**恰好** 2 个，Reviewer 恰好 1 个，其余 0 个 | `FALLBACK_CHAIN_TOO_LONG` / `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-FB-02 | 第 1 回退必须是 `opencode_gemini_4_hydrogen`（`google` / opencode） | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-FB-03 | 第 2 回退必须是 `opencode_deepseek_flash` | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-FB-04 | 回退候选必须 `fallback_eligible` | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-FB-05 | 回退候选必须满足与主绑定相同的能力与安全约束 | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-FB-06 | Reviewer 回退 Agent 必须非 `codex`；模型家族分离在无 `family` 字段前为 `UNVERIFIED` | `REVIEWER_FALLBACK_MUST_BE_NON_GPT` | A+R | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-FB-07 | 回退顺序即优先级，不允许重复、占位或与主绑定相同 | `FALLBACK_DUPLICATE` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-FB-08 | 全部候选在调度期不可用 → DENY/暂停，禁止未授权付费切换 | `FALLBACK_EXHAUSTED` | **R** | RUNTIME_REQUIRED |
-| CFG-FB-09 | 回退位置必须映射到冻结伪槽位（`*_QUOTA_FALLBACK` 等），不得用主槽位 scope 顶替 | `MODEL_NOT_AUTHORIZED_FOR_ROLE` | A | DESIGNED |
+| CFG-FB-09 | 回退位置必须映射到冻结伪槽位（`*_QUOTA_FALLBACK` 等），不得用主槽位 scope 顶替 | `MODEL_NOT_AUTHORIZED_FOR_ROLE` | A | IMPLEMENTED（4A-3.2，待复审） |
 
 ## 7. 能力
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-CAP-01 | 能力名必须在固定词汇表 | `CAPABILITY_MISSING` | A | DESIGNED |
-| CFG-CAP-02 | 能力下限必须由 VERIFIED 能力满足 | `CAPABILITY_UNVERIFIED` | A | DESIGNED |
-| CFG-CAP-03 | `DECLARED` 不满足下限 | `CAPABILITY_UNVERIFIED` | A | DESIGNED |
-| CFG-CAP-04 | `session_ref` / `tool_permissions` 未验证时相关角色 BLOCKED | `CAPABILITY_UNVERIFIED` | A | DESIGNED |
+| CFG-CAP-01 | 能力名必须在固定词汇表 | `CAPABILITY_MISSING` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-CAP-02 | 能力下限必须由 VERIFIED 能力满足 | `CAPABILITY_UNVERIFIED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-CAP-03 | `DECLARED` 不满足下限 | `CAPABILITY_UNVERIFIED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-CAP-04 | `session_ref` / `tool_permissions` 未验证时相关角色 BLOCKED | `CAPABILITY_UNVERIFIED` | A | IMPLEMENTED（4A-3.2，待复审） |
 
 ## 8. 预算与并发
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-LIM-01 | `max_attempts ∈ [1,4]`（声明上限） | `BUDGET_EXCEEDS_CEILING` | A+R | DESIGNED |
-| CFG-LIM-02 | `max_repair_rounds ∈ [0,3]`（声明上限） | `BUDGET_EXCEEDS_CEILING` | A+R | DESIGNED |
-| CFG-LIM-03 | `concurrency` v1 仅允许 1；Runtime 可有更低上限 | `CONCURRENCY_EXCEEDS_CEILING` | A+R | DESIGNED |
-| CFG-LIM-04 | Controller 并发恒为 1 | `CONCURRENCY_EXCEEDS_CEILING` | A | DESIGNED |
-| CFG-LIM-05 | GLM 池绑定并发 ≤ 1 | `CONCURRENCY_EXCEEDS_CEILING` | A | DESIGNED |
-| CFG-LIM-06 | `timeout_s ∈ [60,1800]`（v1） | `TIMEOUT_OUT_OF_RANGE` | A | DESIGNED |
-| CFG-LIM-07 | Profile 不得声明货币预算、配额豁免、凭据或 Slurm 资源 | `PROFILE_UNKNOWN_FIELD` | A | DESIGNED |
-| CFG-LIM-08 | 执行参数不参与授权谓词：单独修改参数不得改变 `AUTHORIZED` | — | A | DESIGNED |
+| CFG-LIM-01 | `max_attempts ∈ [1,4]`（声明上限） | `BUDGET_EXCEEDS_CEILING` | A+R | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-LIM-02 | `max_repair_rounds ∈ [0,3]`（声明上限） | `BUDGET_EXCEEDS_CEILING` | A+R | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-LIM-03 | `concurrency` v1 仅允许 1；Runtime 可有更低上限 | `CONCURRENCY_EXCEEDS_CEILING` | A+R | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-LIM-04 | Controller 并发恒为 1 | `CONCURRENCY_EXCEEDS_CEILING` | A | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-LIM-05 | GLM 池绑定并发 ≤ 1 | `CONCURRENCY_EXCEEDS_CEILING` | A | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-LIM-06 | `timeout_s ∈ [60,1800]`（v1） | `TIMEOUT_OUT_OF_RANGE` | A | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-LIM-07 | Profile 不得声明货币预算、配额豁免、凭据或 Slurm 资源 | `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.1，待复审） |
+| CFG-LIM-08 | 执行参数不参与授权谓词：单独修改参数不得改变 `AUTHORIZED` | — | A | IMPLEMENTED（4A-3.2，待复审） |
 
 ## 9. 配置解析与来源
 
@@ -300,12 +300,13 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 | 4A-1 | 五份文档 + 只读复审（**已 PASS，绑定 `c11ef7a`**） | 任何代码或配置改动 |
 | 4A-2（已关闭） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 全部可执行路径；约束集已嵌入（`9ee2655`），Registry 解析与授权匹配已外置并强制 M1/M3/M5/M6/M7 与 effort 能力（`58c7a69`），排除条目归一化与 reviewer 身份等式见 `1d73ef0`/`d882056`；M3 模型家族、M8 参数钳制、M10 指纹绑定待 4A-3/4A-4 |
 | 4A-3.1（已关闭，`608ec6b`） | 结构层：64 KiB 边界、UTF-8/BOM、符号链接文件与目录、非普通文件、穿越名称；TOML 文档解析、头部、`defaults` 与角色字段、回退数量上限（R0/R2/R7/R8）与占位、违规路径脱敏、Schema §7.1 规范化指纹；`config validate` 的 `STRUCTURE` 阶段（无 `--profile` 返回 `PROFILE_NOT_RESOLVED`/退出 2；全局配置错误时更早失败关闭） | resolver、E1–E5、M5 授权判定与 `effective_fingerprint` 未实现；该阶段输出不得作为授权或派发依据 |
+| 4A-3.2（已实现，待独立复审） | `src/effective.rs`：Schema §7.2 授权谓词、E1–E5、回退伪槽位与顺序、能力下限、参数默认与逐角色覆盖、provenance、`agyflow/effective-config/v1` 规范化指纹；Registry `provider`、内嵌约束集版本/指纹/默认值、Agent 能力表与 ROUTING baseline 由支撑改动提供 | 命令层仍未接线（`config validate` 仍只到 `STRUCTURE`）；`effective` 不作为派发依据 |
 | 4A-3（当前） | CFG-ROLE/MODEL/EFFORT/FB/CAP/LIM/CFG/CLI 全绿；§12.1 逐行可追溯 | 任一负例仅断言「非零退出」 |
 | 4A-4 | 授权记录与策略/Profile 指纹双向绑定 | 无授权的 Profile 进入 `AUTHORIZED` |
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`），但 Profile 授权、合并与 provenance 相关项仍为 `DESIGNED`；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断，但合并、授权判定与授权记录尚不存在，`gate` 仍为 `DENY`。
+当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`），但 Profile 授权、合并与 provenance 相关项仍为 `DESIGNED`；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定（`c7635ca`，待独立复审），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`。
 
 ## 15. 复审修订记录
 
