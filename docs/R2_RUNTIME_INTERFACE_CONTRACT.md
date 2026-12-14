@@ -91,7 +91,7 @@ oma-runtime contract conformance --project-id <id> --policy-fingerprint <fp> --j
 - `project_status` 不启动 Worker，不发起模型调用。
 - `ownership_status` 只读，不修改租约。
 - `session_verify` 只读，不创建绑定。
-- `conformance_report` 只读，不创建绑定，并必须绑定部署路径、release revision、audited revision 与策略指纹。`state = CONFORMANT` 时 `issues` 必须为空；非空 `issues` 必须被消费方视为阻断，不得只当作注记。
+- `conformance_report` 只读，不创建绑定，并必须绑定部署路径、release revision、audited revision 与策略指纹。`state = CONFORMANT` 时 `issues` 必须为空；非空 `issues` 必须被消费方视为阻断，不得只当作注记。`audited_code_revision` 必须等于 `RUNTIME_BINDING.yaml` 的 `audited_code_revision`，不是「本次审计所依据的 revision」。
 - 只读 ownership 状态返回 `fencing_token_present`，不返回可用的 fencing token。
 - 所有权交接是原子的，并由 fencing token 约束。
 - 陈旧持有者必须被拒绝，不能隐式接管。
@@ -130,7 +130,9 @@ pub trait RuntimeAdapter {
 ```
 
 - `UnavailableRuntime` 是生产默认实现，所有能力返回 `UNVERIFIED`，不打开 Runtime 数据库，不猜测状态。
-- `MockRuntime` 是测试用适配层，覆盖 `AVAILABLE`、`NOT_REGISTERED`、`NOT_HELD`、`HELD` 且心跳过旧、外部 Controller、缺失 fence、session 引用不一致、lease 不一致、worktree 不一致、revision 不一致、conformance 指纹不一致等状态。单元测试证明：只有 Mock 全部满足时门禁才会返回 `ALLOW`，因此门禁逻辑本身不是永久拒绝。
+- `RUNTIME_BINDING.yaml` 的 `deployed_runtime_path` 必须是绝对规范路径：不得包含符号链接组件或 `..`。AgyFlow 对 binding root 与迁移工具采用同一拒绝语义；符号链接式发布需要改用独立 provision 的期望 root 比对，而不是放宽本检查。
+- binding 失败原因可区分：缺失、格式非法、root 非规范、config 覆盖不一致、入口文件缺失，分别给出不同 `blocked_reason`，避免运维只看到单一通用原因。
+- `MockRuntime` 是测试用适配层，覆盖 `AVAILABLE`、`NOT_REGISTERED`、`NOT_HELD`、`HELD` 且心跳过旧、外部 Controller、缺失 fence、session 引用不一致、lease 不一致、worktree 不一致、revision 不一致、conformance 指纹/root/release/audit revision 不一致、`CONFORMANT` 携带 issues 等状态。单元测试证明：只有 Mock 全部满足时门禁才会返回 `ALLOW`，因此门禁逻辑本身不是永久拒绝。
 
 ## 9. 门禁映射
 
@@ -168,7 +170,7 @@ pub trait RuntimeAdapter {
 | 执行层策略指纹不匹配 | `RUNTIME_CONFORMANCE_POLICY_MISMATCH` |
 | 执行层项目不一致 | `RUNTIME_CONFORMANCE_PROJECT_MISMATCH` |
 | 执行层部署路径不一致 | `RUNTIME_CONFORMANCE_ROOT_MISMATCH` |
-| 执行层报告携带 issues | `RUNTIME_CONFORMANCE_ISSUES_REPORTED` |
+| 执行层 `CONFORMANT` 但携带 issues | `RUNTIME_CONFORMANCE_ISSUES_REPORTED` |
 | 执行层 release revision 不匹配或不可用 | `RUNTIME_CONFORMANCE_REVISION_MISMATCH`、`RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE` |
 | 执行层 audit revision 不匹配或不可用 | `RUNTIME_CONFORMANCE_AUDIT_REVISION_MISMATCH`、`RUNTIME_CONFORMANCE_AUDIT_REVISION_UNAVAILABLE` |
 | Controller 兼容性未协商/失败 | `RUNTIME_COMPATIBILITY_UNVERIFIED`、`RUNTIME_COMPATIBILITY_FAILED` |

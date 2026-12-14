@@ -40,18 +40,21 @@ impl Runtime {
     pub fn inspect(config: &Config, manifest: Option<&str>) -> Self {
         let verified = verified_runtime(config, manifest);
         Self {
-            binding: if verified.is_some() { "PASS" } else { "FAIL" },
-            blocked_reason: if verified.is_some() {
-                "No verified project-scoped, side-effect-free state and ownership interface"
-            } else {
-                "Authoritative runtime binding is unavailable or incompatible"
+            binding: if verified.is_ok() { "PASS" } else { "FAIL" },
+            blocked_reason: match &verified {
+                Ok(_) => {
+                    "No verified project-scoped, side-effect-free state and ownership interface"
+                }
+                Err(reason) => *reason,
             },
-            root: verified.as_ref().map(|runtime| runtime.root.clone()),
+            root: verified.as_ref().ok().map(|runtime| runtime.root.clone()),
             release_revision: verified
                 .as_ref()
+                .ok()
                 .map(|runtime| runtime.release_revision.clone()),
             audited_code_revision: verified
                 .as_ref()
+                .ok()
                 .map(|runtime| runtime.audited_code_revision.clone()),
             compatibility: "UNVERIFIED",
             ownership: "UNVERIFIED",
@@ -66,8 +69,13 @@ fn valid_revision(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn verified_runtime(config: &Config, manifest: Option<&str>) -> Option<VerifiedRuntime> {
-    let manifest: Manifest = serde_saphyr::from_str(manifest?).ok()?;
+fn verified_runtime(
+    config: &Config,
+    manifest: Option<&str>,
+) -> Result<VerifiedRuntime, &'static str> {
+    let manifest = manifest.ok_or("Runtime binding manifest is unavailable")?;
+    let manifest: Manifest =
+        serde_saphyr::from_str(manifest).map_err(|_| "Runtime binding manifest is malformed")?;
     if manifest.schema != "v4.runtime-binding"
         || manifest.version != 1
         || manifest.framework_id != "ANTIGRAVITY_MULTI_AGENT_V4"
@@ -76,26 +84,31 @@ fn verified_runtime(config: &Config, manifest: Option<&str>) -> Option<VerifiedR
         || !valid_revision(&manifest.release_revision)
         || !valid_revision(&manifest.audited_code_revision)
     {
-        return None;
+        return Err("Runtime binding manifest is incompatible with V4.2");
     }
     let configured_root = manifest.deployed_runtime_path.clone();
-    let root = fs::canonicalize(configured_root.clone()).ok()?;
+    let root = fs::canonicalize(configured_root.clone())
+        .map_err(|_| "Deployed runtime path is unavailable")?;
     if root != configured_root {
-        return None;
+        return Err("Deployed runtime path is not an absolute canonical path");
     }
     if let Some(configured) = &config.runtime_dir
-        && fs::canonicalize(configured).ok()? != root
+        && fs::canonicalize(configured).map_err(|_| "Configured runtime path is unavailable")?
+            != root
     {
-        return None;
+        return Err("Configured runtime path differs from the runtime binding");
     }
-    [
+    if ![
         "scripts/oma_cli.py",
         "scripts/oma_runtime.py",
         "src/oma/lease.py",
     ]
     .into_iter()
     .all(|file| fs::symlink_metadata(root.join(file)).is_ok_and(|metadata| metadata.is_file()))
-    .then_some(VerifiedRuntime {
+    {
+        return Err("Runtime entry points are missing or not regular files");
+    }
+    Ok(VerifiedRuntime {
         root,
         release_revision: manifest.release_revision,
         audited_code_revision: manifest.audited_code_revision,

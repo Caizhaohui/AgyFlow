@@ -1923,6 +1923,16 @@ with isolated_temporary_directory() as temporary:
         "isolated Antigravity stub was unexpectedly executed",
     )
 
+    # Refuse to publish anything unless the provenance inputs exist. Running
+    # these guards before the artifact directory is created prevents a
+    # manifest-less "verified" artifact from being left behind.
+    host_triple = os.environ.get("AGYFLOW_HOST_TRIPLE", "").strip()
+    check(bool(host_triple), "host triple is unavailable; refusing to publish")
+    cargo_lock = pathlib.Path(
+        os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"], "Cargo.lock"
+    )
+    check(cargo_lock.is_file(), "pinned Cargo.lock is unavailable; refusing to publish")
+
     artifact_parent = pathlib.Path(os.environ["PUBLISHED_ARTIFACT_ROOT"]).resolve(
         strict=True
     )
@@ -1962,8 +1972,6 @@ with isolated_temporary_directory() as temporary:
         private_digest == published_digest,
         "job-specific published artifact differs from the smoke-tested binary",
     )
-    print(f"published_verified_binary={published_binary}")
-    print(f"published_verified_sha256={published_digest}")
 PY
 AGYFLOW_BIN="$(
 "$PYTHON_BIN" -I - <<'PY'
@@ -1989,10 +1997,10 @@ if [[ "$PUBLISHED_DIGEST" != "$SMOKED_DIGEST" ]]; then
     printf '%s\n' "published artifact differs from the smoke-tested binary" >&2
     exit 1
 fi
-printf 'verified_binary_for_AGYFLOW_BIN=%s\n' "$AGYFLOW_BIN"
-printf 'published_verified_sha256=%s\n' "$PUBLISHED_DIGEST"
 # Publish a self-describing manifest only after the binary and all smoke checks
 # have passed. The manifest is atomic and never overwrites an existing artifact.
+# Provenance lines are printed only after the manifest is durably in place, so a
+# failed publication cannot be mistaken for a verified artifact.
 VERIFIER_SCRIPT_SHA256="$ACTUAL_VERIFIER_SHA256" \
 "$PYTHON_BIN" -I - <<'PY'
 import datetime
@@ -2018,7 +2026,7 @@ def digest(path):
 cargo_lock = pathlib.Path(
     os.environ["AGYFLOW_SOURCE_SNAPSHOT_DIR"], "Cargo.lock"
 )
-host_triple = os.environ.get("AGYFLOW_HOST_TRIPLE", "")
+host_triple = os.environ.get("AGYFLOW_HOST_TRIPLE", "").strip()
 if not host_triple:
     raise SystemExit("host triple is unavailable; refusing to publish manifest")
 if not cargo_lock.is_file():
@@ -2068,6 +2076,9 @@ finally:
     if temporary.exists():
         temporary.unlink()
 
+print(f"verified_binary_for_AGYFLOW_BIN={binary}")
+print(f"published_verified_binary={binary}")
+print(f"published_verified_sha256={manifest['binary_sha256']}")
 print(f"published_verified_manifest={manifest_path}")
 print(f"published_verified_manifest_sha256={digest(manifest_path)}")
 PY

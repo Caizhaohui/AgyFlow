@@ -256,6 +256,7 @@ pub fn document() -> Contract {
             "ownership handoff is atomic and fenced by token",
             "stale holders are rejected rather than fenced implicitly",
             "every response is project-scoped and bound to a policy fingerprint",
+            "conformance_report reports CONFORMANT only when issues is empty",
             "unknown or unverified state fails closed",
         ],
         error_codes: vec![

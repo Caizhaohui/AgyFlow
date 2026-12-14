@@ -46,7 +46,7 @@ pub struct SessionStatus {
 pub struct ConformanceStatus {
     pub state: &'static str,
     pub project_id: Option<String>,
-    pub runtime_root: Option<PathBuf>,
+    pub deployed_runtime_path: Option<PathBuf>,
     pub runtime_revision: Option<String>,
     pub audited_code_revision: Option<String>,
     pub policy_fingerprint: Option<String>,
@@ -149,7 +149,7 @@ impl RuntimeAdapter for UnavailableRuntime {
         ConformanceStatus {
             state: "UNVERIFIED",
             project_id: None,
-            runtime_root: None,
+            deployed_runtime_path: None,
             runtime_revision: None,
             audited_code_revision: None,
             policy_fingerprint: None,
@@ -204,6 +204,7 @@ pub struct MockRuntime {
     conformance_policy_mismatch: bool,
     conformance_revision_mismatch: bool,
     conformance_audit_revision_mismatch: bool,
+    conformance_audit_revision_missing: bool,
     conformance_issues: bool,
     conformance_root_mismatch: bool,
     compatibility: &'static str,
@@ -232,6 +233,7 @@ impl MockRuntime {
             conformance_policy_mismatch: false,
             conformance_revision_mismatch: false,
             conformance_audit_revision_mismatch: false,
+            conformance_audit_revision_missing: false,
             conformance_issues: false,
             conformance_root_mismatch: false,
             compatibility: "PASS",
@@ -256,6 +258,13 @@ impl MockRuntime {
     pub fn conformance_audit_revision_mismatch() -> Self {
         Self {
             conformance_audit_revision_mismatch: true,
+            ..Self::available()
+        }
+    }
+
+    pub fn conformance_audit_revision_missing() -> Self {
+        Self {
+            conformance_audit_revision_missing: true,
             ..Self::available()
         }
     }
@@ -500,7 +509,7 @@ impl RuntimeAdapter for MockRuntime {
         ConformanceStatus {
             state: self.conformance,
             project_id: Some(project.id.clone()),
-            runtime_root: Some(if self.conformance_root_mismatch {
+            deployed_runtime_path: Some(if self.conformance_root_mismatch {
                 PathBuf::from("/other-runtime")
             } else {
                 PathBuf::from("/tmp/runtime")
@@ -510,11 +519,15 @@ impl RuntimeAdapter for MockRuntime {
             } else {
                 "b".repeat(40)
             }),
-            audited_code_revision: Some(if self.conformance_audit_revision_mismatch {
-                "0".repeat(40)
+            audited_code_revision: if self.conformance_audit_revision_missing {
+                None
             } else {
-                "c".repeat(40)
-            }),
+                Some(if self.conformance_audit_revision_mismatch {
+                    "0".repeat(40)
+                } else {
+                    "c".repeat(40)
+                })
+            },
             policy_fingerprint: fingerprint,
             issues: if self.conformance == "DRIFT" || self.conformance_issues {
                 vec!["MOCK_ROUTE_DRIFT".to_owned()]

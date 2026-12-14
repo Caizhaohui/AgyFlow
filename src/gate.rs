@@ -94,6 +94,41 @@ fn redact(value: Option<String>) -> Option<String> {
     value.map(|_| "[REDACTED]".to_owned())
 }
 
+const MAX_CONFORMANCE_ISSUES: usize = 8;
+const MAX_CONFORMANCE_ISSUE_LEN: usize = 160;
+
+/// Adapter reports are untrusted input. Keep stable codes usable while
+/// bounding what can be echoed into gate JSON.
+fn sanitize_issues(issues: &[String]) -> Vec<String> {
+    let mut output: Vec<String> = issues
+        .iter()
+        .take(MAX_CONFORMANCE_ISSUES)
+        .map(|issue| {
+            let cleaned: String = issue
+                .chars()
+                .map(|character| {
+                    if character.is_control() {
+                        ' '
+                    } else {
+                        character
+                    }
+                })
+                .take(MAX_CONFORMANCE_ISSUE_LEN)
+                .collect();
+            let cleaned = cleaned.trim();
+            if cleaned.is_empty() {
+                "UNSPECIFIED_ISSUE".to_owned()
+            } else {
+                cleaned.to_owned()
+            }
+        })
+        .collect();
+    if issues.len() > MAX_CONFORMANCE_ISSUES {
+        output.push("TRUNCATED".to_owned());
+    }
+    output
+}
+
 pub fn evaluate(
     policy: &Policy,
     project: &Project,
@@ -249,24 +284,36 @@ pub fn evaluate(
             if conformance.project_id.as_deref() != Some(project.id.as_str()) {
                 add(&mut blockers, "RUNTIME_CONFORMANCE_PROJECT_MISMATCH");
             }
-            if conformance.runtime_root.as_ref() != policy.runtime.root.as_ref() {
+            if conformance.deployed_runtime_path.as_ref() != policy.runtime.root.as_ref() {
                 add(&mut blockers, "RUNTIME_CONFORMANCE_ROOT_MISMATCH");
             }
             if !conformance.issues.is_empty() {
                 add(&mut blockers, "RUNTIME_CONFORMANCE_ISSUES_REPORTED");
             }
-            match (
-                conformance.runtime_revision.as_deref(),
-                policy.runtime.release_revision.as_deref(),
-            ) {
+            let reported_release = conformance
+                .runtime_revision
+                .as_deref()
+                .filter(|value| revision_valid(value));
+            let expected_release = policy
+                .runtime
+                .release_revision
+                .as_deref()
+                .filter(|value| revision_valid(value));
+            match (reported_release, expected_release) {
                 (Some(reported), Some(expected)) if reported == expected => {}
                 (Some(_), Some(_)) => add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_MISMATCH"),
                 _ => add(&mut blockers, "RUNTIME_CONFORMANCE_REVISION_UNAVAILABLE"),
             }
-            match (
-                conformance.audited_code_revision.as_deref(),
-                policy.runtime.audited_code_revision.as_deref(),
-            ) {
+            let reported_audit = conformance
+                .audited_code_revision
+                .as_deref()
+                .filter(|value| revision_valid(value));
+            let expected_audit = policy
+                .runtime
+                .audited_code_revision
+                .as_deref()
+                .filter(|value| revision_valid(value));
+            match (reported_audit, expected_audit) {
                 (Some(reported), Some(expected)) if reported == expected => {}
                 (Some(_), Some(_)) => {
                     add(&mut blockers, "RUNTIME_CONFORMANCE_AUDIT_REVISION_MISMATCH")
@@ -322,6 +369,8 @@ pub fn evaluate(
     ownership_out.session_ref = redact(ownership_out.session_ref);
     let mut session_out = session.clone();
     session_out.session_ref = redact(session_out.session_ref);
+    let mut conformance_out = conformance.clone();
+    conformance_out.issues = sanitize_issues(&conformance.issues);
 
     let document = contract::document();
     GateDecision {
@@ -350,7 +399,7 @@ pub fn evaluate(
             project: project_status,
             ownership: ownership_out,
             session: session_out,
-            conformance,
+            conformance: conformance_out,
         },
         contract: ContractSummary {
             schema: document.schema,
@@ -603,6 +652,10 @@ mod tests {
                 "RUNTIME_CONFORMANCE_AUDIT_REVISION_MISMATCH",
             ),
             (
+                MockRuntime::conformance_audit_revision_missing(),
+                "RUNTIME_CONFORMANCE_AUDIT_REVISION_UNAVAILABLE",
+            ),
+            (
                 MockRuntime::conformance_issues_reported(),
                 "RUNTIME_CONFORMANCE_ISSUES_REPORTED",
             ),
@@ -628,6 +681,53 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn conformant_issue_reports_are_the_only_issue_blocker()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let policy = policy();
+        let project = project();
+        let revision = project.revision.clone().ok_or("revision")?;
+
+        let issues = evaluate(
+            &policy,
+            &project,
+            true,
+            "developer",
+            &revision,
+            &MockRuntime::conformance_issues_reported(),
+        );
+        assert_eq!(issues.decision, "DENY");
+        assert_eq!(issues.blockers, ["RUNTIME_CONFORMANCE_ISSUES_REPORTED"]);
+        assert_eq!(issues.runtime.conformance.issues, ["MOCK_ROUTE_DRIFT"]);
+
+        let drift = evaluate(
+            &policy,
+            &project,
+            true,
+            "developer",
+            &revision,
+            &MockRuntime::drift(),
+        );
+        assert_eq!(drift.decision, "DENY");
+        assert_eq!(drift.blockers, ["RUNTIME_CONFORMANCE_DRIFT"]);
+        Ok(())
+    }
+
+    #[test]
+    fn conformance_issues_are_bounded_and_sanitized() {
+        let long = "x".repeat(MAX_CONFORMANCE_ISSUE_LEN + 40);
+        let mut reported = vec!["bad\nissue\u{7f}".to_owned(), "  ".to_owned(), long];
+        reported.extend((0..MAX_CONFORMANCE_ISSUES).map(|index| format!("ISSUE_{index}")));
+
+        let sanitized = sanitize_issues(&reported);
+        assert_eq!(sanitized.len(), MAX_CONFORMANCE_ISSUES + 1);
+        assert_eq!(sanitized[0], "bad issue");
+        assert_eq!(sanitized[1], "UNSPECIFIED_ISSUE");
+        assert_eq!(sanitized[2].chars().count(), MAX_CONFORMANCE_ISSUE_LEN);
+        assert_eq!(sanitized.last().map(String::as_str), Some("TRUNCATED"));
+        assert!(sanitized.iter().all(|issue| !issue.contains('\n')));
     }
 
     #[test]
