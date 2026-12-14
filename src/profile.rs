@@ -16,6 +16,8 @@ use std::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use crate::constraints::Constraints;
+
 pub(crate) const MAX_PROFILE_BYTES: u64 = 64 * 1024;
 const PROFILE_DOMAIN: &[u8] = b"agyflow/profile/v1\0";
 
@@ -120,14 +122,34 @@ pub(crate) enum LoadError {
     Path,
 }
 
-/// Parses a Profile document. All structural violations are collected.
+/// Parses a Profile with the embedded constraint set. `parse_with` exists so
+/// the resolver and the CLI can share one loaded document, but the defaults are
+/// never re-declared here: ceilings and ranges come from `Constraints`.
 pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, Vec<Violation>> {
+    let constraints = crate::constraints::load()
+        .map_err(|_| vec![violation("PROFILE_SCHEMA_INVALID", "document")])?;
+    parse_with(doc, expected_name, &constraints)
+}
+
+pub(crate) fn parse_with(
+    doc: &str,
+    expected_name: Option<&str>,
+    constraints: &Constraints,
+) -> Result<Profile, Vec<Violation>> {
+    if doc.starts_with('\u{feff}') {
+        return Err(vec![violation("PROFILE_SCHEMA_INVALID", "document")]);
+    }
+    // The slot table lives in the embedded constraint set; a divergence means
+    // the binary and the reviewed constraints disagree, so fail closed.
+    if constraints.slot_names() != AUTHORIZED_SLOTS {
+        return Err(vec![violation("PROFILE_SCHEMA_INVALID", "constraints")]);
+    }
     let mut violations = Vec::new();
     // `Value::from_str` parses a TOML *value*; a document needs the
     // document deserializer, otherwise every Profile would fail to parse.
     let root: toml::Table = match toml::from_str(doc) {
         Ok(root) => root,
-        Err(_) => return Err(vec![violation("PROFILE_SCHEMA_INVALID", "")]),
+        Err(_) => return Err(vec![violation("PROFILE_SCHEMA_INVALID", "document")]),
     };
     for key in root.keys() {
         if !matches!(
@@ -199,7 +221,7 @@ pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, V
     let defaults = root
         .get("defaults")
         .and_then(toml::Value::as_table)
-        .map(|table| params(table, "defaults", &mut violations))
+        .map(|table| params(table, "defaults", constraints, &mut violations))
         .unwrap_or_default();
 
     let mut roles = BTreeMap::new();
@@ -215,7 +237,7 @@ pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, V
                         violations.push(violation("ROLE_NOT_AUTHORIZED", "roles.[REDACTED_ROLE]"));
                         continue;
                     }
-                    if let Some(binding) = binding(slot, value, &mut violations) {
+                    if let Some(binding) = binding(slot, value, constraints, &mut violations) {
                         roles.insert(slot.clone(), binding);
                     }
                 }
@@ -232,13 +254,16 @@ pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, V
     if !violations.is_empty() {
         return Err(violations);
     }
+    let Some(canonical) = canonicalise(&root) else {
+        return Err(vec![violation("PROFILE_SCHEMA_INVALID", "document")]);
+    };
     Ok(Profile {
         schema,
         version,
         name,
         defaults,
         roles,
-        canonical: canonicalise(&root),
+        canonical,
         source_sha256: hex(&Sha256::digest(doc.as_bytes())),
     })
 }
@@ -248,7 +273,10 @@ pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, V
 /// file that was read, for `sources[]`.
 pub(crate) fn load(name: &str) -> Result<(Profile, String), LoadError> {
     if !name_pattern_ok(name) {
-        return Err(LoadError::Unknown);
+        return Err(LoadError::Invalid(vec![violation(
+            "PROFILE_NAME_INVALID",
+            "name",
+        )]));
     }
     let home = env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -258,7 +286,11 @@ pub(crate) fn load(name: &str) -> Result<(Profile, String), LoadError> {
         .map(std::path::PathBuf::from)
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| home.join(".config"));
-    let root = fs::canonicalize(&xdg).map_err(|_| LoadError::Path)?;
+    let root = match fs::canonicalize(&xdg) {
+        Ok(root) => root,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(LoadError::Unknown),
+        Err(_) => return Err(LoadError::Path),
+    };
     let agyflow = open_component(open_directory(&root)?, "agyflow")?;
     let profiles = open_component(agyflow, "profiles")?;
 
@@ -270,7 +302,9 @@ pub(crate) fn load(name: &str) -> Result<(Profile, String), LoadError> {
         .join(&file_name)
         .to_string_lossy()
         .into_owned();
-    let doc = read_limited(file).map_err(|_| LoadError::Path)?;
+    let bytes = read_limited(file).map_err(|_| LoadError::Path)?;
+    let doc = String::from_utf8(bytes)
+        .map_err(|_| LoadError::Invalid(vec![violation("PROFILE_SCHEMA_INVALID", "document")]))?;
     let profile = parse(&doc, Some(name)).map_err(LoadError::Invalid)?;
     Ok((profile, path))
 }
@@ -297,13 +331,18 @@ pub(crate) fn fingerprint(profile: &Profile) -> String {
 
 /// TOML value -> canonical JSON. `serde_json::Map` sorts keys by UTF-8 byte
 /// order, and TOML keys are always strings, so this is deterministic.
-fn canonicalise(root: &toml::Table) -> String {
+fn canonicalise(root: &toml::Table) -> Option<String> {
     let mut root = root.clone();
     root.remove("description");
-    serde_json::to_string(&root).unwrap_or_default()
+    serde_json::to_string(&root).ok()
 }
 
-fn binding(slot: &str, value: &toml::Value, sink: &mut Vec<Violation>) -> Option<Binding> {
+fn binding(
+    slot: &str,
+    value: &toml::Value,
+    constraints: &Constraints,
+    sink: &mut Vec<Violation>,
+) -> Option<Binding> {
     let base = format!("roles.{slot}");
     let Some(table) = value.as_table() else {
         sink.push(violation("PROFILE_SCHEMA_INVALID", &base));
@@ -341,9 +380,16 @@ fn binding(slot: &str, value: &toml::Value, sink: &mut Vec<Violation>) -> Option
     {
         sink.push(violation("EFFORT_UNSUPPORTED", &format!("{base}.effort")));
     }
-    let params = params(table, &base, sink);
+    let params = params(table, &base, constraints, sink);
     let capabilities = capabilities(table.get("required_capabilities"), &base, sink);
-    let fallbacks = fallbacks(slot, table.get("fallbacks"), &base, &model, sink);
+    let fallbacks = fallbacks(
+        slot,
+        table.get("fallbacks"),
+        &base,
+        &model,
+        constraints,
+        sink,
+    );
     Some(Binding {
         agent,
         provider,
@@ -360,9 +406,10 @@ fn fallbacks(
     value: Option<&toml::Value>,
     base: &str,
     primary: &str,
+    constraints: &Constraints,
     sink: &mut Vec<Violation>,
 ) -> Vec<Fallback> {
-    let ceiling = fallback_ceiling(slot);
+    let ceiling = constraints.fallback_count(slot).unwrap_or(0);
     let mut parsed = Vec::new();
     let Some(value) = value else {
         return parsed;
@@ -441,45 +488,48 @@ fn fallbacks(
     parsed
 }
 
-fn fallback_ceiling(slot: &str) -> usize {
-    match slot {
-        "R0_CONTROLLER" | "R2_ARCHITECT" | "R7_SCIENTIFIC_ANALYST" => 0,
-        "R8_INDEPENDENT_REVIEWER" => 1,
-        _ => 2,
-    }
-}
-
-fn params(table: &toml::Table, base: &str, sink: &mut Vec<Violation>) -> ExecuteParams {
+fn params(
+    table: &toml::Table,
+    base: &str,
+    constraints: &Constraints,
+    sink: &mut Vec<Violation>,
+) -> ExecuteParams {
+    let [
+        [timeout_low, timeout_high],
+        [attempts_low, attempts_high],
+        [rounds_low, rounds_high],
+        [concurrency_low, concurrency_high],
+    ] = constraints.limit_bounds();
     ExecuteParams {
         timeout_s: bounded(
             table.get("timeout_s"),
             &format!("{base}.timeout_s"),
-            60,
-            1800,
+            timeout_low,
+            timeout_high,
             "TIMEOUT_OUT_OF_RANGE",
             sink,
         ),
         max_attempts: bounded(
             table.get("max_attempts"),
             &format!("{base}.max_attempts"),
-            1,
-            4,
+            attempts_low,
+            attempts_high,
             "BUDGET_EXCEEDS_CEILING",
             sink,
         ),
         max_repair_rounds: bounded(
             table.get("max_repair_rounds"),
             &format!("{base}.max_repair_rounds"),
-            0,
-            3,
+            rounds_low,
+            rounds_high,
             "BUDGET_EXCEEDS_CEILING",
             sink,
         ),
         concurrency: bounded(
             table.get("concurrency"),
             &format!("{base}.concurrency"),
-            1,
-            1,
+            concurrency_low,
+            concurrency_high,
             "CONCURRENCY_EXCEEDS_CEILING",
             sink,
         ),
@@ -596,7 +646,7 @@ fn fallback_string(
             None => {
                 sink.push(violation(
                     "PROFILE_SCHEMA_INVALID",
-                    &format!("{base}.{key}"),
+                    &format!("{base}.fallbacks.{key}"),
                 ));
                 None
             }
@@ -717,18 +767,18 @@ fn open_error(error: rustix::io::Errno) -> LoadError {
     }
 }
 
-fn read_limited(file: fs::File) -> io::Result<String> {
+fn read_limited(file: fs::File) -> io::Result<Vec<u8>> {
     use std::io::Read;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() > MAX_PROFILE_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid file"));
     }
-    let mut text = String::new();
-    file.take(MAX_PROFILE_BYTES + 1).read_to_string(&mut text)?;
-    if text.len() as u64 > MAX_PROFILE_BYTES {
+    let mut bytes = Vec::new();
+    file.take(MAX_PROFILE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_PROFILE_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
     }
-    Ok(text)
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -854,6 +904,15 @@ required_capabilities = ["model_call", "read_only"]
             codes(&DOC.replace("name = \"standard\"", "name = \"Standard\""))
                 .contains(&"PROFILE_NAME_INVALID")
         );
+        // The filename matches, so only the grammar can reject this one.
+        assert!(matches!(
+            parse(
+                &DOC.replace("name = \"standard\"", "name = \"Standard\""),
+                Some("Standard")
+            ),
+            Err(ref violations)
+                if violations.iter().any(|item| item.code == "PROFILE_NAME_INVALID")
+        ));
         assert!(codes(DOC).is_empty());
         assert!(matches!(
             parse(DOC, Some("other")),
@@ -1086,8 +1145,21 @@ required_capabilities = ["model_call", "read_only"]
             "a/b",
             "x".repeat(65).as_str(),
         ] {
-            assert!(matches!(profile_load(name), LoadError::Unknown));
+            assert!(matches!(
+                profile_load(name),
+                LoadError::Invalid(violations)
+                    if violations.iter().any(|item| item.code == "PROFILE_NAME_INVALID")
+            ));
         }
+    }
+
+    #[test]
+    fn a_bom_and_a_toml_syntax_error_are_document_defects() {
+        assert!(codes(&format!("{}{DOC}", '\u{feff}')).contains(&"PROFILE_SCHEMA_INVALID"));
+        assert!(
+            codes(&DOC.replace("schema = \"agyflow.profile\"", "schema = \"agyflow.profile"))
+                .contains(&"PROFILE_SCHEMA_INVALID")
+        );
     }
 
     fn profile_load(name: &str) -> LoadError {

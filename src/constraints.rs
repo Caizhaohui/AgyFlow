@@ -159,6 +159,30 @@ impl Constraints {
         self.excluded_providers.require_non_empty
     }
 
+    /// Authorized slots in the Profile document order (R0, R2, R3, R4, R7, R8).
+    /// The parser refuses to run if this diverges from its own table.
+    pub(crate) fn slot_names(&self) -> [&str; 6] {
+        [
+            self.controller.role.as_str(),
+            self.architect.role.as_str(),
+            self.developer.roles[0].as_str(),
+            self.developer.roles[1].as_str(),
+            self.scientist.role.as_str(),
+            self.reviewer.role.as_str(),
+        ]
+    }
+
+    /// Declared ranges for execution parameters, in `[limits]` order:
+    /// `timeout_s`, `max_attempts`, `max_repair_rounds`, `concurrency`.
+    pub(crate) fn limit_bounds(&self) -> [[u32; 2]; 4] {
+        [
+            self.limits.timeout_s,
+            self.limits.max_attempts,
+            self.limits.max_repair_rounds,
+            self.limits.concurrency,
+        ]
+    }
+
     /// Exact number of fallback entries required for an authorized role slot.
     pub(crate) fn fallback_count(&self, slot: &str) -> Option<usize> {
         match slot {

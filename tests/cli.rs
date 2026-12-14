@@ -1166,6 +1166,135 @@ fn config_validate_fails_closed_and_redacts_unknown_keys() -> Result<(), Box<dyn
 }
 
 #[test]
+fn config_validate_without_a_profile_never_passes() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert_eq!(value["validation"], "FAIL");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_NOT_RESOLVED")
+    }));
+    Ok(())
+}
+
+#[test]
+fn config_validate_enforces_the_size_encoding_and_bom_rules()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    // The boundary is inclusive: exactly 64 KiB is still inside the limit.
+    let padded = format!("{PROFILE}{}", " ".repeat(64 * 1024 - PROFILE.len()));
+    assert_eq!(padded.len(), 64 * 1024);
+    f.profile("standard", &padded)?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+
+    f.profile("standard", &format!("{padded} "))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+    }));
+
+    // Encoding is a schema defect, not a path defect.
+    fs::write(f.xdg.join("agyflow/profiles/standard.toml"), [0xffu8, 0xfe])?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_SCHEMA_INVALID")
+    }));
+
+    // A BOM is rejected even though the TOML lexer would silently skip it.
+    f.profile("standard", &format!("{}{PROFILE}", '\u{feff}'))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_SCHEMA_INVALID")
+    }));
+    Ok(())
+}
+
+#[test]
+fn config_validate_refuses_non_regular_and_symlinked_profile_files()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let profiles = f.xdg.join("agyflow/profiles");
+    fs::create_dir_all(&profiles)?;
+    let target = f.temp.path().join("target.toml");
+    fs::write(&target, PROFILE)?;
+    symlink(&target, profiles.join("standard.toml"))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+    }));
+
+    fs::remove_file(profiles.join("standard.toml"))?;
+    fs::create_dir(profiles.join("standard.toml"))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+    }));
+    Ok(())
+}
+
+#[test]
+fn config_validate_reports_role_specific_fallback_ceilings()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let architect = PROFILE.replace(
+        "[roles.R3_PRIMARY_DEVELOPER]",
+        "[[roles.R2_ARCHITECT.fallbacks]]\nagent = \"codex\"\nprovider = \"fixture\"\nmodel = \"fixture_scientist\"\n\n[roles.R3_PRIMARY_DEVELOPER]",
+    );
+    assert_ne!(architect, PROFILE);
+    f.profile("standard", &architect)?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "FALLBACK_UNAUTHORIZED")
+    }));
+
+    let scientist = PROFILE.replace(
+        "[roles.R8_INDEPENDENT_REVIEWER]",
+        "[[roles.R7_SCIENTIFIC_ANALYST.fallbacks]]\nagent = \"agy\"\nprovider = \"fixture\"\nmodel = \"fixture_reviewer_fallback\"\n\n[roles.R8_INDEPENDENT_REVIEWER]",
+    );
+    assert_ne!(scientist, PROFILE);
+    f.profile("standard", &scientist)?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "ESCALATION_FORBIDDEN")
+    }));
+    Ok(())
+}
+
+#[test]
 fn config_validate_rejects_unknown_names_and_symlinked_sources()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
@@ -1178,14 +1307,15 @@ fn config_validate_rejects_unknown_names_and_symlinked_sources()
             .any(|item| item["code"] == "PROFILE_UNKNOWN")
     }));
 
-    // Names are validated before a path is built, so traversal never runs.
+    // Names are validated before a path is built, so traversal never runs and
+    // the grammar defect is reported as such, not as a missing file.
     let output = f.run(&["config", "validate", "--profile", "../standard", "--json"])?;
     assert_eq!(output.status.code(), Some(2));
     let value: Value = serde_json::from_slice(&output.stdout)?;
     assert!(value["violations"].as_array().is_some_and(|violations| {
         violations
             .iter()
-            .any(|item| item["code"] == "PROFILE_UNKNOWN")
+            .any(|item| item["code"] == "PROFILE_NAME_INVALID")
     }));
 
     // A symlinked `profiles/` component is refused by the NOFOLLOW open.

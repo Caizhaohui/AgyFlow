@@ -349,6 +349,15 @@ fn validate(name: Option<&str>, json: bool) -> Result<u8, Error> {
                 });
             }
         }
+    } else {
+        // Nothing was read, so nothing can be reported as valid. Project
+        // selection and global defaults arrive with 4A-3.3.
+        output.state = "FAIL";
+        output.validation = "FAIL";
+        output.violations.push(profile::Violation {
+            code: "PROFILE_NOT_RESOLVED",
+            path: "profile".to_string(),
+        });
     }
     let code = u8::from(output.validation != "PASS") * 2;
     report(&output, json, code)
