@@ -656,8 +656,9 @@ effort = "high"
         };
         wrong_reviewer_fallback.reviewer_fallback.registry_key = "codex_gpt_6_2_sol".to_string();
         assert!(!wrong_reviewer_fallback.matches_constraints(&constraints));
-        // Swapping both reviewer Agents keeps every inequality intact, so only
-        // the pinned identities can reject it (M3).
+        // Swapping both reviewer Agents keeps every inequality intact: the
+        // pinned identities reject matches_constraints, while models_valid is
+        // still stopped by compatible() requiring the contract CLI.
         let mut swapped_agents = match toml::from_str::<Contract>(CONTRACT) {
             Ok(contract) => contract,
             Err(_) => panic!("embedded contract must parse"),

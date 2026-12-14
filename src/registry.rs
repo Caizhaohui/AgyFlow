@@ -45,10 +45,13 @@ impl ExcludedProvider {
         self.provider.split(" / ").map(str::trim)
     }
 
-    /// Every segment must be able to match something: a built-in Agent name, an
-    /// exact CLI or model identifier, or a `<provider>/*<suffix>` pattern.
-    /// `"*"`, `"a/*/"` and zero-width characters can never match and are
-    /// rejected, so a non-empty list always excludes at least one shape.
+    /// Every segment must be addressable by the matcher: a built-in Agent name,
+    /// an exact CLI or model identifier, or a `<provider>/*<suffix>` pattern.
+    /// `"*"`, `"a/*/"` and zero-width characters can never match any shape and
+    /// are rejected. A well-formed spelling that names a Provider the registry
+    /// does not currently use (`"grok"`, `"opencode/*-free"`) is accepted: such
+    /// entries may be reserved for future models, so M6 guarantees the list
+    /// exists and is addressable, not that it covers every excluded Provider.
     fn is_well_formed(&self) -> bool {
         !self.provider.trim().is_empty()
             && self.segments().all(|entry| {
@@ -63,15 +66,17 @@ impl ExcludedProvider {
 
 fn provider_pattern_ok(value: &str) -> bool {
     !value.is_empty()
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        && value.len() <= 96
+        && value.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_' || b == b'.'
+        })
 }
 
 fn suffix_pattern_ok(value: &str) -> bool {
-    value.bytes().all(|b| {
-        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_' || b == b'.'
-    })
+    value.len() <= 96
+        && value.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_' || b == b'.'
+        })
 }
 
 /// Parses a registry document and accepts only the supported schema version and
@@ -344,6 +349,18 @@ excluded_providers:
         };
         assert!(spaced.is_excluded(&model("cursor", "cursor/composer")));
         assert!(spaced.is_excluded(&model("opencode", "omo/foo-free")));
+        // The provider grammar must accept every shape the matcher can address,
+        // including dotted Providers.
+        let dotted = DOC.replace(
+            "  - provider: \"cursor / cursor/* / omo/*-free\"",
+            "  - provider: \"deepseek.ai/*\"",
+        );
+        assert_ne!(dotted, DOC);
+        let dotted = match parse(&dotted) {
+            Some(registry) => registry,
+            None => panic!("dotted provider must parse"),
+        };
+        assert!(dotted.is_excluded(&model("opencode", "deepseek.ai/chat")));
     }
 
     #[test]

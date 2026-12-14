@@ -472,6 +472,7 @@ fn registry_effort_policy_version_and_independence_are_required()
     fs::write(&registry, &suffix)?;
     assert!(f.policy()?.0.status.success());
     let modified = suffix.replace("fixture/deepseek", "fixture/deepseek-free");
+    assert_ne!(modified, suffix, "fixture must rename the fallback model");
     fs::write(&registry, &modified)?;
     let (output, value) = f.policy()?;
     assert_eq!(output.status.code(), Some(2));

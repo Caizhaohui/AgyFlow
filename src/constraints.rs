@@ -352,6 +352,7 @@ mod tests {
         assert_eq!(constraints.reviewer.fallback_model, "agy_gemini_neon_high");
         assert_eq!(constraints.reviewer_agent(), "codex");
         assert_eq!(constraints.reviewer_fallback_agent(), "agy");
+        // Both hold by construction in `check`; the assertions pin the literals.
         assert_ne!(
             constraints.reviewer_agent(),
             constraints.reviewer_fallback_agent()
