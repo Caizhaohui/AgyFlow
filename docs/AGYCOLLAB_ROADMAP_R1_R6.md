@@ -23,7 +23,7 @@
 |---|---|---|---|
 | 4A-1 | 五份设计文档与约束矩阵冻结 | 无 | **已 PASS，绑定 `c11ef7a`**（五轮只读复审）；设计提交零代码/零配置改动，代码基线 `f4189a6` 由 job `3550483` 验证 |
 | 4A-2 | 约束集外置、Registry 解析器、约束指纹 | 4A-1 PASS | **已关闭（`c97b047`，Slurm `3551672`）**：约束集嵌入（`9ee2655`）、Registry 解析与授权匹配外置（`58c7a69`）、Agent pinning/排除归一化/身份等式/文法对齐（`b4a4c67`…`c97b047`）；三轮复审均 `ACCEPT*`。M3 模型家族、M10 指纹绑定随 4A-3.2/4A-4 落地；M8 的执行参数范围与回退上限已由 4A-3.1 从内嵌约束集读取并强制；现有 CLI 输出不变 |
-| 4A-3 | Profile 解析、合并、provenance、`config validate/explain`、四个 `list` | 4A-2 | 进行中：3.1 已关闭（Profile 文档解析、规范化指纹与 `config validate` 结构阶段；两轮独立复审，收尾 `608ec6b`/Slurm `3551919`）；3.2 resolver 已实现并通过 Slurm（`c7635ca`/`3551965`），待独立复审；3.3 命令/四个 `list` 未实现。负例矩阵全覆盖；不接触 Runtime |
+| 4A-3 | Profile 解析、合并、provenance、`config validate/explain`、四个 `list` | 4A-2 | 进行中：3.1 已关闭（Profile 文档解析、规范化指纹与 `config validate` 结构阶段；两轮独立复审，收尾 `608ec6b`/Slurm `3551919`）；3.2 resolver 已实现，两轮独立复审后修复通过 Slurm（`a7d49dd`/`3552319`），待确认复核；3.3 命令/四个 `list` 未实现。负例矩阵全覆盖；不接触 Runtime |
 | 4A-4 | Profile 授权记录格式与迁移工具 | 4A-3 | 授权记录与策略/Profile 指纹双向绑定 |
 | 4B | Runtime 契约 v2 与配置消费 | 4A-4 + OMA 授权 | 真实只读 `conformance_report` 回显有效配置指纹；`gate` 仍因租约/会话 `DENY` |
 | 4C | ownership/session 原子化 | 4B 通过 | 端到端隔离测试 + 独立复审；才允许 `ALLOW` |

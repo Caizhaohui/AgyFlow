@@ -49,14 +49,17 @@ pub(crate) struct PolicyRef<'a> {
 }
 
 impl<'a> PolicyRef<'a> {
-    /// `None` unless `Policy::inspect` returned `validation = PASS` with a
-    /// non-empty version and the 64 lowercase hex digits `policy::digest`
-    /// emits. A caller that only has a failed inspection cannot obtain an
-    /// `AUTHORIZED` result.
+    /// `None` unless the value came from `Policy::inspect`, returned
+    /// `validation = PASS`, carries a non-empty version and the 64 lowercase
+    /// hex digits `policy::digest` emits. A caller cannot obtain an
+    /// `AUTHORIZED` result from a hand-built policy.
     pub(crate) fn new(policy: &'a Policy) -> Option<Self> {
-        let version = policy.version.filter(|version| !version.is_empty())?;
+        let version = policy
+            .version
+            .filter(|version| !version.is_empty() && version.trim() == *version)?;
         let fingerprint = policy.fingerprint.as_deref()?;
-        (policy.validation == "PASS"
+        (policy.was_inspected()
+            && policy.validation == "PASS"
             && fingerprint.len() == 64
             && fingerprint
                 .bytes()
@@ -858,29 +861,9 @@ effort = "high"
     }
 
     fn validated_policy(fingerprint: &str) -> Policy {
-        Policy {
-            version: Some("4.2"),
-            fingerprint: Some(fingerprint.to_string()),
-            source: "PASS",
-            registry: "PASS",
-            validation: "PASS",
-            reasons: Vec::new(),
-            roles: Vec::new(),
-            controller_model: None,
-            controller_reasoning: None,
-            runtime: crate::runtime::Runtime {
-                root: None,
-                release_revision: None,
-                audited_code_revision: None,
-                binding: "PASS",
-                compatibility: "PASS",
-                ownership: "PASS",
-                session: "PASS",
-                active_task: "PASS",
-                worker: "PASS",
-                blocked_reason: "",
-            },
-        }
+        let mut policy = Policy::fixture();
+        policy.fingerprint = Some(fingerprint.to_string());
+        policy
     }
 
     fn validate(policy: &Policy) -> PolicyRef<'_> {
@@ -1040,6 +1023,14 @@ effort = "high"
         empty_version.version = Some("");
         assert!(PolicyRef::new(&empty_version).is_none());
 
+        let mut padded_version = validated_policy(&good);
+        padded_version.version = Some(" 4.2 ");
+        assert!(PolicyRef::new(&padded_version).is_none());
+
+        // The marker is set by the constructor path only; fixtures live in
+        // `policy` so no other module can build the struct.
+        assert!(Policy::fixture().was_inspected());
+
         let mut missing = validated_policy(&good);
         missing.fingerprint = None;
         assert!(PolicyRef::new(&missing).is_none());
@@ -1091,13 +1082,23 @@ effort = "high"
             .replace(
                 "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"\nprovider = \"antigravity\"",
                 "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"\nprovider = \"sk_live_fallback\"",
+            )
+            .replace(
+                "[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"opencode_gemini_4_hydrogen\"",
+                "[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"attacker/sk_live_fallback_model\"",
             );
         assert_ne!(doc, PROFILE);
         let config = resolve_profile(&doc, &registry);
         assert!(codes(&config).contains(&"AGENT_UNREGISTERED"));
         assert!(codes(&config).contains(&"PROVIDER_MISMATCH"));
+        assert!(codes(&config).contains(&"MODEL_UNKNOWN"));
         assert!(!config.fingerprint_input.contains("sk_live_secret"));
         assert!(!config.fingerprint_input.contains("sk_live_fallback"));
+        assert!(!config.fingerprint_input.contains("sk_live_fallback_model"));
+        assert_eq!(
+            config.effective.roles["R3_PRIMARY_DEVELOPER"].fallbacks[0].model,
+            REDACTED_MODEL
+        );
         assert!(config.fingerprint_input.contains(REDACTED_AGENT));
         assert!(config.fingerprint_input.contains(REDACTED_PROVIDER));
         assert_eq!(
@@ -1209,6 +1210,110 @@ effort = "high"
     }
 
     #[test]
+    fn fallback_candidates_must_be_eligible() {
+        let registry = registry::parse(&REGISTRY.replace(
+            "model_id: gemini-4-hydrogen\n    default_effort: medium\n    supported_efforts: [low, medium, high]\n    enabled: true\n    fallback_eligible: true",
+            "model_id: gemini-4-hydrogen\n    default_effort: medium\n    supported_efforts: [low, medium, high]\n    enabled: true\n    fallback_eligible: false",
+        ))
+        .expect("registry");
+        let config = resolve_profile(PROFILE, &registry);
+        assert!(codes(&config).contains(&"FALLBACK_UNAUTHORIZED"));
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn a_fallback_is_held_to_the_same_identifier_rules() {
+        let registry = registry::parse(
+            &REGISTRY.replace("model_id: gemini-4-hydrogen", "model_id: sk-live-secret"),
+        )
+        .expect("registry");
+        let config = resolve_profile(PROFILE, &registry);
+        let path = config
+            .violations
+            .iter()
+            .find(|violation| violation.code == "MODEL_ID_UNSAFE")
+            .map(|violation| violation.path.as_str())
+            .unwrap_or_default();
+        assert_eq!(path, "roles.R3_PRIMARY_DEVELOPER.fallbacks[0].model");
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn every_mandated_slot_rejects_a_different_supported_effort() {
+        // Architect and Reviewer declare an explicit value their VERIFIED Agent
+        // is allowed to request, so only the mandated value can fail.
+        let registry = registry();
+        for (from, to) in [
+            (
+                "model = \"codex_gpt_6_2_astra\"\neffort = \"high\"",
+                "model = \"codex_gpt_6_2_astra\"\neffort = \"medium\"",
+            ),
+            (
+                "model = \"codex_gpt_6_2_sol\"\neffort = \"high\"",
+                "model = \"codex_gpt_6_2_sol\"\neffort = \"medium\"",
+            ),
+        ] {
+            let doc = PROFILE.replace(from, to);
+            assert_ne!(doc, PROFILE);
+            let config = resolve_profile(&doc, &registry);
+            assert!(
+                codes(&config).contains(&"EFFORT_CONSTRAINT_CONFLICT"),
+                "{to}"
+            );
+            assert!(!codes(&config).contains(&"EFFORT_UNSUPPORTED"), "{to}");
+            assert_eq!(config.authorization, "NOT_AUTHORIZED");
+        }
+
+        // The Scientist model default is lowered so the declaration is
+        // explicit-default and only the mandated value can fail.
+        let registry = registry::parse(&REGISTRY.replace(
+            "model_id: gemini-4-neon-high\n    default_effort: high",
+            "model_id: gemini-4-neon-high\n    default_effort: medium",
+        ))
+        .expect("registry");
+        let doc = PROFILE.replace(
+            "[roles.R7_SCIENTIFIC_ANALYST]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"high\"",
+            "[roles.R7_SCIENTIFIC_ANALYST]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"medium\"",
+        );
+        assert_ne!(doc, PROFILE);
+        let config = resolve_profile(&doc, &registry);
+        assert!(codes(&config).contains(&"EFFORT_CONSTRAINT_CONFLICT"));
+        assert!(!codes(&config).contains(&"EFFORT_UNSUPPORTED"));
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn a_declared_agent_cannot_satisfy_effort_control() {
+        let registry = registry();
+        let doc = PROFILE.replace(
+            "[roles.R7_SCIENTIFIC_ANALYST]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"high\"",
+            "[roles.R7_SCIENTIFIC_ANALYST]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"high\"\nrequired_capabilities = [\"model_call\", \"read_only\", \"effort_control\"]",
+        );
+        assert_ne!(doc, PROFILE);
+        let config = resolve_profile(&doc, &registry);
+        let path = config
+            .violations
+            .iter()
+            .find(|violation| violation.code == "CAPABILITY_UNVERIFIED")
+            .map(|violation| violation.path.as_str())
+            .unwrap_or_default();
+        assert_eq!(path, "roles.R7_SCIENTIFIC_ANALYST.required_capabilities");
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn an_empty_baseline_never_authorizes() {
+        let registry = registry();
+        let constraints = constraints();
+        assert!(!policy_permits(
+            &profile(PROFILE),
+            &registry,
+            &constraints,
+            &BTreeMap::new()
+        ));
+    }
+
+    #[test]
     fn fallback_scope_is_a_pseudo_slot_assertion() {
         let registry = registry::parse(&REGISTRY.replace(
             "authorization_scope: [R7_SCIENTIFIC_ANALYST, R8_INDEPENDENT_REVIEWER_FALLBACK]",
@@ -1247,6 +1352,11 @@ effort = "high"
         );
         let config = resolve_profile(&doc, &registry);
         assert!(codes(&config).contains(&"MODEL_UNKNOWN"));
+
+        // A raw model identifier is not a Registry key.
+        let raw = PROFILE.replace("model = \"opencode_glm_5_4\"", "model = \"glm-5.4\"");
+        assert_ne!(raw, PROFILE);
+        assert!(codes(&resolve_profile(&raw, &registry)).contains(&"MODEL_UNKNOWN"));
 
         let registry = registry::parse(
             &REGISTRY.replace(

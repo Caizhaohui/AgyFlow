@@ -94,8 +94,18 @@ fn model_key_is_addressable(key: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
+/// Provider strings are emitted verbatim beside the model key, so they use a
+/// closed grammar too; the `[REDACTED_PROVIDER]` marker is unrepresentable.
+fn provider_is_addressable(provider: &str) -> bool {
+    !provider.is_empty()
+        && provider.len() <= 96
+        && provider.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
+        })
+}
+
 /// Parses a registry document and accepts only the supported schema version,
-/// addressable model keys and well-formed exclusion entries.
+/// addressable model keys and providers, and well-formed exclusion entries.
 pub(crate) fn parse(doc: &str) -> Option<Registry> {
     serde_saphyr::from_str::<Registry>(doc)
         .ok()
@@ -111,6 +121,14 @@ pub(crate) fn parse(doc: &str) -> Option<Registry> {
                 .models
                 .keys()
                 .all(|key| model_key_is_addressable(key.as_str()))
+        })
+        .filter(|registry| {
+            registry.models.values().all(|model| {
+                model
+                    .provider
+                    .as_deref()
+                    .is_none_or(provider_is_addressable)
+            })
         })
 }
 
@@ -271,6 +289,13 @@ excluded_providers:
         // could collide with the redaction marker or smuggle text is rejected.
         assert!(parse(&DOC.replace("  dev_primary:", "  bad-key:")).is_none());
         assert!(parse(&DOC.replace("  dev_primary:", "  \"[REDACTED_MODEL]\":")).is_none());
+        assert!(
+            parse(&DOC.replace(
+                "  dev_primary:\n    cli: opencode",
+                "  dev_primary:\n    cli: opencode\n    provider: \"[REDACTED_PROVIDER]\""
+            ))
+            .is_none()
+        );
     }
 
     fn model(cli: &str, model_id: &str) -> Model {

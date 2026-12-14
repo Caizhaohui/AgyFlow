@@ -15,7 +15,7 @@
 | 强制点 `A` | AgyFlow 校验器拒绝 |
 | 强制点 `R` | Runtime 事务内复核 |
 | 强制点 `A+R` | 两层都必须拒绝，单层不足 |
-| `IMPLEMENTED` | 当前 `f4189a6` 已有代码与测试 |
+| `IMPLEMENTED` | 当前 `a7d49dd`（4A-3.2 resolver 实现子集）已有代码与测试；逐行实际测试见 §12.1 |
 | `DESIGNED` | 本阶段冻结，待实现 |
 | `RUNTIME_REQUIRED` | 依赖 Runtime 修改，需授权 |
 
@@ -93,7 +93,7 @@
 | CFG-FB-02 | 第 1 回退必须是 `opencode_gemini_4_hydrogen`（`google` / opencode） | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-FB-03 | 第 2 回退必须是 `opencode_deepseek_flash` | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-FB-04 | 回退候选必须 `fallback_eligible` | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
-| CFG-FB-05 | 回退候选必须满足与主绑定相同的能力与安全约束 | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-FB-05 | 回退候选必须经过与主绑定相同的 `check_model`（Agent/Provider/启用/排除/标识符/scope） | 专用码（如 `MODEL_ID_UNSAFE`、`MODEL_DISABLED`、`AGENT_UNREGISTERED`） | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-FB-06 | Reviewer 回退 Agent 必须非 `codex`；模型家族分离在无 `family` 字段前为 `UNVERIFIED` | `REVIEWER_FALLBACK_MUST_BE_NON_GPT` | A+R | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-FB-07 | 回退顺序即优先级，不允许重复、占位或与主绑定相同 | `FALLBACK_DUPLICATE` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-FB-08 | 全部候选在调度期不可用 → DENY/暂停，禁止未授权付费切换 | `FALLBACK_EXHAUSTED` | **R** | RUNTIME_REQUIRED |
@@ -207,32 +207,32 @@
 | CFG-MODEL-04 | `profile_models::excluded_provider_is_rejected` | `effective::tests::excluded_models_and_unsafe_identifiers_are_rejected` |
 | CFG-MODEL-05 | `profile_models::raw_model_id_is_rejected` | `profile::tests::unknown_fields_never_echo_the_key`、`profile::tests::model_id_and_unknown_role_fields_are_rejected` |
 | CFG-MODEL-06 | `profile_models::disabled_model_is_rejected` | `effective::tests::unknown_models_and_disabled_models_are_rejected` |
-| CFG-MODEL-07 | `profile_models::unsafe_model_id_is_rejected` | `effective::tests::excluded_models_and_unsafe_identifiers_are_rejected` |
+| CFG-MODEL-07 | `profile_models::unsafe_model_id_is_rejected` | `effective::tests::excluded_models_and_unsafe_identifiers_are_rejected`、`effective::tests::a_fallback_is_held_to_the_same_identifier_rules` |
 | CFG-MODEL-08 | `profile_models::scope_must_cover_slot` | `effective::tests::fallback_scope_is_a_pseudo_slot_assertion` |
 | CFG-MODEL-09 | `profile_models::duplicate_primary_binding_is_rejected` | —（待实现） |
 | CFG-MODEL-10 | `profile_models::registry_exclusion_list_is_single_source` | —（待实现） |
-| CFG-EFFORT-01 | `profile_effort::architect_requires_high` | `effective::tests::a_mandated_effort_must_be_declared_exactly` |
-| CFG-EFFORT-02 | `profile_effort::reviewer_requires_high` | `effective::tests::a_mandated_effort_must_be_declared_exactly` |
-| CFG-EFFORT-03 | `profile_effort::controller_requires_medium` | `effective::tests::a_mandated_effort_must_be_declared_exactly` |
-| CFG-EFFORT-04 | `profile_effort::scientist_requires_high` | `effective::tests::a_mandated_effort_must_be_declared_exactly` |
+| CFG-EFFORT-01 | `profile_effort::architect_requires_high` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::every_mandated_slot_rejects_a_different_supported_effort` |
+| CFG-EFFORT-02 | `profile_effort::reviewer_requires_high` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::every_mandated_slot_rejects_a_different_supported_effort` |
+| CFG-EFFORT-03 | `profile_effort::controller_requires_medium` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::every_mandated_slot_rejects_a_different_supported_effort` |
+| CFG-EFFORT-04 | `profile_effort::scientist_requires_high` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::every_mandated_slot_rejects_a_different_supported_effort` |
 | CFG-EFFORT-05 | `profile_effort::effort_must_be_supported` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::explicit_effort_requires_a_verified_agent` |
 | CFG-EFFORT-06 | `profile_effort::unverified_effort_cannot_be_declared` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::explicit_effort_requires_a_verified_agent` |
-| CFG-EFFORT-07 | `profile_effort::effort_control_capability_must_be_verified` | `effective::tests::capability_gaps_are_reported_per_slot` |
+| CFG-EFFORT-07 | `profile_effort::effort_control_capability_must_be_verified` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
 | CFG-EFFORT-08 | `profile_effort::non_default_effort_requires_verified_agent` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::explicit_effort_requires_a_verified_agent` |
 | CFG-EFFORT-09 | `profile_effort::agy_effort_control_is_declared_only` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::explicit_effort_requires_a_verified_agent` |
 | CFG-FB-01 | `profile_fallbacks::fallback_count_must_match_policy` | `profile::tests::fallback_counts_and_uniqueness_are_structural`、`effective::tests::a_different_fallback_order_is_not_authorized` |
-| CFG-FB-02 | `profile_fallbacks::first_fallback_must_be_google_opencode` | `effective::tests::a_different_fallback_order_is_not_authorized` |
-| CFG-FB-03 | `profile_fallbacks::second_fallback_must_be_deepseek_flash` | `effective::tests::a_different_fallback_order_is_not_authorized` |
-| CFG-FB-04 | `profile_fallbacks::candidate_must_be_fallback_eligible` | `effective::tests::a_different_fallback_order_is_not_authorized` |
-| CFG-FB-05 | `profile_fallbacks::candidate_must_meet_primary_constraints` | `effective::tests::a_different_fallback_order_is_not_authorized` |
+| CFG-FB-02 | `profile_fallbacks::first_fallback_must_be_google_opencode` | `effective::tests::a_different_fallback_order_is_not_authorized`、`effective::tests::fallback_candidates_must_be_eligible` |
+| CFG-FB-03 | `profile_fallbacks::second_fallback_must_be_deepseek_flash` | `effective::tests::a_different_fallback_order_is_not_authorized`、`effective::tests::fallback_candidates_must_be_eligible` |
+| CFG-FB-04 | `profile_fallbacks::candidate_must_be_fallback_eligible` | `effective::tests::a_different_fallback_order_is_not_authorized`、`effective::tests::fallback_candidates_must_be_eligible` |
+| CFG-FB-05 | `profile_fallbacks::candidate_must_meet_primary_constraints` | `effective::tests::an_unregistered_agent_and_provider_are_redacted_too`、`effective::tests::excluded_models_and_unsafe_identifiers_are_rejected` |
 | CFG-FB-06 | `effective::tests::a_codex_reviewer_fallback_is_rejected`（4A-3.2） | `effective::tests::a_codex_reviewer_fallback_is_rejected` |
 | CFG-FB-07 | `profile_fallbacks::duplicate_or_placeholder_is_rejected` | `profile::tests::fallback_counts_and_uniqueness_are_structural` |
 | CFG-FB-08 | `gate::fallback_exhaustion_is_runtime_enforced`（mock） | —（待实现） |
 | CFG-FB-09 | `profile_fallbacks::pseudo_slot_mapping_is_required` | `effective::tests::fallback_scope_is_a_pseudo_slot_assertion` |
 | CFG-CAP-01 | `profile_effort::capability_name_must_be_known` | `profile::tests::capabilities_must_be_known_and_non_empty` |
-| CFG-CAP-02 | `profile_effort::capability_floor_must_be_verified` | `effective::tests::capability_gaps_are_reported_per_slot` |
-| CFG-CAP-03 | `profile_effort::declared_capability_is_insufficient` | `effective::tests::capability_gaps_are_reported_per_slot` |
-| CFG-CAP-04 | `profile_effort::session_and_tool_capabilities_block_roles` | `effective::tests::capability_gaps_are_reported_per_slot` |
+| CFG-CAP-02 | `profile_effort::capability_floor_must_be_verified` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
+| CFG-CAP-03 | `profile_effort::declared_capability_is_insufficient` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
+| CFG-CAP-04 | `profile_effort::session_and_tool_capabilities_block_roles` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
 | CFG-LIM-01 | `profile_precedence::max_attempts_range_is_enforced` | `profile::tests::execute_parameters_are_capped` |
 | CFG-LIM-02 | `profile_precedence::max_repair_rounds_range_is_enforced` | `profile::tests::execute_parameters_are_capped` |
 | CFG-LIM-03 | `profile_precedence::concurrency_is_clamped_to_one` | `profile::tests::execute_parameters_are_capped` |
@@ -240,20 +240,20 @@
 | CFG-LIM-05 | `profile_precedence::glm_concurrency_is_one` | `profile::tests::execute_parameters_are_capped` |
 | CFG-LIM-06 | `profile_precedence::timeout_range_is_enforced` | `profile::tests::execute_parameters_are_capped` |
 | CFG-LIM-07 | `profile_precedence::budget_and_quota_fields_are_rejected` | `profile::tests::unknown_fields_never_echo_the_key`、`profile::tests::model_id_and_unknown_role_fields_are_rejected` |
-| CFG-LIM-08 | `effective::tests::execution_parameters_and_policy_change_the_fingerprint`（断言 `AUTHORIZED` 不变，4A-3.2） | effective::tests::execution_parameters_and_policy_change_the_fingerprint |
+| CFG-LIM-08 | `effective::tests::execution_parameters_and_policy_change_the_fingerprint`（断言 `AUTHORIZED` 不变，4A-3.2） | `effective::tests::execution_parameters_and_policy_change_the_fingerprint` |
 | CFG-CFG-01 | `profile::tests::unknown_fields_never_echo_the_key`；`config_validate_fails_closed_and_redacts_unknown_keys`（4A-3.1） | `profile::tests::unknown_fields_never_echo_the_key`、`profile::tests::model_id_and_unknown_role_fields_are_rejected` |
 | CFG-CFG-02 | `profile_precedence::same_layer_conflict_is_rejected` | —（待实现） |
 | CFG-CFG-03 | `profile_precedence::override_cannot_bypass_constraint` | —（待实现） |
-| CFG-CFG-04 | `cli_global_schema::schema_two_is_rejected_by_v1_parser` | —（待实现） |
+| CFG-CFG-04 | `cli_global_schema::schema_two_is_rejected_by_v1_parser` | —（无专属断言） |
 | CFG-CFG-05 | `profile::tests::schema_version_and_name_are_enforced`；`invalid_names_never_reach_the_filesystem`；`config_validate_reports_a_missing_config_root_as_unknown`；`config_validate_rejects_unknown_names_and_symlinked_sources`（4A-3.1） | `profile::tests::schema_version_and_name_are_enforced`、`profile::tests::invalid_names_never_reach_the_filesystem` |
-| CFG-CFG-06 | `config_validate_enforces_the_size_encoding_and_bom_rules`（含 `document` 路径断言，4A-3.1）；全局配置上限待 4A-3.3 | —（待实现） |
-| CFG-CFG-07 | `config_validate_refuses_non_regular_and_symlinked_profile_files`（符号链接文件 + FIFO 非普通文件）；`config_validate_rejects_unknown_names_and_symlinked_sources`（符号链接目录，4A-3.1） | —（待实现） |
+| CFG-CFG-06 | `config_validate_enforces_the_size_encoding_and_bom_rules`（含 `document` 路径断言，4A-3.1）；全局配置上限待 4A-3.3 | `tests/cli.rs::config_validate_enforces_the_size_encoding_and_bom_rules` |
+| CFG-CFG-07 | `config_validate_refuses_non_regular_and_symlinked_profile_files`（符号链接文件 + FIFO 非普通文件）；`config_validate_rejects_unknown_names_and_symlinked_sources`（符号链接目录，4A-3.1） | `tests/cli.rs::config_validate_refuses_non_regular_and_symlinked_profile_files` |
 | CFG-CFG-08 | `profile_paths::symlinked_agyflow_directory_is_rejected` | —（待实现） |
 | CFG-CFG-09 | `cli_config::project_allowlist_is_enforced` | —（待实现） |
 | CFG-CFG-10 | `profile_precedence::project_fingerprint_must_match_normalized_profile` | —（待实现） |
-| CFG-CFG-11 | `policy::rejects_unauthorized_route_shapes`（现有） | `profile::tests::missing_required_roles_are_reported_per_slot` |
+| CFG-CFG-11 | `policy::rejects_unauthorized_route_shapes`（现有） | `tests/cli.rs::rejects_unauthorized_route_shapes` |
 | CFG-CFG-12 | `profile_paths::uninitialized_project_selection_is_rejected` | —（待实现） |
-| CFG-CFG-13 | `config_validate_reports_the_structure_stage`（`sources[0].sha256` 等于原始字节摘要，4A-3.1） | tests/cli.rs::config_validate_reports_the_structure_stage |
+| CFG-CFG-13 | `config_validate_reports_the_structure_stage`（`sources[0].sha256` 等于原始字节摘要，4A-3.1） | `tests/cli.rs::config_validate_reports_the_structure_stage` |
 | CFG-CFG-14 | `profile_schema::project_file_cannot_declare_roles` | —（待实现） |
 | CFG-CLI-01 | `cli_authorization_overrides::gate_rejects_role_model` | —（待实现） |
 | CFG-CLI-02 | `cli_authorization_overrides::gate_rejects_role_effort` | —（待实现） |

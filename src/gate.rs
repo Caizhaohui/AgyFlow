@@ -418,39 +418,30 @@ mod tests {
     use crate::runtime_adapter::{MockRuntime, UnavailableRuntime};
 
     fn policy() -> Policy {
-        Policy {
-            version: Some("4.2"),
-            fingerprint: Some("f".repeat(64)),
-            source: "AUTHORITATIVE",
-            registry: "PASS",
-            validation: "PASS",
-            reasons: Vec::new(),
-            roles: [
-                "R0_CONTROLLER",
-                "R2_ARCHITECT",
-                "R3_PRIMARY_DEVELOPER",
-                "R4_SECONDARY_DEVELOPER",
-                "R7_SCIENTIFIC_ANALYST",
-                "R8_INDEPENDENT_REVIEWER",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-            controller_model: Some("gemini-4-hydrogen-medium".to_owned()),
-            controller_reasoning: Some("medium".to_owned()),
-            runtime: Runtime {
-                root: Some(PathBuf::from("/tmp/runtime")),
-                release_revision: Some("b".repeat(40)),
-                audited_code_revision: Some("c".repeat(40)),
-                binding: "PASS",
-                compatibility: "UNVERIFIED",
-                ownership: "UNVERIFIED",
-                session: "UNVERIFIED",
-                active_task: "UNVERIFIED",
-                worker: "UNVERIFIED",
-                blocked_reason: "test",
-            },
-        }
+        let mut policy = Policy::fixture();
+        policy.roles = [
+            "R0_CONTROLLER",
+            "R2_ARCHITECT",
+            "R3_PRIMARY_DEVELOPER",
+            "R4_SECONDARY_DEVELOPER",
+            "R7_SCIENTIFIC_ANALYST",
+            "R8_INDEPENDENT_REVIEWER",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        policy.controller_model = Some("gemini-4-hydrogen-medium".to_owned());
+        policy.controller_reasoning = Some("medium".to_owned());
+        policy.runtime.root = Some(PathBuf::from("/tmp/runtime"));
+        policy.runtime.release_revision = Some("b".repeat(40));
+        policy.runtime.audited_code_revision = Some("c".repeat(40));
+        policy.runtime.compatibility = "UNVERIFIED";
+        policy.runtime.ownership = "UNVERIFIED";
+        policy.runtime.session = "UNVERIFIED";
+        policy.runtime.active_task = "UNVERIFIED";
+        policy.runtime.worker = "UNVERIFIED";
+        policy.runtime.blocked_reason = "test";
+        policy
     }
 
     fn project() -> Project {

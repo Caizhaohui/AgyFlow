@@ -102,6 +102,12 @@ struct Routing {
     complexity_levels: BTreeMap<String, String>,
 }
 
+/// Proof that `inspect` produced this value. The type and the field are private,
+/// so no other module can build a `Policy` literal; `PolicyRef::new` can
+/// therefore trust that inspection actually ran.
+#[derive(Clone, Copy, Debug)]
+struct Inspected;
+
 #[derive(Serialize)]
 pub struct Policy {
     pub version: Option<&'static str>,
@@ -114,9 +120,18 @@ pub struct Policy {
     pub controller_model: Option<String>,
     pub controller_reasoning: Option<String>,
     pub runtime: Runtime,
+    /// Not part of the JSON report.
+    #[serde(skip)]
+    inspected: Inspected,
 }
 
 impl Policy {
+    /// True for every value this module produced; there is no other way to
+    /// obtain one.
+    pub(crate) fn was_inspected(&self) -> bool {
+        matches!(self.inspected, Inspected)
+    }
+
     pub fn inspect(config: &Config) -> Self {
         let docs = [
             "POLICY_V4.md",
@@ -205,6 +220,39 @@ impl Policy {
             roles,
             controller_model: controller.map(|model| model.model_id.clone()),
             controller_reasoning: controller.map(|model| model.default_effort.clone()),
+            inspected: Inspected,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Policy {
+    /// Test-only starting point. Callers may mutate the public fields; the
+    /// marker still records that this module built the value.
+    pub(crate) fn fixture() -> Self {
+        Self {
+            version: Some("4.2"),
+            fingerprint: Some("f".repeat(64)),
+            source: "AUTHORITATIVE",
+            registry: "PASS",
+            validation: "PASS",
+            reasons: Vec::new(),
+            roles: Vec::new(),
+            controller_model: None,
+            controller_reasoning: None,
+            runtime: Runtime {
+                root: None,
+                release_revision: None,
+                audited_code_revision: None,
+                binding: "PASS",
+                compatibility: "PASS",
+                ownership: "PASS",
+                session: "PASS",
+                active_task: "PASS",
+                worker: "PASS",
+                blocked_reason: "",
+            },
+            inspected: Inspected,
         }
     }
 }

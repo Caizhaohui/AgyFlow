@@ -161,6 +161,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - `sources` 只含实际读取的文件；不存在的来源省略。`sources[].sha256` 是**原始文件字节**摘要，用于复现读取内容。
 - `profile.fingerprint` 与 `effective.fingerprint` 按 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹) 的规范化公式计算，**不是**原始字节摘要。
 - `effective.fingerprint_input` 输出规范化字符串 `E`；消费方可用域前缀 + 长度前缀 + `E` 独立重算 `effective.fingerprint`，无需猜测字段集。
+- `effective` 是 CLI 信封对象：它把规范化 `E` 的成员与 `fingerprint`、`fingerprint_input` 放在一起。`E` 自身不含这两个自指字段；`provenance` 位于 `effective` 之外。Rust resolver 的 `EffectiveConfig` 以 `effective` / `provenance` / `fingerprint` 三个同级字段表达同一结构，4A-3.3 的序列化器按本节键名输出。
 - `effective.roles[]` 必须包含全部 `RoleBinding` 字段（含 `max_attempts`、`max_repair_rounds`、`concurrency`、`binding_source`）；缺字段视为契约缺陷。
 - 不回显原始未知键；错误信息只带 `父路径.[REDACTED_FIELD]`（见 [Schema §6.2](AGYFLOW_PROFILE_SCHEMA_SPEC.md#62-未知字段的路径归一化)）。
 - `STRUCTURE` 阶段（4A-3.1）输出是本信封的**子集**，只含 `schema`、`version`、`command`、`state`、`stage`、`dry_run`、`profile`、`sources`、`validation`、`authorization`、`binding`、`pending`、`violations`。`policy`、`constraints`、`effective`、`provenance`、`next` 尚不输出；`sources[]` 目前只有 `{kind,path,sha256}`（无 `id`）；`violations[]` 目前是 `{code,path}`，顺序为解析器的固定字段顺序，而非上文的「阶段 → 槽位 → 字段」。这些差异随 4A-3.2/4A-3.3 收敛，调用方不得把缺键解释为通过。
