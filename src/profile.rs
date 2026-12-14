@@ -203,8 +203,8 @@ pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, V
         .unwrap_or_default();
 
     let mut roles = BTreeMap::new();
-    match root.get("roles") {
-        Some(value) => match value.as_table() {
+    if let Some(value) = root.get("roles") {
+        match value.as_table() {
             Some(table) => {
                 for (slot, value) in table {
                     if !KNOWN_SLOTS.contains(&slot.as_str()) {
@@ -221,8 +221,7 @@ pub(crate) fn parse(doc: &str, expected_name: Option<&str>) -> Result<Profile, V
                 }
             }
             None => violations.push(violation("PROFILE_SCHEMA_INVALID", "roles")),
-        },
-        None => {}
+        }
     }
     for slot in AUTHORIZED_SLOTS {
         if !roles.contains_key(slot) {
@@ -588,7 +587,7 @@ fn fallback_string(
             None
         }
         Some(value) => match value.as_str() {
-            Some(text) if text.is_empty() => {
+            Some("") => {
                 sink.push(violation("FALLBACK_DUPLICATE", &path));
                 None
             }
@@ -1081,6 +1080,6 @@ required_capabilities = ["model_call", "read_only"]
     }
 
     fn profile_load(name: &str) -> LoadError {
-        load(name).unwrap_err()
+        load(name).expect_err("invalid names must not resolve")
     }
 }
