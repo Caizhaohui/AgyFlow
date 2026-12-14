@@ -83,8 +83,19 @@ fn suffix_pattern_ok(value: &str) -> bool {
         })
 }
 
-/// Parses a registry document and accepts only the supported schema version and
-/// well-formed exclusion entries.
+/// Registry keys are emitted verbatim in `effective.roles[].model`, so they use
+/// a closed grammar: lower-case ASCII letters, digits and `_`, at most 96 bytes.
+/// That also keeps the `[REDACTED_MODEL]` marker from colliding with a real key.
+fn model_key_is_addressable(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 96
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+/// Parses a registry document and accepts only the supported schema version,
+/// addressable model keys and well-formed exclusion entries.
 pub(crate) fn parse(doc: &str) -> Option<Registry> {
     serde_saphyr::from_str::<Registry>(doc)
         .ok()
@@ -94,6 +105,12 @@ pub(crate) fn parse(doc: &str) -> Option<Registry> {
                 .excluded_providers
                 .iter()
                 .all(ExcludedProvider::is_well_formed)
+        })
+        .filter(|registry| {
+            registry
+                .models
+                .keys()
+                .all(|key| model_key_is_addressable(key.as_str()))
         })
 }
 
@@ -246,6 +263,14 @@ excluded_providers:
         assert!(parse(DOC).is_some());
         assert!(parse(&DOC.replace("version: 2", "version: 1")).is_none());
         assert!(parse(&DOC.replace("v4.model-registry", "v4.other")).is_none());
+    }
+
+    #[test]
+    fn model_keys_use_a_closed_grammar() {
+        // Keys are echoed verbatim in `effective.roles[].model`, so a key that
+        // could collide with the redaction marker or smuggle text is rejected.
+        assert!(parse(&DOC.replace("  dev_primary:", "  bad-key:")).is_none());
+        assert!(parse(&DOC.replace("  dev_primary:", "  \"[REDACTED_MODEL]\":")).is_none());
     }
 
     fn model(cli: &str, model_id: &str) -> Model {

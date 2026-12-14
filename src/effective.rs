@@ -6,11 +6,12 @@
 //! never parses policy documents itself. `PolicyRef::new` is the only way to
 //! carry a policy into `resolve`, and it refuses a policy whose validation did
 //! not pass, so a caller cannot mint `AUTHORIZED` from an unvalidated one.
+//! `resolve` derives the ROUTING baseline from the embedded contract itself, so
+//! a caller cannot supply a baseline that disagrees with the validated policy.
 //!
 //! 4A-3.2 lands the resolver and its tests; the CLI consumer (`config
 //! validate`/`show`/`explain`) arrives in 4A-3.3, so the non-test target has no
-//! caller yet. `policy::baseline` carries its own allowance for the same
-//! reason. Two defensive branches (`ROLE_BINDING_MISSING`,
+//! caller yet. Two defensive branches (`ROLE_BINDING_MISSING`,
 //! `FALLBACK_CHAIN_TOO_LONG`) are unreachable for a Profile that `profile::parse`
 //! accepted; they stay so a future parser change fails closed instead of
 //! panicking. Remove the allowance when the wiring lands.
@@ -34,6 +35,8 @@ const EFFECTIVE_DOMAIN: &[u8] = b"agyflow/effective-config/v1\0";
 pub(crate) const EFFECTIVE_SCHEMA: &str = "agyflow.effective-config";
 pub(crate) const EFFECTIVE_VERSION: u32 = 1;
 const REDACTED_MODEL: &str = "[REDACTED_MODEL]";
+const REDACTED_AGENT: &str = "[REDACTED_AGENT]";
+const REDACTED_PROVIDER: &str = "[REDACTED_PROVIDER]";
 const PROFILE_WINNER: &str = "PROFILE";
 const BUILTIN_WINNER: &str = "BUILTIN";
 
@@ -47,14 +50,17 @@ pub(crate) struct PolicyRef<'a> {
 
 impl<'a> PolicyRef<'a> {
     /// `None` unless `Policy::inspect` returned `validation = PASS` with a
-    /// version and a 64-hex fingerprint. A caller that only has a failed
-    /// inspection cannot obtain an `AUTHORIZED` result.
+    /// non-empty version and the 64 lowercase hex digits `policy::digest`
+    /// emits. A caller that only has a failed inspection cannot obtain an
+    /// `AUTHORIZED` result.
     pub(crate) fn new(policy: &'a Policy) -> Option<Self> {
-        let version = policy.version?;
+        let version = policy.version.filter(|version| !version.is_empty())?;
         let fingerprint = policy.fingerprint.as_deref()?;
         (policy.validation == "PASS"
             && fingerprint.len() == 64
-            && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            && fingerprint
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
         .then_some(Self {
             version,
             fingerprint,
@@ -67,6 +73,14 @@ impl<'a> PolicyRef<'a> {
 /// change from silently fingerprinting an empty string.
 #[derive(Debug)]
 pub(crate) struct SerialisationError;
+
+impl std::fmt::Display for SerialisationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("effective configuration could not be canonicalised")
+    }
+}
+
+impl std::error::Error for SerialisationError {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Limits {
@@ -145,16 +159,17 @@ pub(crate) struct EffectiveConfig {
 }
 
 /// Resolves one parsed Profile against the authoritative Registry and the
-/// embedded constraint set. `baseline` is the ROUTING-equivalent role mapping
-/// (see `policy::baseline`), which `Policy` already proved equal to the
-/// authoritative routing document when its validation passed.
+/// embedded constraint set. The ROUTING baseline is derived here from the
+/// embedded contract, so a caller cannot pair a validated `PolicyRef` with a
+/// baseline that disagrees with it; an unparsable contract yields an empty map
+/// and therefore `NOT_AUTHORIZED`.
 pub(crate) fn resolve(
     profile: &Profile,
     registry: &Registry,
     constraints: &Constraints,
     policy: PolicyRef<'_>,
-    baseline: &BTreeMap<&'static str, Baseline>,
 ) -> Result<EffectiveConfig, SerialisationError> {
+    let baseline = policy::baseline().unwrap_or_default();
     let mut violations = Vec::new();
     let mut provenance = BTreeMap::new();
     let defaults = limits(&profile.defaults, constraints);
@@ -379,8 +394,8 @@ fn resolve_role(
             ));
         }
         fallbacks.push(EffectiveFallback {
-            agent: entry.agent.clone(),
-            provider: entry.provider.clone(),
+            agent: emit_agent(&entry.agent),
+            provider: emit_provider(&entry.provider, checked),
             model: if checked.is_some() {
                 entry.model.clone()
             } else {
@@ -392,8 +407,8 @@ fn resolve_role(
     }
 
     Role {
-        agent: binding.agent.clone(),
-        provider: binding.provider.clone(),
+        agent: emit_agent(&binding.agent),
+        provider: emit_provider(&binding.provider, model),
         model: if model_known {
             binding.model.clone()
         } else {
@@ -410,6 +425,25 @@ fn resolve_role(
         required_capabilities: capabilities,
         fallbacks,
         binding_source: PROFILE_WINNER,
+    }
+}
+
+/// Only a built-in Agent name is emit-able; anything else is user-controlled
+/// text and must not be echoed (CLI contract §9).
+fn emit_agent(agent: &str) -> String {
+    if agents::lookup(agent).is_some() {
+        agent.to_string()
+    } else {
+        REDACTED_AGENT.to_string()
+    }
+}
+
+/// A Provider is emit-able only when the resolved Registry model names it.
+fn emit_provider(provider: &str, model: Option<&Model>) -> String {
+    if model.is_some_and(|model| model.provider.as_deref() == Some(provider)) {
+        provider.to_string()
+    } else {
+        REDACTED_PROVIDER.to_string()
     }
 }
 
@@ -590,6 +624,12 @@ fn violation(code: &'static str, path: String) -> Violation {
 }
 
 /// Contract order: stage, then slot, then field, then code.
+///
+/// The stage is the code family, not the path, so a fallback entry's
+/// `MODEL_UNKNOWN` sorts with the other model codes while its capability or
+/// chain findings sort with their families. Schema §6 places effort and the
+/// capability floor (step 8) before the fallback chain (step 9), so capability
+/// ranks ahead of fallback here.
 fn stage_rank(code: &str) -> u8 {
     match code {
         "ROLE_UNKNOWN" | "ROLE_NOT_AUTHORIZED" | "ROLE_BINDING_MISSING" => 0,
@@ -603,11 +643,11 @@ fn stage_rank(code: &str) -> u8 {
         | "MODEL_NOT_AUTHORIZED_FOR_ROLE"
         | "MODEL_DUPLICATE_BINDING" => 1,
         "EFFORT_UNSUPPORTED" | "EFFORT_CONSTRAINT_CONFLICT" => 2,
+        "CAPABILITY_MISSING" | "CAPABILITY_UNVERIFIED" => 3,
         "FALLBACK_CHAIN_TOO_LONG"
         | "FALLBACK_UNAUTHORIZED"
         | "FALLBACK_DUPLICATE"
-        | "REVIEWER_FALLBACK_MUST_BE_NON_GPT" => 3,
-        "CAPABILITY_MISSING" | "CAPABILITY_UNVERIFIED" => 4,
+        | "REVIEWER_FALLBACK_MUST_BE_NON_GPT" => 4,
         "TIMEOUT_OUT_OF_RANGE" | "BUDGET_EXCEEDS_CEILING" | "CONCURRENCY_EXCEEDS_CEILING" => 5,
         _ => 6,
     }
@@ -655,7 +695,6 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::constraints;
-    use crate::policy;
 
     const REGISTRY: &str = r#"
 schema: v4.model-registry
@@ -844,12 +883,14 @@ effort = "high"
         }
     }
 
+    fn validate(policy: &Policy) -> PolicyRef<'_> {
+        PolicyRef::new(policy).expect("validated policy")
+    }
+
     fn resolve_profile(doc: &str, registry: &Registry) -> EffectiveConfig {
         let constraints = constraints();
-        let baseline = policy::baseline().expect("embedded contract");
         let policy = validated_policy(&"a".repeat(64));
-        let reference = PolicyRef::new(&policy).expect("validated policy");
-        resolve(&profile(doc), registry, &constraints, reference, &baseline)
+        resolve(&profile(doc), registry, &constraints, validate(&policy))
             .expect("effective configuration must serialise")
     }
 
@@ -926,9 +967,18 @@ effort = "high"
             config.provenance["roles.R0_CONTROLLER.fallbacks"].winner,
             "BUILTIN"
         );
+        assert!(
+            config.provenance["roles.R0_CONTROLLER.fallbacks"]
+                .shadowed
+                .is_empty()
+        );
         assert_eq!(
             config.provenance["roles.R8_INDEPENDENT_REVIEWER.fallbacks"].winner,
             "PROFILE"
+        );
+        assert_eq!(
+            config.provenance["roles.R8_INDEPENDENT_REVIEWER.fallbacks"].shadowed,
+            vec!["BUILTIN"]
         );
     }
 
@@ -960,7 +1010,128 @@ effort = "high"
         );
         assert_ne!(doc, PROFILE);
         let config = resolve_profile(&doc, &registry);
-        assert!(codes(&config).contains(&"REVIEWER_FALLBACK_MUST_BE_NON_GPT"));
+        // The fallback key and provider still match, so the reviewer rule is
+        // the only role-specific finding; the Agent/CLI mismatch is separate.
+        assert_eq!(
+            codes(&config),
+            vec!["AGENT_CLI_MISMATCH", "REVIEWER_FALLBACK_MUST_BE_NON_GPT"]
+        );
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn the_policy_reference_requires_a_passed_validation() {
+        let good = "a".repeat(64);
+        assert!(PolicyRef::new(&validated_policy(&good)).is_some());
+
+        let mut failed = validated_policy(&good);
+        failed.validation = "FAIL";
+        assert!(PolicyRef::new(&failed).is_none());
+
+        let mut unversioned = validated_policy(&good);
+        unversioned.version = None;
+        assert!(PolicyRef::new(&unversioned).is_none());
+
+        let mut empty_version = validated_policy(&good);
+        empty_version.version = Some("");
+        assert!(PolicyRef::new(&empty_version).is_none());
+
+        let mut missing = validated_policy(&good);
+        missing.fingerprint = None;
+        assert!(PolicyRef::new(&missing).is_none());
+
+        assert!(PolicyRef::new(&validated_policy("")).is_none());
+        assert!(PolicyRef::new(&validated_policy(&"A".repeat(64))).is_none());
+        assert!(PolicyRef::new(&validated_policy(&"a".repeat(63))).is_none());
+        assert!(PolicyRef::new(&validated_policy(&format!(" {}", "a".repeat(63)))).is_none());
+    }
+
+    #[test]
+    fn undeclared_effort_and_fallbacks_are_not_profile_wins() {
+        let registry = registry();
+        let config = resolve_profile(PROFILE, &registry);
+        // R3 declares no effort and R0 no fallback, so the constraint's value
+        // wins and nothing is shadowed.
+        assert_eq!(
+            config.provenance["roles.R3_PRIMARY_DEVELOPER.effort"].winner,
+            "BUILTIN"
+        );
+        assert!(
+            config.provenance["roles.R3_PRIMARY_DEVELOPER.effort"]
+                .shadowed
+                .is_empty()
+        );
+        assert_eq!(
+            config.provenance["roles.R0_CONTROLLER.fallbacks"].winner,
+            "BUILTIN"
+        );
+        // R3 declares both fallbacks, so the Profile wins and shadows BUILTIN.
+        assert_eq!(
+            config.provenance["roles.R3_PRIMARY_DEVELOPER.fallbacks"].winner,
+            "PROFILE"
+        );
+        assert_eq!(
+            config.provenance["roles.R3_PRIMARY_DEVELOPER.fallbacks"].shadowed,
+            vec!["BUILTIN"]
+        );
+    }
+
+    #[test]
+    fn an_unregistered_agent_and_provider_are_redacted_too() {
+        let registry = registry();
+        let doc = PROFILE
+            .replace(
+                "[roles.R3_PRIMARY_DEVELOPER]\nagent = \"opencode\"",
+                "[roles.R3_PRIMARY_DEVELOPER]\nagent = \"sk_live_secret\"",
+            )
+            .replace(
+                "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"\nprovider = \"antigravity\"",
+                "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"\nprovider = \"sk_live_fallback\"",
+            );
+        assert_ne!(doc, PROFILE);
+        let config = resolve_profile(&doc, &registry);
+        assert!(codes(&config).contains(&"AGENT_UNREGISTERED"));
+        assert!(codes(&config).contains(&"PROVIDER_MISMATCH"));
+        assert!(!config.fingerprint_input.contains("sk_live_secret"));
+        assert!(!config.fingerprint_input.contains("sk_live_fallback"));
+        assert!(config.fingerprint_input.contains(REDACTED_AGENT));
+        assert!(config.fingerprint_input.contains(REDACTED_PROVIDER));
+        assert_eq!(
+            config.effective.roles["R3_PRIMARY_DEVELOPER"].agent,
+            REDACTED_AGENT
+        );
+        assert_eq!(
+            config.effective.roles["R8_INDEPENDENT_REVIEWER"].fallbacks[0].provider,
+            REDACTED_PROVIDER
+        );
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn the_effective_shape_omits_an_absent_profile() {
+        let registry = registry();
+        let mut config = resolve_profile(PROFILE, &registry);
+        config.effective.profile = None;
+        let input = canonical(&config.effective).expect("canonical");
+        assert!(!input.contains("\"profile\""));
+        assert!(input.starts_with("{\"authorization\":"));
+    }
+
+    #[test]
+    fn excluded_models_and_unsafe_identifiers_are_rejected() {
+        let registry = registry::parse(
+            &REGISTRY.replace("- provider: \"cursor/*\"", "- provider: \"deepseek-flash\""),
+        )
+        .expect("registry");
+        let config = resolve_profile(PROFILE, &registry);
+        assert!(codes(&config).contains(&"PROVIDER_EXCLUDED"));
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+
+        let registry =
+            registry::parse(&REGISTRY.replace("model_id: glm-5.4", "model_id: sk-live-secret"))
+                .expect("registry");
+        let config = resolve_profile(PROFILE, &registry);
+        assert!(codes(&config).contains(&"MODEL_ID_UNSAFE"));
         assert_eq!(config.authorization, "NOT_AUTHORIZED");
     }
 
@@ -1107,15 +1278,12 @@ effort = "high"
         );
 
         let constraints = constraints();
-        let baseline = policy::baseline().expect("embedded contract");
         let policy = validated_policy(&"b".repeat(64));
-        let reference = PolicyRef::new(&policy).expect("validated policy");
         let other = resolve(
             &profile(PROFILE),
             &registry,
             &constraints,
-            reference,
-            &baseline,
+            validate(&policy),
         )
         .expect("effective configuration must serialise");
         assert_eq!(tightened.authorization, "AUTHORIZED");

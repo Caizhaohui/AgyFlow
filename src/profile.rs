@@ -1071,6 +1071,14 @@ required_capabilities = ["model_call", "read_only"]
         );
         assert_ne!(too_many, DOC);
         assert!(codes(&too_many).contains(&"FALLBACK_CHAIN_TOO_LONG"));
+
+        // R7 may never escalate: any fallback is a structural violation.
+        let escalation = DOC.replace(
+            "[roles.R8_INDEPENDENT_REVIEWER]",
+            "[[roles.R7_SCIENTIFIC_ANALYST.fallbacks]]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\n\n[roles.R8_INDEPENDENT_REVIEWER]",
+        );
+        assert_ne!(escalation, DOC);
+        assert!(codes(&escalation).contains(&"ESCALATION_FORBIDDEN"));
     }
 
     #[test]

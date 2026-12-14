@@ -476,7 +476,7 @@ AUTHORIZED(profile) ⇔
 | 参与 | 不参与 |
 |---|---|
 | `schema`、`version`、`name` | `description` |
-| `defaults` 与全部角色绑定（含回退、capabilities），**按声明，不物化缺省** | `provenance` |
+| `defaults` 与全部角色绑定（含回退、capabilities）；`P` **按声明，不物化缺省**，`E` 物化（见下文） | `provenance` |
 | 策略版本与指纹、约束集版本与指纹 | 文件路径、时间戳 |
 | `authorization` | `dry_run`（安全闩锁，不是配置） |
 | `origin`（`FILE` \| `CLI_OVERRIDE`） | `sources[].sha256`（原始字节摘要，单独展示） |

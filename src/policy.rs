@@ -40,8 +40,9 @@ pub(crate) struct Baseline {
     pub(crate) fallbacks: Vec<String>,
 }
 
-/// The resolver consumes this; the CLI wiring lands in 4A-3.3.
-#[allow(dead_code)]
+/// Derived from the embedded contract, which `Policy::inspect` proved equal to
+/// `ROUTING.yaml`. `effective::resolve` calls this itself so a caller cannot
+/// pair a validated policy with a different baseline.
 pub(crate) fn baseline() -> Option<BTreeMap<&'static str, Baseline>> {
     let contract: Contract = toml::from_str(CONTRACT).ok()?;
     let developer = |primary: &Role| Baseline {
