@@ -408,7 +408,7 @@ bytes = read_file(file, limit = 64 KiB)
 - Profile 目录与 Profile 文件采用同样的逐分量规则：目录用 `DIRECTORY|NOFOLLOW` 打开，文件用 `NOFOLLOW` 打开。
 - 任何 `ELOOP`、`ENOTDIR`、非常规文件、超过上限 → `PROFILE_PATH_INVALID`（Profile/项目文件）或 `PROFILE_CONFIG_INVALID`（全局配置）。
 - 工作树根本身可以是符号链接入口（例如用户给出的路径），因此先 `canonicalize`，再以 `NOFOLLOW` 打开其中的元数据目录。
-- 全局配置同样适用：先 `canonicalize($XDG_CONFIG_HOME)` 作为根，再以 `DIRECTORY|NOFOLLOW` 打开 `agyflow/`、以 `NOFOLLOW` 打开 `config.toml`。环境变量给出的根本身允许是符号链接入口，但其下分量不得是符号链接。现有 `config::read_text` 只保护最后一个分量；**4A-2 必须补齐**，补齐前矩阵中的「`$XDG_CONFIG_HOME` 为符号链接」负例标 `BLOCKED`，不得删除。
+- 全局配置同样适用：先 `canonicalize($XDG_CONFIG_HOME)` 作为根，再以 `DIRECTORY|NOFOLLOW` 打开 `agyflow/`、以 `NOFOLLOW` 打开 `config.toml`。根本身为符号链接时按 `canonicalize` 结果**接受**（正例）；其下分量（`agyflow/`、`config.toml`）为符号链接时拒绝。现有 `config::read_text` 只保护最后一个分量，`agyflow/` 会被跟随；**4A-2 必须补齐**，补齐前矩阵中的「`$XDG_CONFIG_HOME/agyflow` 为符号链接」负例标 `BLOCKED`，不得删除。
 
 ### 6.2 未知字段的路径归一化
 
@@ -524,7 +524,7 @@ AUTHORIZED(profile) ⇔
 | `OVERRIDE_SYNTAX_INVALID` / `OVERRIDE_FIELD_NOT_ALLOWED` | 覆盖语法非法 / 覆盖 Agent、Provider 或原始模型 | A |
 | `FALLBACK_EXHAUSTED` | 全部回退候选在调度期不可用 | **R** |
 
-码优先级（冻结）：同一个违规只产生**一个**码。约束有专用码时用专用码——`CONTROLLER_EXCLUSIVITY_VIOLATION`、`CONTROLLER_FALLBACK_FORBIDDEN`、`FALLBACK_CHAIN_TOO_LONG`、`FALLBACK_UNAUTHORIZED`、`PROVIDER_EXCLUDED`、`MODEL_*`、`EFFORT_*`、`CAPABILITY_*`、`TIMEOUT_OUT_OF_RANGE`、`BUDGET_EXCEEDS_CEILING`、`CONCURRENCY_EXCEEDS_CEILING`、`REVIEWER_*`、`ESCALATION_FORBIDDEN`。`POLICY_CONSTRAINT_CONFLICT` 只用于**尚无专用码**的强制约束冲突；不得用它覆盖专用码。
+码优先级（冻结）：`同一个违规`定义为**同一条规则被违反**；每条规则只产生**一个**码。约束有专用码时用专用码——`CONTROLLER_EXCLUSIVITY_VIOLATION`、`CONTROLLER_FALLBACK_FORBIDDEN`、`FALLBACK_CHAIN_TOO_LONG`、`FALLBACK_UNAUTHORIZED`、`PROVIDER_EXCLUDED`、`MODEL_*`、`EFFORT_*`、`CAPABILITY_*`、`TIMEOUT_OUT_OF_RANGE`、`BUDGET_EXCEEDS_CEILING`、`CONCURRENCY_EXCEEDS_CEILING`、`REVIEWER_*`、`ESCALATION_FORBIDDEN`。**同一事实命中多个专用码时取字段级最具体者**：模型属于被排除 Provider 时恒为 `PROVIDER_EXCLUDED`，不再追加 `MODEL_EXCLUDED`。`POLICY_CONSTRAINT_CONFLICT` 只用于**尚无专用码**的强制约束冲突；不得用它覆盖专用码。
 
 ### 8.2 Runtime 契约 v2 新增码（4B）
 
