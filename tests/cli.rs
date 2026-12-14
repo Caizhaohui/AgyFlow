@@ -1386,10 +1386,12 @@ fn config_show_and_explain_follow_the_same_envelope() -> Result<(), Box<dyn std:
     // An unauthorized Profile must not exit 0 just because the path resolved.
     f.profile(
         "unauthorized",
-        &VALID_PROFILE.replace(
-            "model = \"opencode_glm_5_4\"",
-            "model = \"fixture_primary\"",
-        ),
+        &VALID_PROFILE
+            .replace("name = \"standard\"", "name = \"unauthorized\"")
+            .replace(
+                "model = \"opencode_glm_5_4\"",
+                "model = \"fixture_primary\"",
+            ),
     )?;
     let output = f.run(&[
         "config",
