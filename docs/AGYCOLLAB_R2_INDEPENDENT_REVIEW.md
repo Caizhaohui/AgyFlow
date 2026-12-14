@@ -780,3 +780,23 @@ P1：无 `--profile` 时 `config validate` 不读任何文件却输出 `PASS`/�
 处置：`3551717` revision 更正为 `8a59c9c5f0c1ab5715d895bd3d4e8b0c27c0feef`；`slot_names` 改为 `Option`（开发者槽位不足返回 `None`，不再索引）；新增约束表分歧、回退成员类型错误路径、`document` 路径、缺失 XDG 根四个用例；非普通文件改用 FIFO；R8 单条回退上限补第二条负例；文档改为「与内嵌约束集交叉校验」并说明 `constraints` 为内部一致性路径、无 `--profile` 只跳过 Profile 文件。
 
 **4A-3.1 关闭记录**：Profile 文档层（严格 TOML、关闭字段集、64 KiB/UTF-8/BOM、逐分量 `NOFOLLOW`、脱敏、§7.1 规范化指纹、`STRUCTURE` 阶段）就位且有可失败用例；57 单元 / 26 CLI / 3 exit-code / 34 Python 全绿。关闭绑定 `608ec6b`（Slurm `3551919`）。
+
+## 4A-3.2 独立复审（2026-12-14，`c7635ca`/`77aca4a`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `c7635ca`（代码）+ `77aca4a`（文档），Slurm job `3551965` |
+| 结论 | **`ACCEPT_WITH_LIMITATIONS`**（0 个 FAIL/P1；4 个 P2；7 个 P3） |
+
+独立验证：谓词 (a)–(d) 逐项与 `ROUTING.yaml` 一致；`E` 的域/长度分帧/键序可复算；`Model.provider` 缺失不推断；所有 15 个权威 Registry 模型均有 `provider`；`gate`/`start`/`resume` 行为未变。
+
+P2：provenance 对未声明的 `effort`/`fallbacks` 误记 `PROFILE`；`PolicyRef` 仅凭字段即可构造，未验证策略；未注册模型字符串进入 `effective.roles[].model` 与 `fingerprint_input`，违反 CLI §9；矩阵 §12.1/§13 声称的文件与向量不存在，`CFG-FB-06`/`CFG-LIM-08` 覆盖未落地。P3：`E` 字段集与 null/物化规则在三份文档间不一致；`canonical` fail-open 为空串；`load` 文档注释错位；违规排序与「阶段 → 槽位 → 字段」不符；文档仍称授权未实现且 `policy.rs` 行号漂移；死代码豁免掩盖不可达分支；`policy = PASS` 不保证 `provider` 可解析。
+
+## 4A-3.2 复审修复（2026-12-14，`709eb1b`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `709eb1b`（代码，`4ef1c03` + 传播修复）+ 文档未另起提交，Slurm job `3552182` |
+| 结论 | 待复核（修复涉及授权入口与脱敏，需独立确认） |
+
+处置：provenance 改按声明判定；`PolicyRef::new` 拒绝未通过验证的策略；未注册模型替换为 `[REDACTED_MODEL]`；`resolve` 返回 `Result`；违规按阶段排序；`E` 字段表与 null/物化规则写入 Schema §7；矩阵计划名与向量标为未落地并把 `CFG-FB-06`/`CFG-LIM-08` 绑定到真实测试；`policy = PASS` 不保证可解析的边界写明；行号引用改为函数名。
