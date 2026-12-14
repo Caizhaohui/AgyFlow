@@ -1271,10 +1271,17 @@ effort = "high"
             "model_id: gemini-4-neon-high\n    default_effort: medium",
         ))
         .expect("registry");
-        let doc = PROFILE.replace(
-            "[roles.R7_SCIENTIFIC_ANALYST]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"high\"",
-            "[roles.R7_SCIENTIFIC_ANALYST]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"medium\"",
-        );
+        // The same model is the Reviewer fallback, so its declaration is
+        // lowered too; only the Scientist mandated value may fail.
+        let doc = PROFILE
+            .replace(
+                "[roles.R7_SCIENTIFIC_ANALYST]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"high\"",
+                "[roles.R7_SCIENTIFIC_ANALYST]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"medium\"",
+            )
+            .replace(
+                "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"high\"",
+                "[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_neon_high\"\neffort = \"medium\"",
+            );
         assert_ne!(doc, PROFILE);
         let config = resolve_profile(&doc, &registry);
         assert!(codes(&config).contains(&"EFFORT_CONSTRAINT_CONFLICT"));
