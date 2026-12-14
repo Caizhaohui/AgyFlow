@@ -169,7 +169,7 @@ pub(crate) fn resolve(
     constraints: &Constraints,
     policy: PolicyRef<'_>,
 ) -> Result<EffectiveConfig, SerialisationError> {
-    let baseline = policy::baseline().unwrap_or_default();
+    let baseline = crate::policy::baseline().unwrap_or_default();
     let mut violations = Vec::new();
     let mut provenance = BTreeMap::new();
     let defaults = limits(&profile.defaults, constraints);
