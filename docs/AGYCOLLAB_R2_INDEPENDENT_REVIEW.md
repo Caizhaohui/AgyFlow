@@ -821,3 +821,24 @@ P2：provenance 对未声明的 `effort`/`fallbacks` 误记 `PROFILE`；`PolicyR
 | 结论 | 待复核（改动再次触及授权入口、脱敏与 Registry 解析） |
 
 处置：`resolve` 自行派生 baseline；`PolicyRef::new` 追加非空版本与小写十六进制；`SerialisationError` 实现 `Display`/`Error`；agent/provider 按 Registry 与内置表脱敏；能力先于回退排序；Registry 模型键改为闭合文法；§12.1 改为「计划名 / 实际测试」双列并标注 `DESIGNED`；Architecture/Schema 统一 authorization 取值与 provenance 信封位置；补齐 provenance、`PolicyRef`、脱敏、排除、不安全标识符、升级、Profile 省略与键文法测试。失败作业 `3552270`（模块路径）、`3552287`（借用）、`3552306`（断言期望）如实保留。
+
+## 4A-3.2 第三轮复审（2026-12-14，`a7d49dd`/`e0d307b`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `a7d49dd`（代码）+ `e0d307b`（文档），Slurm job `3552319` |
+| 结论 | **`AMEND_REQUIRED`**（2 个 P2 + 6 个 P3） |
+
+关闭：baseline 注入（P2-A）、agent/provider 脱敏、能力/回退排序、Architecture/Schema 的 authorization 与 provenance、`SerialisationError`、`[REDACTED_MODEL]` 冲突。
+
+P2：`Policy` 字段仍是 `pub`，任何同 crate 模块都能构造 `validation = "PASS"` 的策略并通过 `PolicyRef::new`，模块文档的保证未被类型强制；§14 仍称第三列逐行可追溯，但 `CFG-FB-04/05`、`CFG-EFFORT-01..04`、`CFG-EFFORT-07`、`CFG-CAP-03`、`CFG-MODEL-05`、`CFG-CFG-06/07/11` 的映射并未覆盖对应规则。
+P3：`[REDACTED_PROVIDER]` 无文法保证；CLI 信封示例把 `fingerprint` 画进 `effective`；ROADMAP 与术语表仍停在旧 revision；回退模型脱敏、空 baseline、权威键接受等测试缺口；序列化错误丢弃违规项；`PolicyRef` 接受纯空白版本。
+
+## 4A-3.2 第三轮复审修复（2026-12-14，`964fafa`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `964fafa`（`9113912` + `9f60d3c` + `026960b` + `964fafa`），Slurm job `3552534` |
+| 结论 | 待复核（再次触及授权入口与 Registry 解析） |
+
+处置：`Policy` 增加仅由 `inspect` 设置的私有标记，`PolicyRef::new` 要求该标记，测试夹具移入 `policy` 的 `#[cfg(test)]` 构造器；Provider 采用闭合文法；`PolicyRef` 拒绝首尾空白版本；补齐回退 eligible、回退标识符、Architect/Reviewer/Scientist 强制 effort、`DECLARED` 能力、原始 `model_id`、回退脱敏与空 baseline 测试；§12.1 第三列重新生成；CLI 信封说明补齐；ROADMAP 与术语表更新。失败作业 `3552459`（未使用导入）、`3552467`（夹具前缀/共用模型）、`3552513`（行尾限定）如实保留。
