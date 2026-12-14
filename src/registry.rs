@@ -48,10 +48,10 @@ impl ExcludedProvider {
     /// Every segment must be addressable by the matcher: a built-in Agent name,
     /// an exact CLI or model identifier, or a `<provider>/*<suffix>` pattern.
     /// `"*"`, `"a/*/"` and zero-width characters can never match any shape and
-    /// are rejected. A well-formed spelling that names a Provider the registry
-    /// does not currently use (`"grok"`, `"opencode/*-free"`) is accepted: such
-    /// entries may be reserved for future models, so M6 guarantees the list
-    /// exists and is addressable, not that it covers every excluded Provider.
+    /// are rejected. A well-formed spelling that matches no current model
+    /// (`"grok"`, `"opencode/*-free"`) is accepted: such entries may be
+    /// reserved for future models, so the check guarantees the list exists and
+    /// is addressable, not that it covers every Provider M6 names.
     fn is_well_formed(&self) -> bool {
         !self.provider.trim().is_empty()
             && self.segments().all(|entry| {
