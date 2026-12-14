@@ -23,10 +23,10 @@
 | `roles list` | 诊断 | 否 | 否 | 不接受 |
 | `agents list` | 诊断 | 否 | 否 | 不接受 |
 | `models list` | 诊断 | 否 | 否 | 不接受（可按角色过滤） |
-| `config show` | 诊断 | 否 | 否 | 接受 |
-| `config validate` | 诊断 | 否 | 否 | 接受 |
-| `config explain` | 诊断 | 否 | 否 | 接受 |
-| `doctor` | 诊断 | 只读探针 | 否 | 接受 `--profile` |
+| `config show` | 诊断 | 否 | 否 | 设计态（覆盖未接线；仅 `--profile`） |
+| `config validate` | 诊断 | 否 | 否 | 设计态（覆盖未接线；仅 `--profile`） |
+| `config explain` | 诊断 | 否 | 否 | 设计态（覆盖未接线；仅 `--profile`） |
+| `doctor` | 诊断 | 只读探针 | 否 | 设计态（`--profile` 未接线） |
 | `status` / `policy` / `contract` | 诊断 | 否 | 否 | 不适用（`policy` 仍支持 `--policy-dir`） |
 | `gate` | 授权前置 | 只读契约 | 否 | 拒绝模型/effort 覆盖 |
 | `start` / `resume` | 授权 | 只读契约 | **是（未来）** | 拒绝模型/effort 覆盖 |
@@ -48,7 +48,7 @@
 
 ### 3.2 诊断命令
 
-- 接受 `--profile`、`--role-model`、`--role-effort`、`--dry-run`。
+- 已接线：`--profile`。`--role-model`、`--role-effort`、`--dry-run` 仍为 **DESIGNED**（CFG-CLI-01…10），当前由 clap 拒绝；本节余下条目描述接线后的契约。
 - 输出必须包含 `binding = "NOT_BOUND"` 与 `authorization` 状态，避免被误读为可派发。
 - 使用覆盖时必须显式传入 `--dry-run`，否则 `DRY_RUN_REQUIRED_FOR_OVERRIDE`。理由：覆盖结果不允许被脚本当作稳定配置消费。
 - 诊断命令永不接触 Runtime 数据库、租约、任务或会话。
@@ -163,7 +163,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 - `schema` / `version` 为信封契约；新增键只允许追加。
 - `effort` 在未声明且模型不暴露控制时为 `null`（JSON），不得伪造成 `"EFFORT_UNVERIFIED"` 模型值。
-- `violations` 恒为 `{code, path}`：`path` 已编码 `roles.<slot>.<field>` 或 `defaults.<field>`，码取自 Schema §8 的唯一词表；顺序稳定，按流水线阶段、再按角色槽位名、再按字段名、最后按码排序。
+- `violations` 恒为 `{code, path}`，码取自 Schema §8 的唯一词表。resolver 层用 `roles.<slot>.<field>` / `defaults.<field>`；命令层用其失败对象的符号路径（`profile`、`field`、`role`、`registry`、`constraints`、`policy`、`authorization`、`profiles`、`document`、`agents`）。顺序稳定，按流水线阶段、再按角色槽位名、再按字段名、最后按码排序。
 - `sources` 只含实际读取的文件；不存在的来源省略。`sources[].sha256` 是**原始文件字节**摘要，用于复现读取内容；Profile 来源带 `id`（Profile 名）。
 - `profile.fingerprint` 与信封 `fingerprint` 按 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹) 的规范化公式计算，**不是**原始字节摘要。
 - 信封 `fingerprint_input` 输出规范化字符串 `E`；消费方可用域前缀 + 长度前缀 + `E` 独立重算信封 `fingerprint`，无需猜测字段集。
@@ -183,12 +183,12 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 ```json
 {"schema":"agyflow.config","version":1,"command":"profiles.list","profiles":[
-  {"name":"standard","path":"/abs/standard.toml","fingerprint":"…","selected":true,
-   "allowed_for_project":true,"authorization":"NOT_AUTHORIZED","validation":"PASS"}
+  {"name":"standard","path":"/abs/standard.toml","fingerprint":"…","selected":false,
+   "allowed_for_project":false,"authorization":"AUTHORIZED","validation":"PASS"}
 ]}
 ```
 
-任一 Profile 解析失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2 的真实结果，不是占位值。全局配置 `schema = 2` 的选择语义尚未接线，`selected` 与 `allowed_for_project` 恒为 `false`（失败关闭）。退出码 0，除非 Profile 目录本身不可读或是符号链接（2）。
+任一 Profile 解析失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2 的真实结果，不是占位值。全局配置 `schema = 2` 的选择语义尚未接线，`selected` 与 `allowed_for_project` 恒为 `false`（失败关闭）；因为列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接（2）。
 
 ### 8.2 `roles list`
 
@@ -202,7 +202,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 列出 Registry 条目：key、`cli`、`provider`、`model_id`、`enabled`、`fallback_eligible`、`authorization_scope`、`default_effort`、`supported_efforts`。支持 `--role <ROLE>` 过滤为「该槽位可用」。
 
-`model_id` 输出遵循现有 `safe_model_id` 规则；不安全值以 `[REDACTED]` 替代并标注 `MODEL_ID_UNSAFE`。
+`model_id` 输出遵循现有 `safe_model_id` 规则；不安全值以 `[REDACTED]` 替代并标注 `MODEL_ID_UNSAFE`。该标注在 `--role` 过滤**之前**求值：被过滤掉的条目仍报告 `MODEL_ID_UNSAFE`，否则过滤会把 Registry 完整性信号隐藏成空列表。
 
 ### 8.5 `config show`
 
@@ -212,7 +212,9 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 执行完整流水线，输出 `validation`、`authorization`、`violations`、信封 `fingerprint`。退出码 0/2。
 
-4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`，`pending = ["BIND"]`，`dry_run` 恒为 `true`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `authorization = "AUTHORIZED"`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
+4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`，`dry_run` 恒为 `true`。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
+
+文档层失败时只输出 `schema`、`version`、`command`、`state`、`stage = "STRUCTURE"`、`dry_run`、`sources`、`validation`、`authorization`、`binding`、`pending`、`violations`、`policy`；`profile`（未解析时省略该键，不写 `null`）、`constraints`、`effective`、`fingerprint`、`fingerprint_input`、`provenance`、`explain`、`next` 均缺失。调用方不得把缺键解释为通过。
 
 `--role-model`/`--role-effort`/`--dry-run` 覆盖与 `origin = "CLI_OVERRIDE"` 仍为 `DESIGNED`（CFG-CLI-01…10），随授权记录增量接线；当前传入这些选项会被 clap 拒绝。
 
@@ -229,7 +231,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
   constraint M5     authorization_scope contains R3_PRIMARY_DEVELOPER: PASS
 ```
 
-未知字段路径 → `CONFIG_FIELD_UNKNOWN`，退出码 2；子路径（如 `roles.R3.fallbacks.0.model`）继承最近声明祖先的 provenance，resolver 自有的结构字段报 `BUILTIN`。已授权命令不提供该功能。文本模式按 §7 的扁平分栏输出 `explain.field/value/winner/shadowed`，不引入表格。
+`--field` 只接受标量字段：未知路径、越界数组下标与整棵子树（如 `roles`、`roles.R3_PRIMARY_DEVELOPER`）都返回 `CONFIG_FIELD_UNKNOWN`、退出码 2，并把 `state`/`validation` 置 `FAIL`、`authorization` 置 `NOT_AUTHORIZED`。已声明的叶子路径（如 `roles.R3.fallbacks.0.model`）继承最近声明祖先的 provenance，resolver 自有的字段报 `BUILTIN`。退出码与 `validate`/`show` 使用同一授权谓词：Profile 未授权时仍打印该字段的值（已脱敏）但退出 2，避免把逐字段查询误读为整体通过。已授权命令不提供该功能。文本模式按 §7 的扁平分栏输出 `explain.field/value/winner/shadowed`，不引入表格。
 
 ### 8.8 `doctor`
 

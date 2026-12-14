@@ -655,9 +655,14 @@ fn explain(
         return emit(&report, json, 2);
     };
     let value = serde_json::to_value(&resolved.effective).map_err(|_| Error::Output)?;
-    let Some(field_value) = lookup_path(&value, field) else {
+    // Explain answers one scalar field. An unknown path and a whole subtree
+    // both fail closed, rather than reporting a provenance the value lacks.
+    let field_value = lookup_path(&value, field)
+        .filter(|field_value| !field_value.is_object() && !field_value.is_array());
+    let Some(field_value) = field_value else {
         report.state = "FAIL";
         report.validation = "FAIL";
+        report.authorization = "NOT_AUTHORIZED";
         report.violations = vec![profile::Violation {
             code: "CONFIG_FIELD_UNKNOWN",
             path: "field".to_owned(),
@@ -676,7 +681,10 @@ fn explain(
         winner,
         shadowed,
     });
-    emit(&report, json, 0)
+    // Exit status is the same authorization verdict as `validate`/`show`;
+    // a per-field answer must not turn an unauthorized Profile into a pass.
+    let code = u8::from(report.validation != "PASS" || report.authorization != "AUTHORIZED") * 2;
+    emit(&report, json, code)
 }
 
 fn provenance_prefix(field: &str) -> impl Iterator<Item = &str> {
@@ -702,18 +710,34 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
     report.stage = "STRUCTURE";
     report.pending = Vec::new();
     report.provenance = None;
+    if let Some((path, sha256)) = &config.global_source {
+        report.sources.push(profile::Source {
+            kind: "GLOBAL",
+            id: None,
+            path: path.to_string_lossy().into_owned(),
+            sha256: sha256.clone(),
+        });
+    }
+    report.policy = Some(policy_summary(policy));
     let names = match profile::list_names() {
         Ok(names) => names,
-        Err(profile::LoadError::Path) => {
+        // Enumeration is all-or-nothing: any failure would otherwise read as
+        // "no Profiles" and pass.
+        Err(_) => {
             fail(&mut report, "PROFILE_PATH_INVALID", "profiles");
             return emit(&report, json, 2);
         }
-        Err(_) => Vec::new(),
     };
     // Resolve every parseable Profile so `authorization` is the resolver's
     // answer, not a placeholder. Selection itself waits for global schema 2.
     let registry = policy::registry(config);
     let constraints = constraints::load().ok();
+    if let Some(constraints) = &constraints {
+        report.constraints = Some(ConstraintSummary {
+            version: constraints::version().to_string(),
+            fingerprint: constraints::fingerprint().to_string(),
+        });
+    }
     let policy_ref = PolicyRef::new(policy);
     let mut profiles = Vec::new();
     for (name, path) in names {
@@ -799,6 +823,12 @@ fn roles_list(json: bool) -> Result<u8, Error> {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "constraints");
         return emit(&report, json, 2);
     };
+    // Same guard `profile::load` applies: a divergence between the compiled
+    // table and the reviewed constraints is not a fact to report.
+    if constraints.slot_names() != Some(profile::AUTHORIZED_SLOTS) {
+        fail(&mut report, "PROFILE_SCHEMA_INVALID", "constraints");
+        return emit(&report, json, 2);
+    }
     report.roles = Some(
         profile::KNOWN_SLOTS
             .iter()
@@ -823,50 +853,64 @@ fn agents_list(config: &Config, project: &Project, json: bool) -> Result<u8, Err
     report.stage = "STRUCTURE";
     report.pending = Vec::new();
     report.provenance = None;
-    report.agents = Some(
-        agents::all()
-            .iter()
-            .map(|agent| {
-                let tool = match agent.cli {
-                    "agy" => Tool::Antigravity,
-                    "opencode" => Tool::OpenCode,
-                    _ => Tool::Codex,
-                };
-                let configured = match tool {
-                    Tool::Antigravity => config.cli.agy.as_ref(),
-                    Tool::OpenCode => config.cli.opencode.as_ref(),
-                    Tool::Codex => config.cli.codex.as_ref(),
-                };
-                let executable = probe::resolve(
-                    tool,
-                    configured.map(PathBuf::as_path),
-                    &project.root,
-                    &config.home,
-                );
-                let capabilities = [
-                    "model_call",
-                    "read_only",
-                    "worktree_write",
-                    "effort_control",
-                    "session_ref",
-                    "tool_permissions",
-                ]
-                .into_iter()
-                .map(|name| {
-                    let state = agent.capability(name).map_or("UNKNOWN", capability_state);
-                    (name, state)
-                })
-                .collect();
-                AgentEntry {
-                    id: agent.cli,
-                    cli: agent.cli,
-                    capabilities,
-                    executable,
-                }
-            })
-            .collect(),
-    );
+    let mut violations = Vec::new();
+    let mut entries = Vec::new();
+    for agent in agents::all() {
+        let Some(tool) = cli_tool(agent.cli) else {
+            // The frozen table only holds reviewed CLIs; if it grows, report
+            // the gap instead of probing another tool's configured path.
+            violations.push(profile::Violation {
+                code: "AGENT_UNREGISTERED",
+                path: "agents".to_owned(),
+            });
+            continue;
+        };
+        let configured = match tool {
+            Tool::Antigravity => config.cli.agy.as_ref(),
+            Tool::OpenCode => config.cli.opencode.as_ref(),
+            Tool::Codex => config.cli.codex.as_ref(),
+        };
+        let executable = probe::resolve(
+            tool,
+            configured.map(PathBuf::as_path),
+            &project.root,
+            &config.home,
+        );
+        let capabilities = [
+            "model_call",
+            "read_only",
+            "worktree_write",
+            "effort_control",
+            "session_ref",
+            "tool_permissions",
+        ]
+        .into_iter()
+        .map(|name| {
+            let state = agent.capability(name).map_or("UNKNOWN", capability_state);
+            (name, state)
+        })
+        .collect();
+        entries.push(AgentEntry {
+            id: agent.cli,
+            cli: agent.cli,
+            capabilities,
+            executable,
+        });
+    }
+    report.agents = Some(entries);
+    report.violations = violations;
     emit(&report, json, 0)
+}
+
+/// Maps a frozen-table CLI name to the probe target. `None` is a review gap,
+/// never a reason to probe a different tool.
+fn cli_tool(cli: &str) -> Option<Tool> {
+    match cli {
+        "agy" => Some(Tool::Antigravity),
+        "opencode" => Some(Tool::OpenCode),
+        "codex" => Some(Tool::Codex),
+        _ => None,
+    }
 }
 
 fn capability_state(capability: Capability) -> &'static str {
@@ -894,25 +938,28 @@ fn models_list(config: &Config, role: Option<&str>, json: bool) -> Result<u8, Er
     };
     let mut models = Vec::new();
     for (key, model) in &registry.models {
-        if let Some(role) = role
-            && (!model.enabled
-                || registry.is_excluded(model)
-                || !registry::safe_model_id(&model.model_id)
-                || !registry::is_authorized_for(model, role))
-        {
-            continue;
-        }
-        if !registry::safe_model_id(&model.model_id) {
+        let safe = registry::safe_model_id(&model.model_id);
+        // An unsafe identifier is an integrity signal about the Registry, so
+        // `--role` must not hide it by filtering the entry out.
+        if !safe {
             report.violations.push(profile::Violation {
                 code: "MODEL_ID_UNSAFE",
                 path: format!("models.{key}.model_id"),
             });
         }
+        if let Some(role) = role
+            && (!model.enabled
+                || registry.is_excluded(model)
+                || !safe
+                || !registry::is_authorized_for(model, role))
+        {
+            continue;
+        }
         models.push(ModelEntry {
             key: key.clone(),
             cli: model.cli.clone(),
             provider: model.provider.clone(),
-            model_id: if registry::safe_model_id(&model.model_id) {
+            model_id: if safe {
                 model.model_id.clone()
             } else {
                 "[REDACTED]".to_owned()

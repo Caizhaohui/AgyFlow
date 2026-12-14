@@ -1362,6 +1362,50 @@ fn config_show_and_explain_follow_the_same_envelope() -> Result<(), Box<dyn std:
             .any(|item| item["code"] == "CONFIG_FIELD_UNKNOWN")
     }));
     assert!(!String::from_utf8_lossy(&output.stdout).contains("secret_role"));
+
+    // Explain answers one scalar field; a subtree is not an answer.
+    for field in ["roles", "roles.R3_PRIMARY_DEVELOPER"] {
+        let output = f.run(&[
+            "config",
+            "explain",
+            "--profile",
+            "standard",
+            "--field",
+            field,
+            "--json",
+        ])?;
+        assert_eq!(output.status.code(), Some(2), "{field}");
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert!(value["violations"].as_array().is_some_and(|violations| {
+            violations
+                .iter()
+                .any(|item| item["code"] == "CONFIG_FIELD_UNKNOWN")
+        }));
+    }
+
+    // An unauthorized Profile must not exit 0 just because the path resolved.
+    f.profile(
+        "unauthorized",
+        &VALID_PROFILE.replace(
+            "model = \"opencode_glm_5_4\"",
+            "model = \"fixture_primary\"",
+        ),
+    )?;
+    let output = f.run(&[
+        "config",
+        "explain",
+        "--profile",
+        "unauthorized",
+        "--field",
+        "roles.R3_PRIMARY_DEVELOPER.model",
+        "--json",
+    ])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["state"], "PASS");
+    assert_eq!(value["explain"]["value"], "[REDACTED_MODEL]");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture_primary"));
     Ok(())
 }
 
@@ -1410,6 +1454,15 @@ fn list_commands_report_structure_and_fail_closed() -> Result<(), Box<dyn std::e
         entries[1]["fingerprint"],
         profile_fingerprint(VALID_PROFILE)?
     );
+    assert_eq!(listed["sources"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["sources"][0]["kind"], "GLOBAL");
+    assert_eq!(listed["policy"]["validation"], "PASS");
+    assert_eq!(
+        listed["constraints"]["fingerprint"].as_str().map(str::len),
+        Some(64)
+    );
+    // A list selects nothing, so the command itself is not authorized.
+    assert_eq!(listed["authorization"], "NOT_AUTHORIZED");
     let body = String::from_utf8_lossy(&output.stdout);
     assert!(!body.contains("Bad Name"));
     assert!(!body.contains("notes.txt"));
@@ -1515,6 +1568,18 @@ fn list_commands_report_structure_and_fail_closed() -> Result<(), Box<dyn std::e
         .ok_or("glm entry")?;
     assert_eq!(glm["model_id"], "[REDACTED]");
     assert!(!String::from_utf8_lossy(&output.stdout).contains("sk-fixture"));
+
+    // `--role` must not hide the integrity signal by filtering the entry.
+    let output = f.run(&["models", "list", "--role", "R3_PRIMARY_DEVELOPER", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["models"].as_array().map(Vec::len), Some(0));
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "MODEL_ID_UNSAFE")
+    }));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("sk-fixture"));
     Ok(())
 }
 
@@ -1591,6 +1656,12 @@ fn config_validate_without_a_profile_never_passes() -> Result<(), Box<dyn std::e
     assert_eq!(value["state"], "FAIL");
     assert_eq!(value["validation"], "FAIL");
     assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert!(
+        value.get("profile").is_none(),
+        "an unresolved Profile must be omitted, not null"
+    );
+    assert!(value.get("effective").is_none());
+    assert!(value.get("fingerprint").is_none());
     assert!(value["violations"].as_array().is_some_and(|violations| {
         violations
             .iter()
