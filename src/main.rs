@@ -1,5 +1,6 @@
 mod cli;
 mod config;
+mod constraints;
 mod contract;
 mod gate;
 mod policy;

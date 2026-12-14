@@ -1,0 +1,44 @@
+schema = "agyflow.constraints"
+version = 1
+policy_document_version = "4.2"
+
+[controller]
+role = "R0_CONTROLLER"
+agent = "agy"
+fallbacks = 0
+effort = "medium"
+
+[architect]
+role = "R2_ARCHITECT"
+effort = "high"
+fallbacks = 0
+
+[developer]
+roles = ["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"]
+fallbacks = 2
+fallback_models = [
+  "opencode_gemini_4_hydrogen",
+  "opencode_deepseek_flash",
+]
+
+[reviewer]
+role = "R8_INDEPENDENT_REVIEWER"
+effort = "high"
+fallbacks = 1
+fallback_model = "agy_gemini_neon_high"
+
+[scientist]
+role = "R7_SCIENTIFIC_ANALYST"
+effort = "high"
+fallbacks = 0
+
+[limits]
+timeout_s = [60, 1800]
+max_attempts = [1, 4]
+max_repair_rounds = [0, 3]
+concurrency = [1, 1]
+
+[excluded_providers]
+source = "MODEL_REGISTRY.excluded_providers"
+require_non_empty = true
+forbid_additional = true

@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     config::{Config, read_text},
+    constraints::{self, Constraints},
     runtime::Runtime,
 };
 
@@ -95,7 +96,11 @@ impl Policy {
             (Some(p), Some(r), Some(m), Some(b)) => Some(digest([p, r, m, b])),
             _ => None,
         };
+        let constraints = constraints::load();
         let mut reasons = Vec::new();
+        if constraints.is_err() {
+            reasons.push("Bundled V4.2 constraint set is invalid");
+        }
         if version != Some("4.2") {
             reasons.push("Authoritative policy version 4.2 is required");
         }
@@ -116,6 +121,11 @@ impl Policy {
         let mut controller = None;
         let mut routing_valid = false;
         if let Ok(contract) = toml::from_str::<Contract>(CONTRACT) {
+            if let Ok(constraints) = &constraints {
+                if !contract.matches_constraints(constraints) {
+                    reasons.push("Bundled constraint set conflicts with the structural contract");
+                }
+            }
             if let Some(registry) = &registry {
                 controller = compatible_model(registry, &contract.controller, false);
                 if !contract.models_valid(registry) {
@@ -158,6 +168,22 @@ impl Policy {
 }
 
 impl Contract {
+    fn matches_constraints(&self, constraints: &Constraints) -> bool {
+        constraints.role_effort("R0_CONTROLLER") == self.controller.effort.as_deref()
+            && constraints.role_effort("R2_ARCHITECT") == self.architect.effort.as_deref()
+            && constraints.role_effort("R7_SCIENTIFIC_ANALYST")
+                == self.scientific_analyst.effort.as_deref()
+            && constraints.role_effort("R8_INDEPENDENT_REVIEWER") == self.reviewer.effort.as_deref()
+            && constraints.fallback_count("R0_CONTROLLER") == Some(0)
+            && constraints.fallback_count("R2_ARCHITECT") == Some(0)
+            && constraints.fallback_count("R7_SCIENTIFIC_ANALYST") == Some(0)
+            && constraints.fallback_count("R3_PRIMARY_DEVELOPER")
+                == Some(self.developer_fallbacks.len())
+            && constraints.fallback_count("R4_SECONDARY_DEVELOPER")
+                == Some(self.developer_fallbacks.len())
+            && constraints.fallback_count("R8_INDEPENDENT_REVIEWER") == Some(1)
+    }
+
     fn authorized_registry_keys(&self) -> BTreeSet<&str> {
         [
             self.controller.registry_key.as_str(),

@@ -1,0 +1,372 @@
+//! Embedded V4.2 constraint set: the machine-readable form of M1–M10.
+//!
+//! The document is compiled in and cannot be overridden by any user file.
+//! `FROZEN_FINGERPRINT` binds the exact bytes: editing the document requires
+//! updating the digest in the same reviewed change.
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+const DOC: &str = include_str!("../constraints/v4.2-constraints.toml");
+
+/// `sha256("agyflow/constraints/v1\0" || u64be(len(DOC)) || DOC)`.
+///
+/// The length frame keeps concatenated-document ambiguity out of the digest;
+/// the domain prefix keeps it separate from policy and profile fingerprints.
+const FROZEN_FINGERPRINT: &str = "85f27d642d79fa31d1ebe16447d838c3ba5d8a0ac4b5607a6137a7720ed3374d";
+
+const SCHEMA: &str = "agyflow.constraints";
+const VERSION: u32 = 1;
+const POLICY_DOCUMENT_VERSION: &str = "4.2";
+const FRAMING_DOMAIN: &[u8] = b"agyflow/constraints/v1\0";
+const EXCLUDED_PROVIDER_SOURCE: &str = "MODEL_REGISTRY.excluded_providers";
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ConstraintError {
+    #[error("bundled V4.2 constraint set is not valid TOML")]
+    Parse,
+    #[error("unsupported constraint set schema or version")]
+    Schema,
+    #[error("bundled V4.2 constraint set is internally inconsistent")]
+    Invalid,
+    #[error("bundled V4.2 constraint set digest differs from the reviewed value")]
+    DigestMismatch,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Constraints {
+    schema: String,
+    version: u32,
+    policy_document_version: String,
+    controller: Controller,
+    architect: Architect,
+    developer: Developer,
+    reviewer: Reviewer,
+    scientist: Scientist,
+    limits: Limits,
+    excluded_providers: ExcludedProviders,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Controller {
+    role: String,
+    agent: String,
+    fallbacks: usize,
+    effort: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Architect {
+    role: String,
+    effort: String,
+    fallbacks: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Developer {
+    roles: Vec<String>,
+    fallbacks: usize,
+    fallback_models: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reviewer {
+    role: String,
+    effort: String,
+    fallbacks: usize,
+    fallback_model: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scientist {
+    role: String,
+    effort: String,
+    fallbacks: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Limits {
+    timeout_s: [u32; 2],
+    max_attempts: [u32; 2],
+    max_repair_rounds: [u32; 2],
+    concurrency: [u32; 2],
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExcludedProviders {
+    source: String,
+    require_non_empty: bool,
+    forbid_additional: bool,
+}
+
+impl Constraints {
+    /// Effort mandated for an authorized role slot, if the slot has one.
+    pub(crate) fn role_effort(&self, slot: &str) -> Option<&str> {
+        match slot {
+            "R0_CONTROLLER" => Some(self.controller.effort.as_str()),
+            "R2_ARCHITECT" => Some(self.architect.effort.as_str()),
+            "R7_SCIENTIFIC_ANALYST" => Some(self.scientist.effort.as_str()),
+            "R8_INDEPENDENT_REVIEWER" => Some(self.reviewer.effort.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Exact number of fallback entries required for an authorized role slot.
+    pub(crate) fn fallback_count(&self, slot: &str) -> Option<usize> {
+        match slot {
+            "R0_CONTROLLER" => Some(self.controller.fallbacks),
+            "R2_ARCHITECT" => Some(self.architect.fallbacks),
+            "R3_PRIMARY_DEVELOPER" | "R4_SECONDARY_DEVELOPER" => Some(self.developer.fallbacks),
+            "R7_SCIENTIFIC_ANALYST" => Some(self.scientist.fallbacks),
+            "R8_INDEPENDENT_REVIEWER" => Some(self.reviewer.fallbacks),
+            _ => None,
+        }
+    }
+
+    fn check(&self) -> Result<(), ConstraintError> {
+        if !slot_ok(&self.controller.role)
+            || !slot_ok(&self.architect.role)
+            || !slot_ok(&self.reviewer.role)
+            || !slot_ok(&self.scientist.role)
+        {
+            return Err(ConstraintError::Invalid);
+        }
+        if self.controller.agent.is_empty() || self.controller.agent.len() > 32 {
+            return Err(ConstraintError::Invalid);
+        }
+        for effort in [
+            self.controller.effort.as_str(),
+            self.architect.effort.as_str(),
+            self.reviewer.effort.as_str(),
+            self.scientist.effort.as_str(),
+        ] {
+            if effort.is_empty() || effort.len() > 16 {
+                return Err(ConstraintError::Invalid);
+            }
+        }
+        if self.controller.fallbacks != 0
+            || self.architect.fallbacks != 0
+            || self.scientist.fallbacks != 0
+        {
+            return Err(ConstraintError::Invalid);
+        }
+        if self.developer.roles.len() != 2
+            || self.developer.roles[0] == self.developer.roles[1]
+            || self.developer.roles.iter().any(|role| !slot_ok(role))
+        {
+            return Err(ConstraintError::Invalid);
+        }
+        if self.developer.fallbacks != self.developer.fallback_models.len() {
+            return Err(ConstraintError::Invalid);
+        }
+        let mut fallback_keys = std::collections::BTreeSet::new();
+        if self
+            .developer
+            .fallback_models
+            .iter()
+            .any(|key| !key_ok(key) || !fallback_keys.insert(key))
+        {
+            return Err(ConstraintError::Invalid);
+        }
+        if self.reviewer.fallbacks != 1 || !key_ok(&self.reviewer.fallback_model) {
+            return Err(ConstraintError::Invalid);
+        }
+        if !range_ok(self.limits.timeout_s, 1)
+            || !range_ok(self.limits.max_attempts, 1)
+            || !range_ok(self.limits.max_repair_rounds, 0)
+            || !range_ok(self.limits.concurrency, 1)
+        {
+            return Err(ConstraintError::Invalid);
+        }
+        if self.excluded_providers.source != EXCLUDED_PROVIDER_SOURCE
+            || !self.excluded_providers.require_non_empty
+            || !self.excluded_providers.forbid_additional
+        {
+            return Err(ConstraintError::Invalid);
+        }
+        Ok(())
+    }
+}
+
+/// Loads and verifies the embedded constraint set.
+pub(crate) fn load() -> Result<Constraints, ConstraintError> {
+    parse(DOC)
+}
+
+fn parse(doc: &str) -> Result<Constraints, ConstraintError> {
+    let parsed: Constraints = toml::from_str(doc).map_err(|_| ConstraintError::Parse)?;
+    verify(&parsed)?;
+    if fingerprint_of(doc) != FROZEN_FINGERPRINT {
+        return Err(ConstraintError::DigestMismatch);
+    }
+    Ok(parsed)
+}
+
+fn verify(parsed: &Constraints) -> Result<(), ConstraintError> {
+    if parsed.schema != SCHEMA
+        || parsed.version != VERSION
+        || parsed.policy_document_version != POLICY_DOCUMENT_VERSION
+    {
+        return Err(ConstraintError::Schema);
+    }
+    parsed.check()
+}
+
+fn fingerprint_of(doc: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(FRAMING_DOMAIN);
+    digest.update((doc.len() as u64).to_be_bytes());
+    digest.update(doc.as_bytes());
+    format!("{:x}", digest.finalize())
+}
+
+fn slot_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value.starts_with('R')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn key_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 96
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn range_ok(range: [u32; 2], minimum: u32) -> bool {
+    range[0] >= minimum && range[0] <= range[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(doc: &str) -> Result<Constraints, ConstraintError> {
+        parse(doc)
+    }
+
+    fn loaded() -> Constraints {
+        match load() {
+            Ok(constraints) => constraints,
+            Err(error) => panic!("embedded constraint set must load: {error}"),
+        }
+    }
+
+    #[test]
+    fn embedded_constraints_pin_m1_m2_m4_m6_m8() {
+        let constraints = loaded();
+        assert_eq!(constraints.controller.agent, "agy");
+        assert_eq!(constraints.role_effort("R0_CONTROLLER"), Some("medium"));
+        assert_eq!(constraints.role_effort("R2_ARCHITECT"), Some("high"));
+        assert_eq!(
+            constraints.role_effort("R7_SCIENTIFIC_ANALYST"),
+            Some("high")
+        );
+        assert_eq!(
+            constraints.role_effort("R8_INDEPENDENT_REVIEWER"),
+            Some("high")
+        );
+        assert_eq!(constraints.role_effort("R3_PRIMARY_DEVELOPER"), None);
+        assert_eq!(constraints.fallback_count("R0_CONTROLLER"), Some(0));
+        assert_eq!(constraints.fallback_count("R2_ARCHITECT"), Some(0));
+        assert_eq!(constraints.fallback_count("R3_PRIMARY_DEVELOPER"), Some(2));
+        assert_eq!(
+            constraints.fallback_count("R4_SECONDARY_DEVELOPER"),
+            Some(2)
+        );
+        assert_eq!(
+            constraints.fallback_count("R8_INDEPENDENT_REVIEWER"),
+            Some(1)
+        );
+        assert_eq!(
+            constraints.developer.fallback_models,
+            [
+                "opencode_gemini_4_hydrogen".to_string(),
+                "opencode_deepseek_flash".to_string()
+            ]
+        );
+        assert_eq!(constraints.reviewer.fallback_model, "agy_gemini_neon_high");
+        assert_eq!(constraints.limits.timeout_s, [60, 1800]);
+        assert_eq!(constraints.limits.max_attempts, [1, 4]);
+        assert_eq!(constraints.limits.max_repair_rounds, [0, 3]);
+        assert_eq!(constraints.limits.concurrency, [1, 1]);
+        assert_eq!(
+            constraints.excluded_providers.source,
+            "MODEL_REGISTRY.excluded_providers"
+        );
+        assert!(constraints.excluded_providers.require_non_empty);
+        assert!(constraints.excluded_providers.forbid_additional);
+    }
+
+    #[test]
+    fn fingerprint_is_domain_framed_and_pinned() {
+        let framed = fingerprint_of(DOC);
+        assert_eq!(framed, FROZEN_FINGERPRINT);
+        assert_eq!(framed.len(), 64);
+        let unframed = format!("{:x}", Sha256::digest(DOC.as_bytes()));
+        assert_ne!(framed, unframed);
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let doc = format!("{DOC}\nunexpected = 1\n");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Parse)));
+    }
+
+    #[test]
+    fn unsupported_schema_version_is_rejected() {
+        let doc = DOC.replace("version = 1", "version = 2");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Schema)));
+        let doc = DOC.replace(
+            "policy_document_version = \"4.2\"",
+            "policy_document_version = \"4.1\"",
+        );
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Schema)));
+    }
+
+    #[test]
+    fn fallback_count_and_models_must_agree() {
+        let doc = DOC.replace("fallbacks = 2", "fallbacks = 3");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
+        let duplicate = DOC.replace(
+            "  \"opencode_deepseek_flash\",",
+            "  \"opencode_gemini_4_hydrogen\",",
+        );
+        assert!(matches!(parsed(&duplicate), Err(ConstraintError::Invalid)));
+    }
+
+    #[test]
+    fn limits_must_be_ordered() {
+        let doc = DOC.replace("[60, 1800]", "[1800, 60]");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
+        let doc = DOC.replace("[1, 4]", "[0, 4]");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
+    }
+
+    #[test]
+    fn excluded_provider_source_is_frozen() {
+        let doc = DOC.replace(
+            "source = \"MODEL_REGISTRY.excluded_providers\"",
+            "source = \"POLICY_V4.md\"",
+        );
+        assert!(matches!(parsed(&doc), Err(ConstraintError::Invalid)));
+    }
+
+    #[test]
+    fn digest_mismatch_is_rejected() {
+        let doc = format!("{DOC}\n");
+        assert!(matches!(parsed(&doc), Err(ConstraintError::DigestMismatch)));
+    }
+}
