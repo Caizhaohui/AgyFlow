@@ -1223,9 +1223,10 @@ effort = "high"
 
     #[test]
     fn a_fallback_is_held_to_the_same_identifier_rules() {
-        let registry = registry::parse(
-            &REGISTRY.replace("model_id: gemini-4-hydrogen", "model_id: sk-live-secret"),
-        )
+        let registry = registry::parse(&REGISTRY.replace(
+            "model_id: gemini-4-hydrogen\n",
+            "model_id: sk-live-secret\n",
+        ))
         .expect("registry");
         let config = resolve_profile(PROFILE, &registry);
         let path = config
