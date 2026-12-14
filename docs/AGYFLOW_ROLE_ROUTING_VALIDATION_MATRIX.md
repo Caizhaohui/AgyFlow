@@ -127,7 +127,7 @@
 |---|---|---|---|---|
 | CFG-CFG-01 | 未知字段/段必须失败，路径归一化为 `.[REDACTED_FIELD]` | `PROFILE_UNKNOWN_FIELD` | A | DESIGNED |
 | CFG-CFG-02 | 同优先级冲突必须失败 | `CONFIG_SOURCE_CONFLICT` | A | DESIGNED |
-| CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | `*_CONSTRAINT_CONFLICT` | A | DESIGNED |
+| CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | `POLICY_CONSTRAINT_CONFLICT`（effort 用 `EFFORT_CONSTRAINT_CONFLICT`） | A | DESIGNED |
 | CFG-CFG-04 | 旧二进制读取 `schema = 2` 结构化拒绝 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | A | **IMPLEMENTED（行为）**；无专门测试 |
 | CFG-CFG-05 | Profile 名称合法且与文件名一致 | `PROFILE_NAME_INVALID` | A | DESIGNED |
 | CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | DESIGNED |
@@ -163,9 +163,9 @@
 | CFG-RT-01 | 已解析 Profile 且授权通过但未绑定时 `gate` 追加阻断码；未选择 Profile 时输出不变 | `PROFILE_UNBOUND` | A | DESIGNED |
 | CFG-RT-02 | 有效配置指纹不一致时 DENY | `RUNTIME_EFFECTIVE_CONFIG_MISMATCH` | A+R | RUNTIME_REQUIRED |
 | CFG-RT-03 | 逐角色绑定漂移即 DRIFT | `RUNTIME_CONFORMANCE_DRIFT` | A+R | RUNTIME_REQUIRED |
-| CFG-RT-04 | 未知角色/模型在 Runtime 侧 fail closed | `ROUTE_UNAUTHORIZED` | R | RUNTIME_REQUIRED |
+| CFG-RT-04 | 未知角色/模型在 Runtime 侧 fail closed | `RUNTIME_ROUTE_UNAUTHORIZED` | R | RUNTIME_REQUIRED |
 | CFG-RT-05 | dispatch 持久化策略指纹与有效配置指纹 | — | R | RUNTIME_REQUIRED |
-| CFG-RT-06 | 同一项目不同 worktree 的有效配置分别绑定 | `WORKTREE_CONFIG_MISMATCH` | A+R | RUNTIME_REQUIRED |
+| CFG-RT-06 | 同一项目不同 worktree 的有效配置分别绑定 | `RUNTIME_WORKTREE_CONFIG_MISMATCH` | A+R | RUNTIME_REQUIRED |
 
 ## 12. 负例测试计划
 
@@ -285,7 +285,7 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 | 4 | 只差一个 effort | 两值都不同 |
 | 5 | 只差 `description` | 两值都相同 |
 | 6 | 只差 `provenance` | `effective_fingerprint` 相同 |
-| 7 | 整数边界（1/4、0/3、60/1800） | 合法输入固定值；越界输入对应 `*_CEILING` 码 |
+| 7 | 整数边界（1/4、0/3、60/1800） | 合法输入固定值；越界输入对应 `BUDGET_EXCEEDS_CEILING`、`CONCURRENCY_EXCEEDS_CEILING`、`TIMEOUT_OUT_OF_RANGE` |
 | 8 | 非 ASCII 路径与描述 | 路径与描述都不参与；两值相同 |
 | 9 | 字符串边界（`["ab","c"]` vs `["a","bc"]`） | 规范化 JSON 不同 → 两值不同 |
 | 10 | 相同数值，`origin=FILE` vs `origin=CLI_OVERRIDE` | `effective_fingerprint` 不同 |
@@ -311,4 +311,5 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 | 轮次 | 结论 | 处置 |
 |---|---|---|
 | 第一轮（4A 文档） | `AMEND_REQUIRED`（6 个 P1） | 补齐错误码词表、统一指纹与分帧、冻结授权谓词、改 dirfd 路径原语、拆分 effort 语义、记录 revision 绑定 |
-| 本轮 | 待复审 | 修订后需一次独立只读复审；复审前不得进入 4A-2 |
+| 第二轮（`edd9404`） | `AMEND_REQUIRED`（0 个 P1；2 个 FAIL-P2 + 4 个 finding-P2） | 谓词 (c) 覆盖 R0/R7/R8 强制 effort；M8 补 `timeout_s` 上限；`E` 排除 `fingerprint_input` 自指；Runtime reason code 与 AgyFlow blocker 分层命名；通配码枚举；全局配置补 dirfd 规则 |
+| 本轮 | 待复审 | 修订后需一次针对性独立只读复核；复核前不得进入 4A-2 |

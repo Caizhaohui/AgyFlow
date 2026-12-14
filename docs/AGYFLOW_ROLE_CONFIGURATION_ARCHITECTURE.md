@@ -79,7 +79,7 @@
 合并规则：
 
 1. **逐字段覆盖，不整文档替换。** 高优先级只覆盖它显式声明的字段，其余字段继续向下解析。
-2. **不静默钳制。** 高优先级值若违反 Mandatory Constraint，返回 `*_CONSTRAINT_CONFLICT` 并列出冲突双方，绝不自动改写成合法值。
+2. **不静默钳制。** 高优先级值若违反 Mandatory Constraint，返回 `POLICY_CONSTRAINT_CONFLICT`（effort 为 `EFFORT_CONSTRAINT_CONFLICT`）并列出冲突双方，绝不自动改写成合法值。
 3. **同层冲突即失败。** 同一字段被同优先级的两个来源声明，返回 `CONFIG_SOURCE_CONFLICT`。
 4. **未知字段即失败。** `deny_unknown_fields` 语义扩展至全部配置文档；不接受拼写纠错、大小写折叠或类型强转。
 5. **无隐式来源。** 不做环境变量插值、不做通配符、v1 不支持 `include`/`extends`（避免隐式优先级与环）。
@@ -125,7 +125,7 @@ effective = {
 
 ```text
 P = canonical_json(profile_without_description)
-E = canonical_json(effective_without_fingerprint)     ; 含 origin
+E = canonical_json(effective − {fingerprint, fingerprint_input, provenance})   ; 含 origin
 
 profile_fingerprint   = sha256("agyflow/profile/v1\0"          || u64be(len(P)) || P)
 effective_fingerprint = sha256("agyflow/effective-config/v1\0" || u64be(len(E)) || E)
@@ -161,7 +161,10 @@ AUTHORIZED(profile) ⇔
              R8_INDEPENDENT_REVIEWER}:
     (a) roles[slot].model == ROUTING.roles[slot].primary
     (b) roles[slot].fallbacks 的 key 序列与 ROUTING 的回退序列逐项相等
-    (c) ROUTING 声明 effort 时，roles[slot].effort == 该值
+    (c) slot ∈ MANDATED 时 roles[slot].effort == MANDATED[slot]；R3/R4 无强制值
+        MANDATED = {R0: medium, R2: high, R7: high, R8: high}
+        （R2 取自 ROUTING `effort`；R8 取自 ROUTING `routine_effort`/`critical_effort`；
+          R0/R7 由 v4.2-contract 与 E3 强制，ROUTING 不声明这两槽位 effort）
     (d) roles[slot].agent == MODEL_REGISTRY[model].cli
 ```
 
@@ -211,7 +214,7 @@ Runtime 消费 Profile 的前置条件（当前全部未满足）：
 | M5 | 模型必须 enabled、未被排除、ID 安全、`authorization_scope` 覆盖角色槽位 | `MODEL_DISABLED`、`MODEL_EXCLUDED`、`MODEL_ID_UNSAFE`、`MODEL_NOT_AUTHORIZED_FOR_ROLE` | V4.2 §3 |
 | M6 | 排除 Provider 不得出现：cursor、`*-free`、opencode-go、omo、pi、非 flash DeepSeek；**清单唯一来源是 `MODEL_REGISTRY.yaml` 的 `excluded_providers`**，约束集不复制该清单 | `PROVIDER_EXCLUDED` | V4.2 §5 |
 | M7 | Controller 无回退；Scientific Analyst 无升级路径 | `CONTROLLER_FALLBACK_FORBIDDEN`、`ESCALATION_FORBIDDEN` | V4.2 §1、§2 |
-| M8 | attempt/repair/并发只能收紧不能放宽；v1 上限为 `[1,4]` / `[0,3]` / `[1,1]`，是 AgyFlow 声明上限，Runtime 保留更低上限与否决权 | `BUDGET_EXCEEDS_CEILING`、`CONCURRENCY_EXCEEDS_CEILING` | 本架构 §5、Runtime 执行 |
+| M8 | timeout/attempt/repair/并发只能收紧不能放宽；v1 上限为 `timeout_s ∈ [60,1800]`（Controller ≤ 1800）、`max_attempts ∈ [1,4]`、`max_repair_rounds ∈ [0,3]`、`concurrency = 1`。这些是 AgyFlow 声明上限，Runtime 保留更低上限与否决权 | `TIMEOUT_OUT_OF_RANGE`、`BUDGET_EXCEEDS_CEILING`、`CONCURRENCY_EXCEEDS_CEILING` | Schema §3.3 与约束集 `[limits]` |
 | M9 | 角色最低能力必须为 `VERIFIED`，未验证能力不能满足下限 | `CAPABILITY_UNVERIFIED`、`CAPABILITY_MISSING` | 本架构 §10 |
 | M10 | 授权命令不接受覆盖；Effective Configuration 必须绑定策略与约束集指纹 | `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION`、`PROFILE_UNBOUND` | R2-B 门禁 |
 

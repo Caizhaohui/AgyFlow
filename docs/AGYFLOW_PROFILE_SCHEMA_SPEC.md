@@ -408,6 +408,7 @@ bytes = read_file(file, limit = 64 KiB)
 - Profile 目录与 Profile 文件采用同样的逐分量规则：目录用 `DIRECTORY|NOFOLLOW` 打开，文件用 `NOFOLLOW` 打开。
 - 任何 `ELOOP`、`ENOTDIR`、非常规文件、超过上限 → `PROFILE_PATH_INVALID`（Profile/项目文件）或 `PROFILE_CONFIG_INVALID`（全局配置）。
 - 工作树根本身可以是符号链接入口（例如用户给出的路径），因此先 `canonicalize`，再以 `NOFOLLOW` 打开其中的元数据目录。
+- 全局配置同样适用：`$XDG_CONFIG_HOME` 与 `$XDG_CONFIG_HOME/agyflow/` 必须逐分量以 `DIRECTORY|NOFOLLOW` 打开，再 `openat` 打开 `config.toml`。现有 `config::read_text` 只保护最后一个分量；4A-2 必须补齐，或在补齐前删除「`$XDG_CONFIG_HOME` 为符号链接」负例。
 
 ### 6.2 未知字段的路径归一化
 
@@ -425,7 +426,7 @@ roles.R3_PRIMARY_DEVELOPER.[REDACTED_FIELD]  PROFILE_UNKNOWN_FIELD
 
 ```text
 P = canonical_json(profile_without_description)     ; 语义内容
-E = canonical_json(effective_without_fingerprint)   ; 含 origin
+E = canonical_json(effective − {fingerprint, fingerprint_input, provenance})   ; 含 origin
 
 profile_fingerprint   = sha256("agyflow/profile/v1\0"          || u64be(len(P)) || P)
 effective_fingerprint = sha256("agyflow/effective-config/v1\0" || u64be(len(E)) || E)
@@ -451,14 +452,17 @@ AUTHORIZED(profile) ⇔
              R8_INDEPENDENT_REVIEWER}:
     (a) roles[slot].model == ROUTING.roles[slot].primary
     (b) roles[slot].fallbacks 的 key 序列与 ROUTING 的回退序列逐项相等（数量、顺序、key 全部相等）
-    (c) ROUTING 声明 effort 时，roles[slot].effort == 该值
+    (c) slot ∈ MANDATED 时 roles[slot].effort == MANDATED[slot]；R3/R4 无强制值
+        MANDATED = {R0: medium, R2: high, R7: high, R8: high}
+        （R2 取自 ROUTING `effort`；R8 取自 ROUTING `routine_effort`/`critical_effort`；
+          R0/R7 由 v4.2-contract 与 E3 强制，ROUTING 不声明这两槽位 effort）
     (d) roles[slot].agent == MODEL_REGISTRY[model].cli
 ```
 
 - 谓词是**唯一**授权判定；不存在「只比较模型就放行」的实现空间。
 - `timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency` **不是**授权值：它们受 §3.3 上限钳制，参与 `effective_fingerprint`，但不参与 `AUTHORIZED` 判定。因此改小或改大这些参数既不能获得新路由，也不会把未授权路由「洗白」。
 - 谓词成立 → `AUTHORIZED`。谓词不成立且不存在显式 Profile 授权记录 → `NOT_AUTHORIZED`。v4.2 无授权记录格式，因此任何偏离 `ROUTING.yaml` 的 Profile 都停在 `NOT_AUTHORIZED`。
-- 谓词成立的 Profile 与 `v4.2-contract.toml` 的默认绑定相同，因此 `gate` 在「未选择 Profile」与「选择默认等价 Profile」两种情况下判定一致。
+- 谓词 ∧ §3.5 E2/E3 成立的 Profile 与 `v4.2-contract.toml` 的默认绑定逐字段相同。这是**授权判定**的等价，不是 `gate` 输出的等价：此类 Profile 仍会因 Runtime 未绑定而追加 `PROFILE_UNBOUND`（[CLI §3.1](AGYFLOW_CLI_OVERRIDE_CONTRACT.md#31-gate--start--resume)）。
 
 ### 7.3 参与与不参与指纹的内容
 
@@ -474,7 +478,7 @@ AUTHORIZED(profile) ⇔
 - `origin` 参与 `E`，因此 CLI 覆盖结果与「数值相同的 Profile 文件」得到**不同**的 `effective_fingerprint`；覆盖永远不会产出与文件授权相同的绑定。
 - 单次读取：解析与指纹必须使用同一份字节。实现不得先读文件解析、再重新读文件求哈希。
 
-`effective.fingerprint_input` 可选输出规范化字符串 `E`（或等价的规范化 JSON），使消费方可自行重算指纹。
+`effective.fingerprint_input` 可选输出规范化字符串 `E`。它**不参与** `E` 自身，也不参与 `fingerprint`；消费方以 `domain || u64be(len(E)) || E` 重算指纹。
 
 ## 8. 错误码
 
@@ -503,6 +507,7 @@ AUTHORIZED(profile) ⇔
 | `MODEL_DUPLICATE_BINDING` | 同一 Profile 内主绑定重复 | A |
 | `MODEL_NOT_AUTHORIZED_FOR_ROLE` | 授权范围不含该槽位或回退伪槽位 | A |
 | `EFFORT_UNSUPPORTED` / `EFFORT_CONSTRAINT_CONFLICT` | effort 不可用 / 违反强制约束 | A |
+| `POLICY_CONSTRAINT_CONFLICT` | 非 effort 的强制约束冲突（M1/M4/M6/M8 等） | A |
 | `CAPABILITY_MISSING` / `CAPABILITY_UNVERIFIED` | 能力不足 / 未验证 | A |
 | `FALLBACK_CHAIN_TOO_LONG` | 回退数量超过角色上限 | A |
 | `FALLBACK_UNAUTHORIZED` | 回退成员不合法或数量与策略不一致 | A |
@@ -520,13 +525,23 @@ AUTHORIZED(profile) ⇔
 
 ### 8.2 Runtime 契约 v2 新增码（4B）
 
-以下码只在 Runtime 契约 v2 生效后使用；当前契约 v1 的 `error_codes` 是封闭列表，必须在 v2 中显式追加并同步 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md#7-错误码)。
+以下标识符只在 Runtime 契约 v2 生效后使用。当前契约 v1 的 `error_codes` 是封闭列表，v2 必须显式追加并同步 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md#71-契约-v2-计划追加未生效)。**Runtime reason code 无前缀；AgyFlow 门禁阻断码有 `RUNTIME_` 前缀**，两者不得混用。
+
+Runtime reason code（`conformance_report.reason_code`）：
+
+| 码 | 触发 |
+|---|---|
+| `EFFECTIVE_CONFIG_MISMATCH` | 回显的 `effective_config_fingerprint` 与 AgyFlow 解析结果不一致 |
+| `WORKTREE_MISMATCH` | 同一 `project_id` 下 worktree 与有效配置绑定不一致 |
+| `ROUTE_UNAUTHORIZED` | 收到未授权角色、模型或回退 |
+
+AgyFlow 门禁阻断码（`gate.blockers[]`）：
 
 | 码 | 触发 | 强制点 |
 |---|---|---|
-| `RUNTIME_EFFECTIVE_CONFIG_MISMATCH` | 回显的 `effective_config_fingerprint` 与 AgyFlow 解析结果不一致 | A+R |
-| `WORKTREE_CONFIG_MISMATCH` | 同一 `project_id` 下 worktree 与有效配置绑定不一致 | A+R |
-| `ROUTE_UNAUTHORIZED` | Runtime 收到未授权角色、模型或回退 | R |
+| `RUNTIME_EFFECTIVE_CONFIG_MISMATCH` | 消费到 `EFFECTIVE_CONFIG_MISMATCH` | A+R |
+| `RUNTIME_WORKTREE_CONFIG_MISMATCH` | 消费到 `WORKTREE_MISMATCH` | A+R |
+| `RUNTIME_ROUTE_UNAUTHORIZED` | Runtime 侧 fail closed 的最终裁判 | R |
 
 ### 8.3 既有 R2-B 门禁阻断码（不新增、不改名）
 

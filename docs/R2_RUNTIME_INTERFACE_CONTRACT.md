@@ -126,7 +126,7 @@ UNSUPPORTED
 | `effective_config_fingerprint` | 响应字段 | 逐角色绑定所依据的有效配置指纹 |
 | `worktree` | 响应字段 | 有效配置绑定的 worktree |
 
-对应 AgyFlow 门禁阻断码（`RUNTIME_EFFECTIVE_CONFIG_MISMATCH`、`WORKTREE_CONFIG_MISMATCH`、`ROUTE_UNAUTHORIZED`）只在 v2 生效后使用。
+对应 AgyFlow 门禁阻断码为 `RUNTIME_EFFECTIVE_CONFIG_MISMATCH`、`RUNTIME_WORKTREE_CONFIG_MISMATCH`、`RUNTIME_ROUTE_UNAUTHORIZED`，只在 v2 生效后使用；Runtime reason code 不带 `RUNTIME_` 前缀，两者不得混用。
 
 ## 8. AgyFlow 侧适配
 
