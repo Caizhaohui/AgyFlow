@@ -655,10 +655,11 @@ fn explain(
         return emit(&report, json, 2);
     };
     let value = serde_json::to_value(&resolved.effective).map_err(|_| Error::Output)?;
-    // Explain answers one scalar field. An unknown path and a whole subtree
-    // both fail closed, rather than reporting a provenance the value lacks.
-    let field_value = lookup_path(&value, field)
-        .filter(|field_value| !field_value.is_object() && !field_value.is_array());
+    // Explain answers one leaf field: scalars and arrays qualify, an object is
+    // a subtree and fails closed rather than reporting a provenance the value
+    // lacks. `required_capabilities` and `fallbacks` carry provenance and stay
+    // answerable even when the array is empty.
+    let field_value = lookup_path(&value, field).filter(|field_value| !field_value.is_object());
     let Some(field_value) = field_value else {
         report.state = "FAIL";
         report.validation = "FAIL";
@@ -861,7 +862,7 @@ fn agents_list(config: &Config, project: &Project, json: bool) -> Result<u8, Err
             // the gap instead of probing another tool's configured path.
             violations.push(profile::Violation {
                 code: "AGENT_UNREGISTERED",
-                path: "agents".to_owned(),
+                path: format!("agents.{}", agent.cli),
             });
             continue;
         };

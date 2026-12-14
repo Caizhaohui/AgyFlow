@@ -163,7 +163,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 - `schema` / `version` 为信封契约；新增键只允许追加。
 - `effort` 在未声明且模型不暴露控制时为 `null`（JSON），不得伪造成 `"EFFORT_UNVERIFIED"` 模型值。
-- `violations` 恒为 `{code, path}`，码取自 Schema §8 的唯一词表。resolver 层用 `roles.<slot>.<field>` / `defaults.<field>`；命令层用其失败对象的符号路径（`profile`、`field`、`role`、`registry`、`constraints`、`policy`、`authorization`、`profiles`、`document`、`agents`）。顺序稳定，按流水线阶段、再按角色槽位名、再按字段名、最后按码排序。
+- `violations` 恒为 `{code, path}`，码取自 Schema §8 的唯一词表。resolver 层用 `roles.<slot>.<field>` / `defaults.<field>`；文档层用 `document`/`schema`/`version`/`name`/`description`/`defaults`/`roles`；命令层用其失败对象的符号路径（`profile`、`field`、`role`、`registry`、`constraints`、`policy`、`authorization`、`profiles`、`agents`、`agents.<cli>`）；Registry 视图用 `models.<key>.model_id`。顺序稳定，按流水线阶段、再按角色槽位名、再按字段名、最后按码排序。
 - `sources` 只含实际读取的文件；不存在的来源省略。`sources[].sha256` 是**原始文件字节**摘要，用于复现读取内容；Profile 来源带 `id`（Profile 名）。
 - `profile.fingerprint` 与信封 `fingerprint` 按 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹) 的规范化公式计算，**不是**原始字节摘要。
 - 信封 `fingerprint_input` 输出规范化字符串 `E`；消费方可用域前缀 + 长度前缀 + `E` 独立重算信封 `fingerprint`，无需猜测字段集。
@@ -173,7 +173,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - 4A-3.3 起，`config validate`/`show`/`explain` 与四个 `list` 输出本节信封。仅当 Profile 文档层失败时报告停在 `stage = "STRUCTURE"`，此时 `effective`、`provenance`、`explain`、`fingerprint` 缺失；调用方不得把缺键解释为通过。
 - 顶层 `profile`/`policy`/`constraints`/`authorization` 是同一命令结果的摘要（`profile` 额外带 `path`，`policy` 带 `source`），必须由同一结果派生；它们不是第二套来源，权威值以 `effective` 与信封 `fingerprint` 为准。
 
-非 JSON 模式沿用现有扁平分栏打印（`key = value`），数组按行展开。
+非 JSON 模式沿用现有扁平分栏打印（`key = value`），数组按 JSON 单行输出。
 
 ## 8. 命令规格
 
@@ -212,7 +212,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 执行完整流水线，输出 `validation`、`authorization`、`violations`、信封 `fingerprint`。退出码 0/2。
 
-4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`，`dry_run` 恒为 `true`。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
+4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`，`dry_run` 恒为 `true`。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`；`stage = "RESOLVE"` 阶段失败（Registry/约束集/`PolicyRef`）时为 `["AUTHORIZE","BIND"]`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
 
 文档层失败时只输出 `schema`、`version`、`command`、`state`、`stage = "STRUCTURE"`、`dry_run`、`sources`、`validation`、`authorization`、`binding`、`pending`、`violations`、`policy`；`profile`（未解析时省略该键，不写 `null`）、`constraints`、`effective`、`fingerprint`、`fingerprint_input`、`provenance`、`explain`、`next` 均缺失。调用方不得把缺键解释为通过。
 
@@ -231,7 +231,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
   constraint M5     authorization_scope contains R3_PRIMARY_DEVELOPER: PASS
 ```
 
-`--field` 只接受标量字段：未知路径、越界数组下标与整棵子树（如 `roles`、`roles.R3_PRIMARY_DEVELOPER`）都返回 `CONFIG_FIELD_UNKNOWN`、退出码 2，并把 `state`/`validation` 置 `FAIL`、`authorization` 置 `NOT_AUTHORIZED`。已声明的叶子路径（如 `roles.R3.fallbacks.0.model`）继承最近声明祖先的 provenance，resolver 自有的字段报 `BUILTIN`。退出码与 `validate`/`show` 使用同一授权谓词：Profile 未授权时仍打印该字段的值（已脱敏）但退出 2，避免把逐字段查询误读为整体通过。已授权命令不提供该功能。文本模式按 §7 的扁平分栏输出 `explain.field/value/winner/shadowed`，不引入表格。
+`--field` 只接受叶子字段：标量与数组（如 `roles.R3_PRIMARY_DEVELOPER.required_capabilities`、`roles.R0_CONTROLLER.fallbacks`，后者对禁止回退的槽位是空数组）都可回答；未知路径、越界数组下标与对象/子树（如 `roles`、`roles.R3_PRIMARY_DEVELOPER`、`fallbacks.0`）返回 `CONFIG_FIELD_UNKNOWN`、退出码 2，并把 `state`/`validation` 置 `FAIL`、`authorization` 置 `NOT_AUTHORIZED`。已声明的叶子路径（如 `roles.R3.fallbacks.0.model`）继承最近声明祖先的 provenance，resolver 自有的字段报 `BUILTIN`。退出码与 `validate`/`show` 使用同一授权谓词：Profile 未授权时仍打印该字段的值（已脱敏）但退出 2，避免把逐字段查询误读为整体通过。已授权命令不提供该功能。文本模式按 §7 的扁平分栏输出 `explain.field/value/winner/shadowed`，不引入表格。
 
 ### 8.8 `doctor`
 

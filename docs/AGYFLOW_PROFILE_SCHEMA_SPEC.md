@@ -510,7 +510,7 @@ AUTHORIZED(profile) ⇔
 | `PROFILE_CONFIG_INVALID` | 全局配置自相矛盾（含 `ALLOWLIST` 为空） | A |
 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 旧二进制读取 `schema = 2` | A |
 | `CONFIG_SOURCE_CONFLICT` | 同优先级重复声明 | A |
-| `CONFIG_FIELD_UNKNOWN` | `config explain --field` 路径不存在 | A |
+| `CONFIG_FIELD_UNKNOWN` | `config explain --field` 路径不存在、为对象/子树，或数组下标越界（4A-3.3 起） | A |
 | `ROLE_UNKNOWN` / `ROLE_NOT_AUTHORIZED` | 槽位未知 / 已知未授权 | A |
 | `ROLE_BINDING_MISSING` | 必需槽位未绑定 | A |
 | `AGENT_UNREGISTERED` / `AGENT_CLI_MISMATCH` | Agent 未注册 / 与 Registry CLI 不符 | A |

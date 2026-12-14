@@ -1376,11 +1376,40 @@ fn config_show_and_explain_follow_the_same_envelope() -> Result<(), Box<dyn std:
         ])?;
         assert_eq!(output.status.code(), Some(2), "{field}");
         let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["validation"], "FAIL");
+        assert_eq!(value["authorization"], "NOT_AUTHORIZED");
         assert!(value["violations"].as_array().is_some_and(|violations| {
             violations
                 .iter()
                 .any(|item| item["code"] == "CONFIG_FIELD_UNKNOWN")
         }));
+    }
+
+    // Array-valued leaf fields carry provenance and must stay answerable,
+    // including the empty fallback arrays of slots that forbid fallbacks.
+    for (field, winner) in [
+        (
+            "roles.R3_PRIMARY_DEVELOPER.required_capabilities",
+            "PROFILE",
+        ),
+        ("roles.R0_CONTROLLER.fallbacks", "BUILTIN"),
+    ] {
+        let output = f.run(&[
+            "config",
+            "explain",
+            "--profile",
+            "standard",
+            "--field",
+            field,
+            "--json",
+        ])?;
+        assert_eq!(output.status.code(), Some(0), "{field}");
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["explain"]["winner"], winner, "{field}");
+        assert!(
+            value["explain"]["value"].is_array(),
+            "{field} must print its array value"
+        );
     }
 
     // An unauthorized Profile must not exit 0 just because the path resolved.
