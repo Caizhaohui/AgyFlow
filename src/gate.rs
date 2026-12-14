@@ -414,7 +414,6 @@ pub fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::Runtime;
     use crate::runtime_adapter::{MockRuntime, UnavailableRuntime};
 
     fn policy() -> Policy {
