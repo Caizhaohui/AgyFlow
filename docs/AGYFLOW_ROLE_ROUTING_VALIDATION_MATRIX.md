@@ -25,12 +25,12 @@
 
 | ID | 控制 | 代码 | 现有测试 |
 |---|---|---|---|
-| BASE-01 | 策略版本必须 4.2、含独立审查声明 | `policy.rs:99-104` | `policy_accepts_structure_and_fingerprints_inputs` |
-| BASE-02 | 四文件指纹可重算且与期望值一致（可选 pin） | `policy.rs:94-112` | 同上 |
-| BASE-03 | Registry schema/version、授权 key 全集、排除规则 | `policy.rs:177-226` | `registry_effort_policy_version_and_independence_are_required` |
-| BASE-04 | 六个授权角色 + 四个复杂度层级 | `policy.rs:228-302` | `rejects_unauthorized_route_shapes` |
-| BASE-05 | Architect `effort: high` | `policy.rs:259-265` | `registry_effort_policy_version_and_independence_are_required` |
-| BASE-06 | 非法 Routing 不回显角色键 | `policy.rs:138-144` | `global_xdg_config_wins_and_unknown_values_are_not_echoed` |
+| BASE-01 | 策略版本必须 4.2、含独立审查声明 | `policy_version` / `has_review_declaration` | `policy_accepts_structure_and_fingerprints_inputs` |
+| BASE-02 | 四文件指纹可重算且与期望值一致（可选 pin） | `digest` | 同上 |
+| BASE-03 | Registry schema/version、授权 key 全集、排除规则 | `models_valid` | `registry_effort_policy_version_and_independence_are_required` |
+| BASE-04 | 六个授权角色 + 四个复杂度层级 | `authorized_registry_keys` / `routing_valid` | `rejects_unauthorized_route_shapes` |
+| BASE-05 | Architect `effort: high` | `models_valid` | `registry_effort_policy_version_and_independence_are_required` |
+| BASE-06 | 非法 Routing 不回显角色键 | `routing_valid` | `global_xdg_config_wins_and_unknown_values_are_not_echoed` |
 | BASE-07 | 未知/未授权角色阻断 | `gate.rs:67-81,171-183` | `contract_is_deterministic_and_unknown_roles_are_rejected` |
 | BASE-08 | 授权命令拒绝 `--policy-dir` | `cli.rs:158-165` | `v42_candidate_package_validates_with_explicit_policy_dir` |
 | BASE-09 | `policy` 在 binding FAIL 时退出 2 | `cli.rs:187-191` | `gate_fails_closed_until_runtime_contract_exists` |
@@ -62,7 +62,7 @@
 |---|---|---|---|---|
 | CFG-MODEL-01 | Agent 必须在内置注册表 | `AGENT_UNREGISTERED` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-MODEL-02 | Agent 必须与 Registry 条目 `cli` 一致 | `AGENT_CLI_MISMATCH` | A | IMPLEMENTED（4A-3.2，待复审） |
-| CFG-MODEL-03 | Provider 必须等于 Registry `provider` | `PROVIDER_MISMATCH` | A | IMPLEMENTED（4A-3.2，待复审） |
+| CFG-MODEL-03 | Provider 必须等于 Registry `provider`；`policy = PASS` 不要求 `provider` 存在，缺失只在 resolver 失败关闭 | `PROVIDER_MISMATCH` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-MODEL-04 | 排除 Provider 一律拒绝；清单**只**来自 `MODEL_REGISTRY.excluded_providers` | `PROVIDER_EXCLUDED` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-MODEL-05 | 模型必须用 Registry key，禁止原始 `model_id` | `MODEL_UNKNOWN` / `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.2，待复审） |
 | CFG-MODEL-06 | 模型必须 `enabled = true` | `MODEL_DISABLED` | A | IMPLEMENTED（4A-3.2，待复审） |
@@ -189,7 +189,7 @@
 
 ### 12.1 CFG-ID → 测试的可追溯表
 
-测试函数名在实现时固定为下表；CI 必须逐行核对存在性。
+下表是 4A-1 冻结的**计划名**。`tests/profile_*.rs` 与 `tests/cli_*.rs` 尚未创建；4A-3.1/4A-3.2 的实际覆盖位于 `src/profile.rs::tests`、`src/effective.rs::tests` 与 `tests/cli.rs`（集成）。标为 `IMPLEMENTED` 的行以「实际测试」为准（括号注明），计划名不得当作已存在的文件；`DESIGNED` 行的计划名仍待实现，不得作为覆盖证据。
 
 | CFG ID | 测试文件::函数 |
 |---|---|
@@ -225,7 +225,7 @@
 | CFG-FB-03 | `profile_fallbacks::second_fallback_must_be_deepseek_flash` |
 | CFG-FB-04 | `profile_fallbacks::candidate_must_be_fallback_eligible` |
 | CFG-FB-05 | `profile_fallbacks::candidate_must_meet_primary_constraints` |
-| CFG-FB-06 | `profile_fallbacks::reviewer_fallback_must_be_non_gpt` |
+| CFG-FB-06 | `effective::tests::a_codex_reviewer_fallback_is_rejected`（4A-3.2） |
 | CFG-FB-07 | `profile_fallbacks::duplicate_or_placeholder_is_rejected` |
 | CFG-FB-08 | `gate::fallback_exhaustion_is_runtime_enforced`（mock） |
 | CFG-FB-09 | `profile_fallbacks::pseudo_slot_mapping_is_required` |
@@ -240,7 +240,7 @@
 | CFG-LIM-05 | `profile_precedence::glm_concurrency_is_one` |
 | CFG-LIM-06 | `profile_precedence::timeout_range_is_enforced` |
 | CFG-LIM-07 | `profile_precedence::budget_and_quota_fields_are_rejected` |
-| CFG-LIM-08 | `profile_precedence::execution_params_do_not_change_authorization` |
+| CFG-LIM-08 | `effective::tests::execution_parameters_and_policy_change_the_fingerprint`（断言 `AUTHORIZED` 不变，4A-3.2） |
 | CFG-CFG-01 | `profile::tests::unknown_fields_never_echo_the_key`；`config_validate_fails_closed_and_redacts_unknown_keys`（4A-3.1） |
 | CFG-CFG-02 | `profile_precedence::same_layer_conflict_is_rejected` |
 | CFG-CFG-03 | `profile_precedence::override_cannot_bypass_constraint` |
@@ -264,7 +264,7 @@
 | CFG-CLI-07 | `cli_config::override_cannot_set_agent_provider_or_model_id` |
 | CFG-CLI-08 | `cli_config::diagnostic_pass_reports_not_bound` |
 | CFG-CLI-09 | `cli_config::existing_commands_and_keys_are_stable` |
-| CFG-CLI-10 | `profile_fingerprint_vectors::override_fingerprint_differs_from_file` |
+| CFG-CLI-10 | `profile_fingerprint_vectors::override_fingerprint_differs_from_file`（计划，§13 向量未落地） |
 | CFG-CLI-11 | `cli_config::explain_unknown_field_fails` |
 | CFG-RT-01 | `cli_authorization_overrides::unselected_profile_keeps_blockers_identical`（A 侧） |
 | CFG-RT-02 | `runtime_slice::effective_config_mismatch_denies`（4B） |
@@ -275,7 +275,7 @@
 
 ## 13. 跨语言指纹向量
 
-Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/fingerprint_vectors.json`），由两侧测试共同读取。算法见 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹)。
+**状态：DESIGNED，未落地。** `tests/fixtures/fingerprint_vectors.json` 与两侧读取器尚不存在，因此本表是冻结的设计向量，不是覆盖证据；落地时 Rust 与 Python 必须共享同一组向量文件并共同读取。算法见 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹)。
 
 | # | 输入 | 期望 |
 |---|---|---|
@@ -306,7 +306,7 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`），但 Profile 授权、合并与 provenance 相关项仍为 `DESIGNED`；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定（`c7635ca`，待独立复审），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`。
+当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现（`c7635ca`，待独立复审），但命令层、授权记录、跨语言向量与部分覆盖项仍待落地；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定（`c7635ca`，待独立复审），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；`E` 已按「阶段 → 槽位 → 字段 → 码」排序违规项。
 
 ## 15. 复审修订记录
 

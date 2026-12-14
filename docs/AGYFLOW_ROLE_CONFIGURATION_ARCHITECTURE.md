@@ -107,7 +107,7 @@ Effective Configuration 是唯一可执行的解析结果，结构固定为：
 ```text
 effective = {
   schema, version,
-  profile        : { name, fingerprint } | null,
+  profile        : { name, fingerprint } | 省略（未选择 Profile 时省略该键，不写 null）,
   policy         : { version, fingerprint },
   constraints    : { version, fingerprint },
   roles          : { <ROLE_SLOT>: RoleBinding },
@@ -131,7 +131,7 @@ profile_fingerprint   = sha256("agyflow/profile/v1\0"          || u64be(len(P)) 
 effective_fingerprint = sha256("agyflow/effective-config/v1\0" || u64be(len(E)) || E)
 ```
 
-`canonical_json` 规则：键按字节序升序；无缩进、无多余空白；仅整数（禁止浮点）；UTF-8；缺失值省略而非 `null`；数组保持声明顺序。**域前缀 + 8 字节大端长度前缀 + 载荷**三者缺一不可；仅写 `||` 而不分帧不是本规格。
+`canonical_json` 规则：键按字节序升序；无缩进、无多余空白；仅整数（禁止浮点）；UTF-8；缺失值省略；唯一可空字段是 `effort`（未声明为 `null`）；数组保持声明顺序。**域前缀 + 8 字节大端长度前缀 + 载荷**三者缺一不可；仅写 `||` 而不分帧不是本规格。
 
 `profile_fingerprint` 对规范化内容求值，不对原始字节求值：键序不同、`description` 不同的等价 Profile 得到相同指纹。原始字节摘要只出现在 `sources[].sha256`。`effective_fingerprint` 必须覆盖 Profile 指纹、策略指纹、约束集指纹、最终角色绑定、执行参数与 `origin`；任何一项变化都必须改变它。
 

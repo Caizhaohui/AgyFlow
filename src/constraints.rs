@@ -275,7 +275,6 @@ impl Constraints {
     }
 }
 
-/// Loads and verifies the embedded constraint set.
 /// Frozen digest of the embedded document, for `effective.constraints.fingerprint`.
 pub(crate) const fn fingerprint() -> &'static str {
     FROZEN_FINGERPRINT
@@ -286,6 +285,7 @@ pub(crate) const fn version() -> u32 {
     VERSION
 }
 
+/// Loads and verifies the embedded constraint set.
 pub(crate) fn load() -> Result<Constraints, ConstraintError> {
     parse(DOC)
 }

@@ -444,7 +444,7 @@ effective_fingerprint = sha256("agyflow/effective-config/v1\0" || u64be(len(E)) 
 - 对象键按 UTF-8 字节序升序；
 - 无缩进、无空格、无尾随换行；
 - 只允许整数（禁止浮点）；
-- 缺失字段省略，不写 `null`；
+- 结构体字段缺失时省略该键，不写 `null`；唯一可空字段是 `roles[].effort` 与 `fallbacks[].effort`，未声明时写 `null`（`E` 物化缺省值，但可空字段仍保持 `null`，不得改成省略）；
 - 数组保持声明顺序；
 - 字符串最小转义（`"`、`\`、控制字符）。
 
@@ -485,6 +485,10 @@ AUTHORIZED(profile) ⇔
 - `profile_fingerprint` 对规范化内容求值，因此键序不同、`description` 不同的等价 Profile 得到相同指纹；原始文件字节摘要另由 `sources[].sha256` 提供。
 - `origin` 参与 `E`，因此 CLI 覆盖结果与「数值相同的 Profile 文件」得到**不同**的 `effective_fingerprint`；覆盖永远不会产出与文件授权相同的绑定。
 - 单次读取：解析与指纹必须使用同一份字节。实现不得先读文件解析、再重新读文件求哈希。
+
+`E` 的字段集固定为：`schema` = `"agyflow.effective-config"`、`version` = `1`、`profile`（`{name, fingerprint}`；未选择 Profile 时省略该键）、`policy`（`{version, fingerprint}`）、`constraints`（`{version, fingerprint}`）、`roles`（对象，键为六个槽位名）、`defaults`（`{timeout_s, max_attempts, max_repair_rounds, concurrency}`）、`authorization`（`AUTHORIZED` | `NOT_AUTHORIZED`）、`origin`（`FILE` | `CLI_OVERRIDE`）。每个 `roles[slot]` 含 `agent`、`provider`、`model`、`effort`（可空）、四个参数整数、`required_capabilities`、`fallbacks[]`、`binding_source`；每个回退含 `agent`、`provider`、`model`、`effort`（可空）、`required_capabilities`。
+
+`E` 与 `P` 相反：**物化**缺省值与继承值（`defaults` 与每角色四个参数一律为整数；未声明的 `effort` 为 `null`）。第三方可直接使用输出的 `fingerprint_input` 复算指纹，无需重走解析；若自行构造，必须同时知道本字段表与 Schema §3.3 的参数默认值。
 
 `effective.fingerprint_input` 可选输出规范化字符串 `E`。它**不参与** `E` 自身，也不参与 `fingerprint`；消费方以 `domain || u64be(len(E)) || E` 重算指纹。
 
