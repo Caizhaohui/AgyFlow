@@ -1014,7 +1014,11 @@ effort = "high"
         // the only role-specific finding; the Agent/CLI mismatch is separate.
         assert_eq!(
             codes(&config),
-            vec!["AGENT_CLI_MISMATCH", "REVIEWER_FALLBACK_MUST_BE_NON_GPT"]
+            vec![
+                "AGENT_CLI_MISMATCH",
+                "REVIEWER_FALLBACK_MUST_BE_NON_GPT",
+                "PROFILE_NOT_AUTHORIZED"
+            ]
         );
         assert_eq!(config.authorization, "NOT_AUTHORIZED");
     }
