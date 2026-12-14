@@ -247,7 +247,7 @@ pub(crate) fn resolve(
     // any violation as `NOT_AUTHORIZED` can only under-claim, never widen the
     // authorized set.
     let authorized =
-        violations.is_empty() && policy_permits(profile, registry, constraints, baseline);
+        violations.is_empty() && policy_permits(profile, registry, constraints, &baseline);
     let authorization = if authorized {
         "AUTHORIZED"
     } else {
