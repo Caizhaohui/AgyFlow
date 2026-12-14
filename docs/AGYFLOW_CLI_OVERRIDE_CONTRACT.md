@@ -81,7 +81,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 ```
 
 - 覆盖逐字段生效，不整文档替换。
-- 覆盖违反强制约束 → `POLICY_CONSTRAINT_CONFLICT`（effort 为 `EFFORT_CONSTRAINT_CONFLICT`），不自动纠正。
+- 覆盖违反强制约束 → 该约束的专用码（如 `TIMEOUT_OUT_OF_RANGE`、`FALLBACK_CHAIN_TOO_LONG`、`EFFORT_CONSTRAINT_CONFLICT`）；没有专用码时才用 `POLICY_CONSTRAINT_CONFLICT`。不自动纠正。
 - 覆盖不改变 Registry 授权：覆盖目标 key 仍须 enabled、未排除、授权范围覆盖该槽位。
 - 覆盖不改变 Profile 指纹；但它改变 `effective_fingerprint`，并在 `provenance` 中标记 `CLI` 为获胜来源。
 - 规范化输入包含 `origin = "CLI_OVERRIDE"`（文件解析为 `"FILE"`）。因此即使覆盖值与文件值完全相同，`effective_fingerprint` 也必然不同；覆盖结果不能冒充文件授权。

@@ -79,7 +79,7 @@
 合并规则：
 
 1. **逐字段覆盖，不整文档替换。** 高优先级只覆盖它显式声明的字段，其余字段继续向下解析。
-2. **不静默钳制。** 高优先级值若违反 Mandatory Constraint，返回 `POLICY_CONSTRAINT_CONFLICT`（effort 为 `EFFORT_CONSTRAINT_CONFLICT`）并列出冲突双方，绝不自动改写成合法值。
+2. **不静默钳制。** 高优先级值若违反 Mandatory Constraint，返回该约束的专用码（如 `TIMEOUT_OUT_OF_RANGE`、`CONTROLLER_EXCLUSIVITY_VIOLATION`）；没有专用码时才用 `POLICY_CONSTRAINT_CONFLICT`。响应必须列出冲突双方，绝不自动改写成合法值。
 3. **同层冲突即失败。** 同一字段被同优先级的两个来源声明，返回 `CONFIG_SOURCE_CONFLICT`。
 4. **未知字段即失败。** `deny_unknown_fields` 语义扩展至全部配置文档；不接受拼写纠错、大小写折叠或类型强转。
 5. **无隐式来源。** 不做环境变量插值、不做通配符、v1 不支持 `include`/`extends`（避免隐式优先级与环）。

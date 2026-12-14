@@ -408,7 +408,7 @@ bytes = read_file(file, limit = 64 KiB)
 - Profile 目录与 Profile 文件采用同样的逐分量规则：目录用 `DIRECTORY|NOFOLLOW` 打开，文件用 `NOFOLLOW` 打开。
 - 任何 `ELOOP`、`ENOTDIR`、非常规文件、超过上限 → `PROFILE_PATH_INVALID`（Profile/项目文件）或 `PROFILE_CONFIG_INVALID`（全局配置）。
 - 工作树根本身可以是符号链接入口（例如用户给出的路径），因此先 `canonicalize`，再以 `NOFOLLOW` 打开其中的元数据目录。
-- 全局配置同样适用：`$XDG_CONFIG_HOME` 与 `$XDG_CONFIG_HOME/agyflow/` 必须逐分量以 `DIRECTORY|NOFOLLOW` 打开，再 `openat` 打开 `config.toml`。现有 `config::read_text` 只保护最后一个分量；4A-2 必须补齐，或在补齐前删除「`$XDG_CONFIG_HOME` 为符号链接」负例。
+- 全局配置同样适用：先 `canonicalize($XDG_CONFIG_HOME)` 作为根，再以 `DIRECTORY|NOFOLLOW` 打开 `agyflow/`、以 `NOFOLLOW` 打开 `config.toml`。环境变量给出的根本身允许是符号链接入口，但其下分量不得是符号链接。现有 `config::read_text` 只保护最后一个分量；**4A-2 必须补齐**，补齐前矩阵中的「`$XDG_CONFIG_HOME` 为符号链接」负例标 `BLOCKED`，不得删除。
 
 ### 6.2 未知字段的路径归一化
 
@@ -462,7 +462,7 @@ AUTHORIZED(profile) ⇔
 - 谓词是**唯一**授权判定；不存在「只比较模型就放行」的实现空间。
 - `timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency` **不是**授权值：它们受 §3.3 上限钳制，参与 `effective_fingerprint`，但不参与 `AUTHORIZED` 判定。因此改小或改大这些参数既不能获得新路由，也不会把未授权路由「洗白」。
 - 谓词成立 → `AUTHORIZED`。谓词不成立且不存在显式 Profile 授权记录 → `NOT_AUTHORIZED`。v4.2 无授权记录格式，因此任何偏离 `ROUTING.yaml` 的 Profile 都停在 `NOT_AUTHORIZED`。
-- 谓词 ∧ §3.5 E2/E3 成立的 Profile 与 `v4.2-contract.toml` 的默认绑定逐字段相同。这是**授权判定**的等价，不是 `gate` 输出的等价：此类 Profile 仍会因 Runtime 未绑定而追加 `PROFILE_UNBOUND`（[CLI §3.1](AGYFLOW_CLI_OVERRIDE_CONTRACT.md#31-gate--start--resume)）。
+- 谓词 ∧ §3.5 E1/E2/E3 成立的 Profile，在**授权相关字段**（`model`、`effort`、`fallbacks` key 序列、`agent`）上与未选择 Profile 时的内置默认绑定相同。执行参数（`timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency`）、`required_capabilities`、`binding_source` **不受**谓词约束，因此合法的收紧型 Profile 仍然 `AUTHORIZED`。这是**授权判定**的等价，不是 `gate` 输出的等价：此类 Profile 仍会因 Runtime 未绑定而追加 `PROFILE_UNBOUND`（[CLI §3.1](AGYFLOW_CLI_OVERRIDE_CONTRACT.md#31-gate--start--resume)）。
 
 ### 7.3 参与与不参与指纹的内容
 
@@ -473,6 +473,7 @@ AUTHORIZED(profile) ⇔
 | 策略版本与指纹、约束集版本与指纹 | 文件路径、时间戳 |
 | `authorization` | `dry_run`（安全闩锁，不是配置） |
 | `origin`（`FILE` \| `CLI_OVERRIDE`） | `sources[].sha256`（原始字节摘要，单独展示） |
+| — | `fingerprint`、`fingerprint_input`（自指字段，永不进入 `E`） |
 
 - `profile_fingerprint` 对规范化内容求值，因此键序不同、`description` 不同的等价 Profile 得到相同指纹；原始文件字节摘要另由 `sources[].sha256` 提供。
 - `origin` 参与 `E`，因此 CLI 覆盖结果与「数值相同的 Profile 文件」得到**不同**的 `effective_fingerprint`；覆盖永远不会产出与文件授权相同的绑定。
@@ -507,7 +508,7 @@ AUTHORIZED(profile) ⇔
 | `MODEL_DUPLICATE_BINDING` | 同一 Profile 内主绑定重复 | A |
 | `MODEL_NOT_AUTHORIZED_FOR_ROLE` | 授权范围不含该槽位或回退伪槽位 | A |
 | `EFFORT_UNSUPPORTED` / `EFFORT_CONSTRAINT_CONFLICT` | effort 不可用 / 违反强制约束 | A |
-| `POLICY_CONSTRAINT_CONFLICT` | 非 effort 的强制约束冲突（M1/M4/M6/M8 等） | A |
+| `POLICY_CONSTRAINT_CONFLICT` | **没有专用码**的强制约束冲突（见本节末「码优先级」） | A |
 | `CAPABILITY_MISSING` / `CAPABILITY_UNVERIFIED` | 能力不足 / 未验证 | A |
 | `FALLBACK_CHAIN_TOO_LONG` | 回退数量超过角色上限 | A |
 | `FALLBACK_UNAUTHORIZED` | 回退成员不合法或数量与策略不一致 | A |
@@ -523,6 +524,8 @@ AUTHORIZED(profile) ⇔
 | `OVERRIDE_SYNTAX_INVALID` / `OVERRIDE_FIELD_NOT_ALLOWED` | 覆盖语法非法 / 覆盖 Agent、Provider 或原始模型 | A |
 | `FALLBACK_EXHAUSTED` | 全部回退候选在调度期不可用 | **R** |
 
+码优先级（冻结）：同一个违规只产生**一个**码。约束有专用码时用专用码——`CONTROLLER_EXCLUSIVITY_VIOLATION`、`CONTROLLER_FALLBACK_FORBIDDEN`、`FALLBACK_CHAIN_TOO_LONG`、`FALLBACK_UNAUTHORIZED`、`PROVIDER_EXCLUDED`、`MODEL_*`、`EFFORT_*`、`CAPABILITY_*`、`TIMEOUT_OUT_OF_RANGE`、`BUDGET_EXCEEDS_CEILING`、`CONCURRENCY_EXCEEDS_CEILING`、`REVIEWER_*`、`ESCALATION_FORBIDDEN`。`POLICY_CONSTRAINT_CONFLICT` 只用于**尚无专用码**的强制约束冲突；不得用它覆盖专用码。
+
 ### 8.2 Runtime 契约 v2 新增码（4B）
 
 以下标识符只在 Runtime 契约 v2 生效后使用。当前契约 v1 的 `error_codes` 是封闭列表，v2 必须显式追加并同步 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md#71-契约-v2-计划追加未生效)。**Runtime reason code 无前缀；AgyFlow 门禁阻断码有 `RUNTIME_` 前缀**，两者不得混用。
@@ -532,7 +535,7 @@ Runtime reason code（`conformance_report.reason_code`）：
 | 码 | 触发 |
 |---|---|
 | `EFFECTIVE_CONFIG_MISMATCH` | 回显的 `effective_config_fingerprint` 与 AgyFlow 解析结果不一致 |
-| `WORKTREE_MISMATCH` | 同一 `project_id` 下 worktree 与有效配置绑定不一致 |
+| `WORKTREE_CONFIG_MISMATCH` | 同一 `project_id` 下 worktree 与有效配置绑定不一致 |
 | `ROUTE_UNAUTHORIZED` | 收到未授权角色、模型或回退 |
 
 AgyFlow 门禁阻断码（`gate.blockers[]`）：
@@ -540,7 +543,7 @@ AgyFlow 门禁阻断码（`gate.blockers[]`）：
 | 码 | 触发 | 强制点 |
 |---|---|---|
 | `RUNTIME_EFFECTIVE_CONFIG_MISMATCH` | 消费到 `EFFECTIVE_CONFIG_MISMATCH` | A+R |
-| `RUNTIME_WORKTREE_CONFIG_MISMATCH` | 消费到 `WORKTREE_MISMATCH` | A+R |
+| `RUNTIME_WORKTREE_CONFIG_MISMATCH` | 消费到 `WORKTREE_CONFIG_MISMATCH` | A+R |
 | `RUNTIME_ROUTE_UNAUTHORIZED` | Runtime 侧 fail closed 的最终裁判 | R |
 
 ### 8.3 既有 R2-B 门禁阻断码（不新增、不改名）

@@ -127,7 +127,7 @@
 |---|---|---|---|---|
 | CFG-CFG-01 | 未知字段/段必须失败，路径归一化为 `.[REDACTED_FIELD]` | `PROFILE_UNKNOWN_FIELD` | A | DESIGNED |
 | CFG-CFG-02 | 同优先级冲突必须失败 | `CONFIG_SOURCE_CONFLICT` | A | DESIGNED |
-| CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | `POLICY_CONSTRAINT_CONFLICT`（effort 用 `EFFORT_CONSTRAINT_CONFLICT`） | A | DESIGNED |
+| CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | 专用码优先（如 `TIMEOUT_OUT_OF_RANGE`、`EFFORT_CONSTRAINT_CONFLICT`）；无专用码才 `POLICY_CONSTRAINT_CONFLICT` | A | DESIGNED |
 | CFG-CFG-04 | 旧二进制读取 `schema = 2` 结构化拒绝 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | A | **IMPLEMENTED（行为）**；无专门测试 |
 | CFG-CFG-05 | Profile 名称合法且与文件名一致 | `PROFILE_NAME_INVALID` | A | DESIGNED |
 | CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | DESIGNED |
@@ -174,7 +174,7 @@
 | 测试文件 | 覆盖 | 关键负例 |
 |---|---|---|
 | `tests/profile_schema.rs` | Schema 与解析 | 未知字段、未知版本、超大文件、BOM、重复键、类型错误、未知键路径归一化 |
-| `tests/profile_paths.rs` | 路径安全 | `.agyflow` 为符号链接、`profile.toml` 为符号链接、Profile 目录为符号链接、`$XDG_CONFIG_HOME` 为符号链接、库存文件、超限文件 |
+| `tests/profile_paths.rs` | 路径安全 | `.agyflow` 为符号链接、`profile.toml` 为符号链接、Profile 目录为符号链接、库存文件、超限文件；`$XDG_CONFIG_HOME` 为符号链接（4A-2 dirfd 补齐前标 `BLOCKED`） |
 | `tests/profile_roles.rs` | 角色与 Controller | 未知槽位、未授权槽位、两个 Controller、Controller 回退、Controller 非 agy |
 | `tests/profile_models.rs` | 模型与 Provider | 未注册 Agent、Provider 不符、原始 model_id、disabled 模型、排除 Provider、scope 不含槽位/伪槽位、fixture 新增排除项 |
 | `tests/profile_effort.rs` | effort 与能力 | Architect 省略 high、Controller 非 medium、`agy` 声明非默认 effort、OpenCode 声明显式 effort、`DECLARED` 冒充 VERIFIED |
@@ -247,7 +247,7 @@
 | CFG-CFG-04 | `cli_global_schema::schema_two_is_rejected_by_v1_parser` |
 | CFG-CFG-05 | `profile_schema::name_must_match_filename` |
 | CFG-CFG-06 | `profile_schema::size_and_bom_limits_are_enforced` |
-| CFG-CFG-07 | `profile_paths::symlinked_profile_is_rejected` |
+| CFG-CFG-07 | `profile_paths::symlinked_profile_is_rejected`；`profile_paths::symlinked_xdg_config_home_is_rejected`（4A-2） |
 | CFG-CFG-08 | `profile_paths::symlinked_agyflow_directory_is_rejected` |
 | CFG-CFG-09 | `cli_config::project_allowlist_is_enforced` |
 | CFG-CFG-10 | `profile_precedence::project_fingerprint_must_match_normalized_profile` |
@@ -312,4 +312,5 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 |---|---|---|
 | 第一轮（4A 文档） | `AMEND_REQUIRED`（6 个 P1） | 补齐错误码词表、统一指纹与分帧、冻结授权谓词、改 dirfd 路径原语、拆分 effort 语义、记录 revision 绑定 |
 | 第二轮（`edd9404`） | `AMEND_REQUIRED`（0 个 P1；2 个 FAIL-P2 + 4 个 finding-P2） | 谓词 (c) 覆盖 R0/R7/R8 强制 effort；M8 补 `timeout_s` 上限；`E` 排除 `fingerprint_input` 自指；Runtime reason code 与 AgyFlow blocker 分层命名；通配码枚举；全局配置补 dirfd 规则 |
+| 第三轮（`b73120c`） | `AMEND_REQUIRED`（0 个 P1；5 个 P2） | 等价断言收窄到授权字段；冻结码优先级（专用码不得被 `POLICY_CONSTRAINT_CONFLICT` 覆盖）；reason code 改名 `WORKTREE_CONFIG_MISMATCH`；全局配置负例改为「补齐前 `BLOCKED`、不得删除」并补追溯；§7.3 补自指字段 |
 | 本轮 | 待复审 | 修订后需一次针对性独立只读复核；复核前不得进入 4A-2 |

@@ -121,7 +121,7 @@ UNSUPPORTED
 | 新增 | 类型 | 说明 |
 |---|---|---|
 | `EFFECTIVE_CONFIG_MISMATCH` | reason code | 回显的有效配置指纹与 AgyFlow 解析结果不一致 |
-| `WORKTREE_MISMATCH` | reason code | 同一 `project_id` 下 worktree 与有效配置绑定不一致 |
+| `WORKTREE_CONFIG_MISMATCH` | reason code | 同一 `project_id` 下 worktree 与有效配置绑定不一致 |
 | `ROUTE_UNAUTHORIZED` | reason code | 收到未授权角色、模型或回退 |
 | `effective_config_fingerprint` | 响应字段 | 逐角色绑定所依据的有效配置指纹 |
 | `worktree` | 响应字段 | 有效配置绑定的 worktree |
