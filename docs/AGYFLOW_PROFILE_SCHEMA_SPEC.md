@@ -415,7 +415,7 @@ bytes = read_file(file, limit = 64 KiB)
 
 ### 6.2 未知字段的路径归一化
 
-错误响应只给出父路径 + 固定占位 `[REDACTED_FIELD]`，不回显未知键文本。例如：
+错误响应只给出父路径 + 固定占位 `[REDACTED_FIELD]`，不回显未知键文本。顶层键没有父路径，占位单独出现；整个文档级的解析/编码错误使用固定路径 `document`。例如：
 
 ```text
 roles.R3_PRIMARY_DEVELOPER.[REDACTED_FIELD]  PROFILE_UNKNOWN_FIELD
@@ -474,7 +474,7 @@ AUTHORIZED(profile) ⇔
 | 参与 | 不参与 |
 |---|---|
 | `schema`、`version`、`name` | `description` |
-| `defaults` 与全部角色绑定（含回退、capabilities） | `provenance` |
+| `defaults` 与全部角色绑定（含回退、capabilities），**按声明，不物化缺省** | `provenance` |
 | 策略版本与指纹、约束集版本与指纹 | 文件路径、时间戳 |
 | `authorization` | `dry_run`（安全闩锁，不是配置） |
 | `origin`（`FILE` \| `CLI_OVERRIDE`） | `sources[].sha256`（原始字节摘要，单独展示） |
@@ -492,9 +492,9 @@ AUTHORIZED(profile) ⇔
 
 | 错误码 | 触发 | 强制点 |
 |---|---|---|
-| `PROFILE_SCHEMA_INVALID` | schema/version/类型错误、解析失败、必需字段缺失 | A |
+| `PROFILE_SCHEMA_INVALID` | schema/version/类型错误、解析失败、必需字段缺失、非 UTF-8 或带 BOM | A |
 | `PROFILE_UNKNOWN_FIELD` | 未知段或键、禁止字段 | A |
-| `PROFILE_NAME_INVALID` | 名称不合规或与文件名不一致 | A |
+| `PROFILE_NAME_INVALID` | 名称不合规（含路径分隔、`..`、大写、超长）或与文件名不一致；名称在构造任何路径之前即被拒绝 | A |
 | `PROFILE_PATH_INVALID` | 符号链接、非常规文件、目录逃逸、超过大小上限 | A |
 | `PROFILE_UNKNOWN` | 选择的 Profile 不存在 | A |
 | `PROFILE_NOT_ALLOWED_FOR_PROJECT` | 不在全局允许列表 | A |

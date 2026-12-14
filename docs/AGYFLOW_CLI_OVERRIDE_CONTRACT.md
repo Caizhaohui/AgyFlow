@@ -98,6 +98,8 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 `config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。在 4A-4 授权记录格式冻结前，任何偏离 `ROUTING.yaml` 的 Profile 都返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0。
 
+4A-3.1 的 `STRUCTURE` 阶段尚未求值授权与绑定：此时 `0` 仅表示「Profile 文档结构通过」，`authorization = NOT_AUTHORIZED`、`binding = NOT_BOUND`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`。未提供 `--profile` 时命令**不读取任何文件**，返回 `PROFILE_NOT_RESOLVED` 与退出码 2，绝不返回 `0`。
+
 ## 7. JSON 契约
 
 统一信封（所有 `config *` 与 `profiles/roles/agents/models list`）：
@@ -161,6 +163,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - `effective.fingerprint_input` 输出规范化字符串 `E`；消费方可用域前缀 + 长度前缀 + `E` 独立重算 `effective.fingerprint`，无需猜测字段集。
 - `effective.roles[]` 必须包含全部 `RoleBinding` 字段（含 `max_attempts`、`max_repair_rounds`、`concurrency`、`binding_source`）；缺字段视为契约缺陷。
 - 不回显原始未知键；错误信息只带 `父路径.[REDACTED_FIELD]`（见 [Schema §6.2](AGYFLOW_PROFILE_SCHEMA_SPEC.md#62-未知字段的路径归一化)）。
+- `STRUCTURE` 阶段（4A-3.1）输出是本信封的**子集**，只含 `schema`、`version`、`command`、`state`、`stage`、`dry_run`、`profile`、`sources`、`validation`、`authorization`、`binding`、`pending`、`violations`。`policy`、`constraints`、`effective`、`provenance`、`next` 尚不输出；`sources[]` 目前只有 `{kind,path,sha256}`（无 `id`）；`violations[]` 目前是 `{code,path}`，顺序为解析器的固定字段顺序，而非上文的「阶段 → 槽位 → 字段」。这些差异随 4A-3.2/4A-3.3 收敛，调用方不得把缺键解释为通过。
 
 非 JSON 模式沿用现有扁平分栏打印（`key = value`），数组按行展开。
 
@@ -201,7 +204,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 执行完整流水线，输出 `validation`、`authorization`、`violations`、`effective.fingerprint`。退出码 0/2。
 
-4A-3.1 中间态：resolver 落地前，命令只执行「文件读取 + TOML 结构校验 + 规范化指纹」，输出 `stage = "STRUCTURE"`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`，并固定 `authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`。该中间态不得被当作授权或派发依据；`effective` 与完整流水线随 4A-3.2/4A-3.3 落地。
+4A-3.1 中间态：resolver 落地前，命令只执行「文件读取 + 编码/BOM 检查 + TOML 结构校验 + 规范化指纹」，输出 `stage = "STRUCTURE"`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`，并固定 `authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`。该中间态不得被当作授权或派发依据；`effective`、`policy`/`constraints` 回显、`provenance`、完整 `violations` 形状与完整流水线随 4A-3.2/4A-3.3 落地。`--role-model`/`--role-effort`/`--dry-run` 覆盖选项同样随 4A-3.3 接线；当前 `dry_run` 字段恒为 `true`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
 
 ### 8.7 `config explain`
 

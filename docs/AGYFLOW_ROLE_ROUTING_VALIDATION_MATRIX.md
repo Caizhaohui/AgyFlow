@@ -125,19 +125,19 @@
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-CFG-01 | 未知字段/段必须失败，路径归一化为 `.[REDACTED_FIELD]` | `PROFILE_UNKNOWN_FIELD` | A | DESIGNED |
+| CFG-CFG-01 | 未知字段/段必须失败，路径归一化为 `[REDACTED_FIELD]`（有父路径时 `父路径.[REDACTED_FIELD]`） | `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.1） |
 | CFG-CFG-02 | 同优先级冲突必须失败 | `CONFIG_SOURCE_CONFLICT` | A | DESIGNED |
 | CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | 专用码优先（如 `TIMEOUT_OUT_OF_RANGE`、`EFFORT_CONSTRAINT_CONFLICT`）；无专用码才 `POLICY_CONSTRAINT_CONFLICT` | A | DESIGNED |
 | CFG-CFG-04 | 旧二进制读取 `schema = 2` 结构化拒绝 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | A | **IMPLEMENTED（行为）**；无专门测试 |
-| CFG-CFG-05 | Profile 名称合法且与文件名一致 | `PROFILE_NAME_INVALID` | A | DESIGNED |
-| CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | DESIGNED |
-| CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID`（Profile/项目）/ `PROFILE_CONFIG_INVALID`（全局配置） | A | DESIGNED |
+| CFG-CFG-05 | Profile 名称合法且与文件名一致；不合规名称在构造路径前拒绝 | `PROFILE_NAME_INVALID` | A | IMPLEMENTED（4A-3.1） |
+| CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | Profile 部分 IMPLEMENTED（4A-3.1）；全局配置部分 DESIGNED |
+| CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID`（Profile/项目）/ `PROFILE_CONFIG_INVALID`（全局配置） | A | Profile 部分 IMPLEMENTED（4A-3.1）；项目文件与全局配置 DESIGNED |
 | CFG-CFG-08 | 项目选择文件不得逃逸工作树；`.agyflow` 为符号链接即拒绝 | `PROFILE_PATH_INVALID` | A | DESIGNED |
 | CFG-CFG-09 | 项目只能选择允许的 Profile | `PROFILE_NOT_ALLOWED_FOR_PROJECT` | A | DESIGNED |
 | CFG-CFG-10 | 固定指纹与**规范化内容指纹**不一致即失败 | `PROFILE_FINGERPRINT_MISMATCH` | A | DESIGNED |
 | CFG-CFG-11 | 四个复杂度层级与六个角色仍由 `ROUTING.yaml` 授权 | `ROLE_NOT_AUTHORIZED` | A | IMPLEMENTED（BASE-04） |
 | CFG-CFG-12 | 项目未初始化时出现选择文件即失败 | `PROJECT_NOT_INITIALIZED` | A | DESIGNED |
-| CFG-CFG-13 | 解析与指纹使用同一次读取的字节 | — | A | DESIGNED |
+| CFG-CFG-13 | 解析与指纹使用同一次读取的字节 | — | A | IMPLEMENTED（4A-3.1，Profile） |
 | CFG-CFG-14 | 项目选择只能选择 Profile，不能声明 `roles`/`defaults`/`policy_dir` | `PROFILE_UNKNOWN_FIELD` | A | DESIGNED |
 
 ## 10. CLI 与授权
@@ -241,19 +241,19 @@
 | CFG-LIM-06 | `profile_precedence::timeout_range_is_enforced` |
 | CFG-LIM-07 | `profile_precedence::budget_and_quota_fields_are_rejected` |
 | CFG-LIM-08 | `profile_precedence::execution_params_do_not_change_authorization` |
-| CFG-CFG-01 | `profile_schema::unknown_field_is_rejected_with_redacted_path` |
+| CFG-CFG-01 | `profile::tests::unknown_fields_never_echo_the_key`；`config_validate_fails_closed_and_redacts_unknown_keys`（4A-3.1） |
 | CFG-CFG-02 | `profile_precedence::same_layer_conflict_is_rejected` |
 | CFG-CFG-03 | `profile_precedence::override_cannot_bypass_constraint` |
 | CFG-CFG-04 | `cli_global_schema::schema_two_is_rejected_by_v1_parser` |
-| CFG-CFG-05 | `profile_schema::name_must_match_filename` |
-| CFG-CFG-06 | `profile_schema::size_and_bom_limits_are_enforced` |
-| CFG-CFG-07 | `profile_paths::symlinked_profile_is_rejected`；`profile_paths::symlinked_xdg_agyflow_dir_is_rejected`（4A-2）；`profile_paths::symlinked_xdg_root_is_accepted`（正例） |
+| CFG-CFG-05 | `profile::tests::schema_version_and_name_are_enforced`；`invalid_names_never_reach_the_filesystem`；`config_validate_rejects_unknown_names_and_symlinked_sources`（4A-3.1） |
+| CFG-CFG-06 | `config_validate_enforces_the_size_encoding_and_bom_rules`（4A-3.1）；全局配置上限待 4A-3.3 |
+| CFG-CFG-07 | `config_validate_refuses_non_regular_and_symlinked_profile_files`；`config_validate_rejects_unknown_names_and_symlinked_sources`（符号链接目录，4A-3.1） |
 | CFG-CFG-08 | `profile_paths::symlinked_agyflow_directory_is_rejected` |
 | CFG-CFG-09 | `cli_config::project_allowlist_is_enforced` |
 | CFG-CFG-10 | `profile_precedence::project_fingerprint_must_match_normalized_profile` |
 | CFG-CFG-11 | `policy::rejects_unauthorized_route_shapes`（现有） |
 | CFG-CFG-12 | `profile_paths::uninitialized_project_selection_is_rejected` |
-| CFG-CFG-13 | `profile_precedence::parse_and_hash_use_single_read` |
+| CFG-CFG-13 | `config_validate_reports_the_structure_stage`（`sources[0].sha256` 等于原始字节摘要，4A-3.1） |
 | CFG-CFG-14 | `profile_schema::project_file_cannot_declare_roles` |
 | CFG-CLI-01 | `cli_authorization_overrides::gate_rejects_role_model` |
 | CFG-CLI-02 | `cli_authorization_overrides::gate_rejects_role_effort` |
@@ -299,13 +299,13 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 |---|---|---|
 | 4A-1 | 五份文档 + 只读复审（**已 PASS，绑定 `c11ef7a`**） | 任何代码或配置改动 |
 | 4A-2（已关闭） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 全部可执行路径；约束集已嵌入（`9ee2655`），Registry 解析与授权匹配已外置并强制 M1/M3/M5/M6/M7 与 effort 能力（`58c7a69`），排除条目归一化与 reviewer 身份等式见 `1d73ef0`/`d882056`；M3 模型家族、M8 参数钳制、M10 指纹绑定待 4A-3/4A-4 |
-| 4A-3.1（已完成，待独立复审） | 结构层：文件与路径（大小、符号链接、穿越）、TOML 文档解析、头部、`defaults` 与角色字段、回退数量上限与占位、违规路径脱敏、Schema §7.1 规范化指纹；`config validate` 的 `STRUCTURE` 阶段 | resolver、E1–E5、M5 授权判定与 `effective_fingerprint` 未实现；该阶段输出不得作为授权或派发依据 |
+| 4A-3.1（已复审，修复待验证） | 结构层：64 KiB 边界、UTF-8/BOM、符号链接文件与目录、非普通文件、穿越名称；TOML 文档解析、头部、`defaults` 与角色字段、回退数量上限（R0/R2/R7/R8）与占位、违规路径脱敏、Schema §7.1 规范化指纹；`config validate` 的 `STRUCTURE` 阶段（无 `--profile` 恒为 `PROFILE_NOT_RESOLVED`/退出 2） | resolver、E1–E5、M5 授权判定与 `effective_fingerprint` 未实现；该阶段输出不得作为授权或派发依据 |
 | 4A-3（当前） | CFG-ROLE/MODEL/EFFORT/FB/CAP/LIM/CFG/CLI 全绿；§12.1 逐行可追溯 | 任一负例仅断言「非零退出」 |
 | 4A-4 | 授权记录与策略/Profile 指纹双向绑定 | 无授权的 Profile 进入 `AUTHORIZED` |
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 文档层已由 4A-3.1 实现（`901fcf7`，Slurm `3551742`），但 Profile 授权、合并与 provenance 相关项仍为 `DESIGNED`；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制，但 Profile 解析、合并与授权记录尚不存在，`gate` 仍为 `DENY`。
+当前事实：Profile 文档层已由 4A-3.1 实现并经过一轮独立复审（修复提交 `a1bb2ae`），但 Profile 授权、合并与 provenance 相关项仍为 `DESIGNED`；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断，但合并、授权判定与授权记录尚不存在，`gate` 仍为 `DENY`。
 
 ## 15. 复审修订记录
 
