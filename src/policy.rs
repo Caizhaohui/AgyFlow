@@ -37,15 +37,15 @@ struct Role {
 #[derive(Debug, Clone)]
 pub(crate) struct Baseline {
     pub(crate) primary: String,
-    pub(crate) effort: Option<String>,
     pub(crate) fallbacks: Vec<String>,
 }
 
+/// The resolver consumes this; the CLI wiring lands in 4A-3.3.
+#[allow(dead_code)]
 pub(crate) fn baseline() -> Option<BTreeMap<&'static str, Baseline>> {
     let contract: Contract = toml::from_str(CONTRACT).ok()?;
     let developer = |primary: &Role| Baseline {
         primary: primary.registry_key.clone(),
-        effort: primary.effort.clone(),
         fallbacks: contract
             .developer_fallbacks
             .iter()
@@ -57,7 +57,6 @@ pub(crate) fn baseline() -> Option<BTreeMap<&'static str, Baseline>> {
             "R0_CONTROLLER",
             Baseline {
                 primary: contract.controller.registry_key.clone(),
-                effort: contract.controller.effort.clone(),
                 fallbacks: Vec::new(),
             },
         ),
@@ -65,7 +64,6 @@ pub(crate) fn baseline() -> Option<BTreeMap<&'static str, Baseline>> {
             "R2_ARCHITECT",
             Baseline {
                 primary: contract.architect.registry_key.clone(),
-                effort: contract.architect.effort.clone(),
                 fallbacks: Vec::new(),
             },
         ),
@@ -81,7 +79,6 @@ pub(crate) fn baseline() -> Option<BTreeMap<&'static str, Baseline>> {
             "R7_SCIENTIFIC_ANALYST",
             Baseline {
                 primary: contract.scientific_analyst.registry_key.clone(),
-                effort: contract.scientific_analyst.effort.clone(),
                 fallbacks: Vec::new(),
             },
         ),
@@ -89,7 +86,6 @@ pub(crate) fn baseline() -> Option<BTreeMap<&'static str, Baseline>> {
             "R8_INDEPENDENT_REVIEWER",
             Baseline {
                 primary: contract.reviewer.registry_key.clone(),
-                effort: contract.reviewer.effort.clone(),
                 fallbacks: vec![contract.reviewer_fallback.registry_key.clone()],
             },
         ),

@@ -522,7 +522,7 @@ fn policy_permits(
         binding.model == base.primary
             && fallbacks == expected
             && constraints
-                .role_effort(*slot)
+                .role_effort(slot)
                 .is_none_or(|effort| binding.effort.as_deref() == Some(effort))
             && registry
                 .model(&binding.model)
