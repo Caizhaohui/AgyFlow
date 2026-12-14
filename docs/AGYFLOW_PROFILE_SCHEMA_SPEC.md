@@ -528,7 +528,22 @@ AUTHORIZED(profile) ⇔
 | `WORKTREE_CONFIG_MISMATCH` | 同一 `project_id` 下 worktree 与有效配置绑定不一致 | A+R |
 | `ROUTE_UNAUTHORIZED` | Runtime 收到未授权角色、模型或回退 | R |
 
-### 8.3 响应规则
+### 8.3 既有 R2-B 门禁阻断码（不新增、不改名）
+
+以下码已存在于 `src/gate.rs` 与 [R2 策略执行](R2_POLICY_ENFORCEMENT.md)，本规格不重新定义，只声明它们仍是有效阻断码，Profile 实现不得删除或改写：
+
+| 码 | 说明 |
+|---|---|
+| `RUNTIME_PROJECT_UNVERIFIED` | 项目状态不可验证 |
+| `RUNTIME_CONFORMANCE_DRIFT` | 执行层与策略漂移 |
+| `RUNTIME_CONFORMANCE_ISSUES_REPORTED` | `CONFORMANT` 却携带 issues |
+| `RUNTIME_BINDING_FAILED` | Runtime binding 未通过 |
+| `RUNTIME_COMPATIBILITY_UNVERIFIED` | 兼容性未验证 |
+| `RUNTIME_CONTRACT_UNIMPLEMENTED` | 契约 v1 未实现 |
+
+完整集合以 `src/gate.rs` 为准；新增或重命名任何码都需要一次独立复审。
+
+### 8.4 响应规则
 
 错误响应只包含：稳定错误码、归一化字段路径（§6.2）、角色槽位、来源种类、必要时摘要后的值。原始未知键、令牌、凭据、完整模型输出一律不回显。
 

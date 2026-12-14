@@ -267,7 +267,11 @@
 | CFG-CLI-10 | `profile_fingerprint_vectors::override_fingerprint_differs_from_file` |
 | CFG-CLI-11 | `cli_config::explain_unknown_field_fails` |
 | CFG-RT-01 | `cli_authorization_overrides::unselected_profile_keeps_blockers_identical`（A 侧） |
-| CFG-RT-02…06 | `tests/runtime_slice.rs`（4B，需授权） |
+| CFG-RT-02 | `runtime_slice::effective_config_mismatch_denies`（4B） |
+| CFG-RT-03 | `runtime_slice::per_role_drift_is_denied`（4B） |
+| CFG-RT-04 | `runtime_slice::unauthorized_route_fails_closed`（4B） |
+| CFG-RT-05 | `runtime_slice::dispatch_persists_both_fingerprints`（4B） |
+| CFG-RT-06 | `runtime_slice::worktree_binding_mismatch_denies`（4B） |
 
 ## 13. 跨语言指纹向量
 
