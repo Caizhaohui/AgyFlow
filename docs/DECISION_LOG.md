@@ -33,6 +33,7 @@
 | 能力采用三态且 `DECLARED` 不满足下限 | OpenCode effort 与 session/tool 权限尚无证据，不得凭声明放行 |
 | linked worktree 绑定必须含 worktree | 同一项目身份可有不同有效配置，避免跨 worktree 配置串用 |
 | 4A 阶段零代码改动 | 先冻结设计与契约，再实施；避免在授权未定时引入可执行路径 |
+| 约束集指纹采用域前缀 + u64be 长度分帧 | 与 Profile/Effective 指纹同一构造，域为 `agyflow/constraints/v1`；4A-2 以冻结摘要自检，公式待 4A-2 复审纳入 Schema §5 |
 | 授权谓词冻结为四项逐槽位相等 | 模型 key、回退 key 序列、effort、agent 必须与 `ROUTING.yaml` 及 Registry 完全一致；禁止「只比模型」的宽松实现 |
 | 执行参数不属于授权值 | `timeout_s`/`max_attempts`/`max_repair_rounds`/`concurrency` 只受上限钳制并参与指纹；修改它们不能获得或洗白路由 |
 | 指纹 = 域前缀 + u64be 长度 + 规范化 JSON | 消除分帧歧义；Rust 与 Python 必须逐字一致，并用共享向量验证 |

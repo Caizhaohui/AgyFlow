@@ -22,7 +22,7 @@
 | 子阶段 | 内容 | 前置 | 验收 |
 |---|---|---|---|
 | 4A-1 | 五份设计文档与约束矩阵冻结 | 无 | **已 PASS，绑定 `c11ef7a`**（五轮只读复审）；设计提交零代码/零配置改动，代码基线 `f4189a6` 由 job `3550483` 验证 |
-| 4A-2 | 约束集外置、Registry 解析器、约束指纹 | 4A-1 复审 | M1–M10 全部有测试；现有 CLI 输出不变 |
+| 4A-2 | 约束集外置、Registry 解析器、约束指纹 | 4A-1 PASS | 进行中：约束集已嵌入（`9ee2655`，M1/M2/M4/M6/M8 有测试）；Registry 解析器与其余约束待续；现有 CLI 输出不变 |
 | 4A-3 | Profile 解析、合并、provenance、`config validate/explain`、四个 `list` | 4A-2 | 负例矩阵全覆盖；不接触 Runtime |
 | 4A-4 | Profile 授权记录格式与迁移工具 | 4A-3 | 授权记录与策略/Profile 指纹双向绑定 |
 | 4B | Runtime 契约 v2 与配置消费 | 4A-4 + OMA 授权 | 真实只读 `conformance_report` 回显有效配置指纹；`gate` 仍因租约/会话 `DENY` |

@@ -298,7 +298,7 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 | 阶段 | 必须全部通过 | 不得放行 |
 |---|---|---|
 | 4A-1 | 五份文档 + 只读复审（**已 PASS，绑定 `c11ef7a`**） | 任何代码或配置改动 |
-| 4A-2（当前） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 |
+| 4A-2（当前） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10；约束集已嵌入（`9ee2655`，M1/M2/M4/M6/M8 测试就位），Registry 解析器待续 |
 | 4A-3 | CFG-ROLE/MODEL/EFFORT/FB/CAP/LIM/CFG/CLI 全绿；§12.1 逐行可追溯 | 任一负例仅断言「非零退出」 |
 | 4A-4 | 授权记录与策略/Profile 指纹双向绑定 | 无授权的 Profile 进入 `AUTHORIZED` |
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
