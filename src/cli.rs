@@ -780,7 +780,7 @@ fn roles_list(json: bool) -> Result<u8, Error> {
             .copied()
             .map(|slot| RoleEntry {
                 slot,
-                authorization: if profile::AUTHORIZED_SLOTS.contains(slot) {
+                authorization: if profile::AUTHORIZED_SLOTS.contains(&slot) {
                     "AUTHORIZED"
                 } else {
                     "KNOWN_NOT_AUTHORIZED"
