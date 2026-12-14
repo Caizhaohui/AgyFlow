@@ -121,10 +121,10 @@ impl Policy {
         let mut controller = None;
         let mut routing_valid = false;
         if let Ok(contract) = toml::from_str::<Contract>(CONTRACT) {
-            if let Ok(constraints) = &constraints {
-                if !contract.matches_constraints(constraints) {
-                    reasons.push("Bundled constraint set conflicts with the structural contract");
-                }
+            if let Ok(constraints) = &constraints
+                && !contract.matches_constraints(constraints)
+            {
+                reasons.push("Bundled constraint set conflicts with the structural contract");
             }
             if let Some(registry) = &registry {
                 controller = compatible_model(registry, &contract.controller, false);
