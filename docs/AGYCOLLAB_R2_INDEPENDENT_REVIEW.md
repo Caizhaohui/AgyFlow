@@ -873,3 +873,43 @@ P3：CLI 信封仍把 `fingerprint`/`fingerprint_input` 嵌在 `effective` 内�
 关闭：第四轮 P2-1（`Policy` 决策字段私有 + `inspect` 唯一构造器，failed → PASS 改写无法再构造 `PolicyRef`）与 P2-2（MODEL-05/EFFORT-05/06/09/CAP-04/LIM-04/05/CFG-11 六处映射）。独立验证：JSON 键集不变；`runtime` 不在 `PolicyRef` 证明内；权威 Registry 15 项全部通过 `EFFORT_UNVERIFIED` 守卫；CLI 信封 `effective` 成员集与 `effective::Effective` 一致；`3552725` 摘要与文件一致。
 
 P3（随 4A-3.3）：`DEVELOPMENT_STATE` 的轮次摘要仍停在第三轮；CFG-FB-01 未引用角色级回退上限测试；CFG-EFFORT-06 引用的是 Registry 结构守卫而非 resolver 码；CFG-CAP-04 未在 resolver 层断言 `tool_permissions`；信封顶层 `profile`/`policy`/`constraints`/`authorization` 摘要未说明；`runtime` 的 crate 可见性应在注释中明确不属 `inspect` 证明。
+
+## 4A-3.3 首轮复审（2026-12-14，`fd359b8`/`0c7e090`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `fd359b8`（代码）+ `0c7e090`（文档），Slurm job `3552986` |
+| 结论 | **`ACCEPT_WITH_LIMITATIONS`（0 个 P1；2 个 P2 + 11 个 P3）** |
+
+关闭：信封 `effective` = `E`、自指字段在信封层、指纹复算、脱敏路径、list 的 `NOFOLLOW` 与逐条失败隔离、`gate`/`policy` 回归、矩阵 `IMPLEMENTED` 行均有实际测试。
+P2：`config explain` 对未授权 Profile 返回 0（与 `validate`/`show` 的 2 不一致，逐字段查询可被误读为整体通过）；`models list --role` 在过滤后才标注 `MODEL_ID_UNSAFE`，不安全标识符被过滤成空列表。
+P3：explain 子树报 `BUILTIN`、未知字段信封保留 `AUTHORIZED`、`profiles list` 对未来错误变体失败开放、list 缺 `sources`/`policy`/`constraints`、`agents list` 把未知 CLI 探成 Codex、`profile` 的 `null` 键被省略且无测试、契约 §8.1/§8.6/§8.7/§2/§3.2/§7 与实现不符、证据台账把 `3552881` 当作失败作业且漏记 `3552963`、`roles list` 无表-约束集守卫。
+
+## 4A-3.3 首轮复审修复（2026-12-14，`c389e9c`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `c389e9c`（`5b6d775` + `856706c` + `c389e9c`），Slurm job `3553254` |
+| 结论 | 待复核 |
+
+处置：explain 改用与 `validate`/`show` 相同的授权退出谓词，并把 `state`/`validation`/`authorization` 一起置失败；`safe_model_id` 移到 `--role` 过滤之前；`profiles list` 枚举错误一律失败关闭并补 GLOBAL `sources` 与 policy/constraints 摘要；`roles list` 复用 `profile::load` 的表-约束集守卫；`agents list` 的未知 CLI 只报 `AGENT_UNREGISTERED` 不再探 Codex；契约与 Schema 的触发范围、结构失败键集、`pending`、路径形状、覆盖列同步。失败作业 `3553212`（未使用绑定）、`3553225`（explain fixture 名称）如实保留。
+
+## 4A-3.3 第二轮复审（2026-12-14，`c389e9c`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `c389e9c`，Slurm job `3553254` |
+| 结论 | **`ACCEPT_WITH_LIMITATIONS`（0 个 P1；1 个新 P2）** |
+
+关闭：首轮两个 P2（explain 三条路径的退出码、`--role` 下的 `MODEL_ID_UNSAFE`）与 9 个 P3；`lookup_path` 的数字下标与对象键回退、`profiles list`/`roles list`/`agents list` 的新守卫均确认。
+新 P2：只接受标量把带 provenance 的 `required_capabilities`/`fallbacks` 也判为 `CONFIG_FIELD_UNKNOWN`，与 Architecture §4.7「每个生效字段可逐字段复现」冲突；空回退数组没有索引绕行。
+P3：`CONFIG_FIELD_UNKNOWN` 的 Schema 触发文本未随契约更新、P3-2 修复未被断言、证据台账落后一个 revision 且 `3552963` 的 manifest 摘要误记为 artifact id、§7 路径枚举仍缺文档层、§8.6 缺 `RESOLVE` 失败态的 `pending`、`AGENT_UNREGISTERED` 路径过粗、文本模式数组打印描述不符。
+
+## 4A-3.3 第二轮复审修复（2026-12-14，`5984036`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `5984036`（`88bcafb` + `5984036`），Slurm job `3553349` |
+| 结论 | 待复核 |
+
+处置：explain 只拒绝对象子树，标量与数组叶子（含空回退数组）返回其已脱敏的值；新增 `roles.R2_ARCHITECT.required_capabilities` 与 `roles.R0_CONTROLLER.fallbacks` 断言；未知字段测试断言 `validation = FAIL`/`authorization = NOT_AUTHORIZED`；Schema §8 与契约同步数组叶子规则、文档层路径、`RESOLVE` 阶段 `pending`、文本模式数组输出；`AGENT_UNREGISTERED` 路径改为 `agents.<cli>`；证据台账补 `3553254`/`3553349`、失败中间作业并更正 `3552963` 的 manifest 摘要。失败作业 `3553329`（数组测试选了未声明 capabilities 的槽位）如实保留。
