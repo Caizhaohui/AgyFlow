@@ -437,7 +437,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         },
         Some(Command::Profiles {
             command: ListCommand::List { json },
-        }) => profiles_list(json),
+        }) => profiles_list(&config, &policy, json),
         Some(Command::Roles {
             command: ListCommand::List { json },
         }) => roles_list(json),
@@ -697,7 +697,7 @@ fn lookup_path<'a>(value: &'a serde_json::Value, field: &str) -> Option<&'a serd
     })
 }
 
-fn profiles_list(json: bool) -> Result<u8, Error> {
+fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Error> {
     let mut report = empty_report("profiles.list");
     report.stage = "STRUCTURE";
     report.pending = Vec::new();
@@ -710,19 +710,44 @@ fn profiles_list(json: bool) -> Result<u8, Error> {
         }
         Err(_) => Vec::new(),
     };
+    // Resolve every parseable Profile so `authorization` is the resolver's
+    // answer, not a placeholder. Selection itself waits for global schema 2.
+    let registry = policy::registry(config);
+    let constraints = constraints::load().ok();
+    let policy_ref = PolicyRef::new(policy);
     let mut profiles = Vec::new();
     for (name, path) in names {
         match profile::load(&name) {
-            Ok((parsed, _)) => profiles.push(ProfileEntry {
-                name,
-                path,
-                fingerprint: Some(profile::fingerprint(&parsed)),
-                selected: false,
-                allowed_for_project: false,
-                validation: "PASS",
-                authorization: "NOT_AUTHORIZED",
-                violations: Vec::new(),
-            }),
+            Ok((parsed, _)) => {
+                let mut entry = ProfileEntry {
+                    name,
+                    path,
+                    fingerprint: Some(profile::fingerprint(&parsed)),
+                    selected: false,
+                    allowed_for_project: false,
+                    validation: "PASS",
+                    authorization: "NOT_AUTHORIZED",
+                    violations: Vec::new(),
+                };
+                if let (Some(registry), Some(constraints), Some(policy_ref)) =
+                    (&registry, &constraints, policy_ref)
+                {
+                    match effective::resolve(&parsed, registry, constraints, policy_ref) {
+                        Ok(resolved) => {
+                            entry.authorization = resolved.authorization;
+                            entry.violations = resolved.violations;
+                        }
+                        Err(_) => {
+                            entry.validation = "FAIL";
+                            entry.violations = vec![profile::Violation {
+                                code: "PROFILE_NOT_AUTHORIZED",
+                                path: "authorization".to_owned(),
+                            }];
+                        }
+                    }
+                }
+                profiles.push(entry);
+            }
             Err(profile::LoadError::Invalid(violations)) => profiles.push(ProfileEntry {
                 name,
                 path,

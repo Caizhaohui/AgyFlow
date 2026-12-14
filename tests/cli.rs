@@ -1402,7 +1402,8 @@ fn list_commands_report_structure_and_fail_closed() -> Result<(), Box<dyn std::e
     }));
     assert_eq!(entries[1]["name"], "standard");
     assert_eq!(entries[1]["validation"], "PASS");
-    assert_eq!(entries[1]["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(entries[1]["authorization"], "AUTHORIZED");
+    assert_eq!(entries[1]["violations"].as_array().map(Vec::len), Some(0));
     assert_eq!(entries[1]["selected"], false);
     assert_eq!(entries[1]["allowed_for_project"], false);
     assert_eq!(
