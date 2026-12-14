@@ -131,7 +131,7 @@
 | CFG-CFG-04 | 旧二进制读取 `schema = 2` 结构化拒绝 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | A | **IMPLEMENTED（行为）**；无专门测试 |
 | CFG-CFG-05 | Profile 名称合法且与文件名一致 | `PROFILE_NAME_INVALID` | A | DESIGNED |
 | CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | DESIGNED |
-| CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID` | A | DESIGNED |
+| CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID`（Profile/项目）/ `PROFILE_CONFIG_INVALID`（全局配置） | A | DESIGNED |
 | CFG-CFG-08 | 项目选择文件不得逃逸工作树；`.agyflow` 为符号链接即拒绝 | `PROFILE_PATH_INVALID` | A | DESIGNED |
 | CFG-CFG-09 | 项目只能选择允许的 Profile | `PROFILE_NOT_ALLOWED_FOR_PROJECT` | A | DESIGNED |
 | CFG-CFG-10 | 固定指纹与**规范化内容指纹**不一致即失败 | `PROFILE_FINGERPRINT_MISMATCH` | A | DESIGNED |
@@ -247,7 +247,7 @@
 | CFG-CFG-04 | `cli_global_schema::schema_two_is_rejected_by_v1_parser` |
 | CFG-CFG-05 | `profile_schema::name_must_match_filename` |
 | CFG-CFG-06 | `profile_schema::size_and_bom_limits_are_enforced` |
-| CFG-CFG-07 | `profile_paths::symlinked_profile_is_rejected`；`profile_paths::symlinked_agyflow_config_dir_is_rejected`（4A-2）；`profile_paths::symlinked_xdg_root_is_accepted`（正例） |
+| CFG-CFG-07 | `profile_paths::symlinked_profile_is_rejected`；`profile_paths::symlinked_xdg_agyflow_dir_is_rejected`（4A-2）；`profile_paths::symlinked_xdg_root_is_accepted`（正例） |
 | CFG-CFG-08 | `profile_paths::symlinked_agyflow_directory_is_rejected` |
 | CFG-CFG-09 | `cli_config::project_allowlist_is_enforced` |
 | CFG-CFG-10 | `profile_precedence::project_fingerprint_must_match_normalized_profile` |
@@ -297,8 +297,8 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 
 | 阶段 | 必须全部通过 | 不得放行 |
 |---|---|---|
-| 4A-1（当前） | 五份文档 + 只读复审 | 任何代码或配置改动 |
-| 4A-2 | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 |
+| 4A-1 | 五份文档 + 只读复审（**已 PASS，绑定 `c11ef7a`**） | 任何代码或配置改动 |
+| 4A-2（当前） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 |
 | 4A-3 | CFG-ROLE/MODEL/EFFORT/FB/CAP/LIM/CFG/CLI 全绿；§12.1 逐行可追溯 | 任一负例仅断言「非零退出」 |
 | 4A-4 | 授权记录与策略/Profile 指纹双向绑定 | 无授权的 Profile 进入 `AUTHORIZED` |
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
@@ -314,4 +314,4 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 | 第二轮（`edd9404`） | `AMEND_REQUIRED`（0 个 P1；2 个 FAIL-P2 + 4 个 finding-P2） | 谓词 (c) 覆盖 R0/R7/R8 强制 effort；M8 补 `timeout_s` 上限；`E` 排除 `fingerprint_input` 自指；Runtime reason code 与 AgyFlow blocker 分层命名；通配码枚举；全局配置补 dirfd 规则 |
 | 第三轮（`b73120c`） | `AMEND_REQUIRED`（0 个 P1；5 个 P2） | 等价断言收窄到授权字段；冻结码优先级（专用码不得被 `POLICY_CONSTRAINT_CONFLICT` 覆盖）；reason code 改名 `WORKTREE_CONFIG_MISMATCH`；全局配置负例改为「补齐前 `BLOCKED`、不得删除」并补追溯；§7.3 补自指字段 |
 | 第四轮（`2d87d77`） | `AMEND_REQUIRED`（1 个 FAIL-P2 + 1 个 P2） | 全局配置负例改名到 `$XDG_CONFIG_HOME/agyflow`、根符号链接改判正例；补「同一事实命中多码」裁决 |
-| 本轮 | 待复审 | 修订后需一次针对性独立只读复核；复核前不得进入 4A-2 |
+| 第五轮（`c11ef7a`） | `ACCEPT_WITH_LIMITATIONS`（**4A-1 PASS**） | 三项文档精度残留（CFG-CFG-07 码列、`MODEL_EXCLUDED` 可达性、负例函数名）已按复核方最小修复落地；可进入 4A-2 |

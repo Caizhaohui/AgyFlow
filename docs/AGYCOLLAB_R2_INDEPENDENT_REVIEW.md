@@ -627,4 +627,29 @@ Both eighth-pass fixes work for the reported cases. The staging change introduce
 - effort 拆成模型 `default_effort` 与 Agent `effort_control`；`agy` 降为 `DECLARED`。
 - 记录 `f4189a6` + job `3550483` 的验证绑定，替换过期的 `e799419` 叙述。
 
-该修订尚未复审。在修订通过只读复审前，4A-1 不得标记为 PASS，也不得进入 4A-2。
+该修订后续经过四轮针对性只读复核，结论见下节。设计代码基线仍为 `f4189a6`，4A 全部改动只涉及 `docs/`。
+
+
+## 4A 设计复审闭环（2026-12-14）
+
+只读复审，未执行构建/测试，未访问 Runtime、生产配置或凭据。每一轮只绑定其所审 revision，结论不得跨 revision 转移。
+
+| 轮次 | 审查 revision | 结论 | 主要缺口与处置 |
+|---|---|---|---|
+| 初始 | 五份文档初稿 | `AMEND_REQUIRED`（6 个 P1） | 错误码词表、指纹分帧、授权谓词、dirfd 路径、effort 语义、revision 绑定；修订见 `590a303` |
+| 第二轮 | `edd9404` | `AMEND_REQUIRED`（2 个 FAIL-P2 + 4 个 P2） | 谓词 effort 对 R0/R7/R8 空转、M8 缺 `timeout_s`、`E` 自指、v2 码命名分层、通配码、全局配置 dirfd；修订见 `b73120c` |
+| 第三轮 | `b73120c` | `AMEND_REQUIRED`（5 个 P2） | 等价断言过强、码优先级缺失、`WORKTREE` 前缀派生破例、负例逃生口、§7.3 表缺自指字段；修订见 `2d87d77` |
+| 第四轮 | `2d87d77` | `AMEND_REQUIRED`（1 个 FAIL-P2 + 1 个 P2） | 全局配置负例名与「根符号链接接受」规则矛盾、重叠专用码无裁决；修订见 `c11ef7a` |
+| 第五轮 | `c11ef7a` | **`ACCEPT_WITH_LIMITATIONS`** | 指定项全部闭合；3 个既有文档精度残留由复核方给出最小修复 |
+
+**4A-1 结论：PASS，绑定 `c11ef7a`。** 允许进入 4A-2；不构成任何代码、配置、活动策略或 Runtime 放行。
+
+第五轮限制项处置（均为复核方指定的纯文档增量，不改冻结语义，随 4A-2 前置文档提交落地）：
+
+| 项 | 内容 | 状态 |
+|---|---|---|
+| P2-1 | `CFG-CFG-07` 失败码列补全局配置分支 `PROFILE_CONFIG_INVALID` | 已修 |
+| P2-2 | 明确 v1 无模型级排除清单，`MODEL_EXCLUDED` 保留但不可达 | 已修 |
+| P2-3 | 全局配置负例函数名改为 `symlinked_xdg_agyflow_dir_is_rejected`，避免与工作树 `.agyflow` 用例混淆 | 已修 |
+
+复审限制：未复现任何构建或测试；4A 设计不改变运行时行为；代码证据仍归属 Slurm job `3550483`（`f4189a6`）。
