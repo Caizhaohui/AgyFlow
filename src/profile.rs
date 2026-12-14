@@ -113,7 +113,8 @@ pub(crate) struct Source {
 pub(crate) enum LoadError {
     /// The document itself is readable but violates the schema.
     Invalid(Vec<Violation>),
-    /// Unknown names are rejected before any path is built.
+    /// Unknown names are rejected before any path is built, and a selected
+    /// name with no readable file is unknown rather than a path defect.
     Unknown,
     /// Symlinked components, non-regular files, oversized files or bad paths.
     Path,
@@ -260,6 +261,7 @@ pub(crate) fn load(name: &str) -> Result<(Profile, String), LoadError> {
     let root = fs::canonicalize(&xdg).map_err(|_| LoadError::Path)?;
     let agyflow = open_component(open_directory(&root)?, "agyflow")?;
     let profiles = open_component(agyflow, "profiles")?;
+
     let file_name = format!("{name}.toml");
     let file = open_file(profiles, &file_name)?;
     let path = root
@@ -690,7 +692,7 @@ fn open_component(parent: impl AsFd, name: &str) -> Result<OwnedFd, LoadError> {
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|_| LoadError::Path)
+    .map_err(open_error)
 }
 
 fn open_file(parent: impl AsFd, name: &str) -> Result<fs::File, LoadError> {
@@ -701,8 +703,18 @@ fn open_file(parent: impl AsFd, name: &str) -> Result<fs::File, LoadError> {
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|_| LoadError::Path)?;
+    .map_err(open_error)?;
     Ok(fs::File::from(fd))
+}
+
+/// A missing `agyflow/`, `profiles/` or `<name>.toml` means the selected
+/// Profile does not exist; every other open failure is a path defect.
+fn open_error(error: rustix::io::Errno) -> LoadError {
+    if error == rustix::io::Errno::NOENT {
+        LoadError::Unknown
+    } else {
+        LoadError::Path
+    }
 }
 
 fn read_limited(file: fs::File) -> io::Result<String> {
