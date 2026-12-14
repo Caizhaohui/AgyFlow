@@ -15,7 +15,7 @@
 | 强制点 `A` | AgyFlow 校验器拒绝 |
 | 强制点 `R` | Runtime 事务内复核 |
 | 强制点 `A+R` | 两层都必须拒绝，单层不足 |
-| `IMPLEMENTED` | 当前 `a7d49dd`（4A-3.2 resolver 实现子集）已有代码与测试；逐行实际测试见 §12.1 |
+| `IMPLEMENTED` | 当前 `b8b0387`（4A-3.2 resolver 实现子集）已有代码与测试；逐行实际测试见 §12.1，凡由相邻全局约束覆盖或码待 4A-3.3 可见的行在该列注明 |
 | `DESIGNED` | 本阶段冻结，待实现 |
 | `RUNTIME_REQUIRED` | 依赖 Runtime 修改，需授权 |
 
@@ -205,7 +205,7 @@
 | CFG-MODEL-02 | `profile_models::agent_cli_mismatch_is_rejected` | `effective::tests::a_codex_reviewer_fallback_is_rejected`、`effective::tests::provider_and_agent_assertions_fail_closed` |
 | CFG-MODEL-03 | `profile_models::provider_mismatch_is_rejected` | `effective::tests::an_unregistered_agent_and_provider_are_redacted_too`、`effective::tests::provider_and_agent_assertions_fail_closed` |
 | CFG-MODEL-04 | `profile_models::excluded_provider_is_rejected` | `effective::tests::excluded_models_and_unsafe_identifiers_are_rejected` |
-| CFG-MODEL-05 | `profile_models::raw_model_id_is_rejected` | `profile::tests::unknown_fields_never_echo_the_key`、`profile::tests::model_id_and_unknown_role_fields_are_rejected` |
+| CFG-MODEL-05 | `profile_models::raw_model_id_is_rejected` | `effective::tests::unknown_models_and_disabled_models_are_rejected`（原始 `glm-5.4` 值 → `MODEL_UNKNOWN`） |
 | CFG-MODEL-06 | `profile_models::disabled_model_is_rejected` | `effective::tests::unknown_models_and_disabled_models_are_rejected` |
 | CFG-MODEL-07 | `profile_models::unsafe_model_id_is_rejected` | `effective::tests::excluded_models_and_unsafe_identifiers_are_rejected`、`effective::tests::a_fallback_is_held_to_the_same_identifier_rules` |
 | CFG-MODEL-08 | `profile_models::scope_must_cover_slot` | `effective::tests::fallback_scope_is_a_pseudo_slot_assertion` |
@@ -215,11 +215,11 @@
 | CFG-EFFORT-02 | `profile_effort::reviewer_requires_high` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::every_mandated_slot_rejects_a_different_supported_effort` |
 | CFG-EFFORT-03 | `profile_effort::controller_requires_medium` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::every_mandated_slot_rejects_a_different_supported_effort` |
 | CFG-EFFORT-04 | `profile_effort::scientist_requires_high` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::every_mandated_slot_rejects_a_different_supported_effort` |
-| CFG-EFFORT-05 | `profile_effort::effort_must_be_supported` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::explicit_effort_requires_a_verified_agent` |
-| CFG-EFFORT-06 | `profile_effort::unverified_effort_cannot_be_declared` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::explicit_effort_requires_a_verified_agent` |
+| CFG-EFFORT-05 | `profile_effort::effort_must_be_supported` | `effective::tests::an_unsupported_mandated_effort_fails_e1_only` |
+| CFG-EFFORT-06 | `profile_effort::unverified_effort_cannot_be_declared` | `registry::tests::an_unverified_effort_cannot_be_advertised` |
 | CFG-EFFORT-07 | `profile_effort::effort_control_capability_must_be_verified` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
 | CFG-EFFORT-08 | `profile_effort::non_default_effort_requires_verified_agent` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::explicit_effort_requires_a_verified_agent` |
-| CFG-EFFORT-09 | `profile_effort::agy_effort_control_is_declared_only` | `effective::tests::a_mandated_effort_must_be_declared_exactly`、`effective::tests::explicit_effort_requires_a_verified_agent` |
+| CFG-EFFORT-09 | `profile_effort::agy_effort_control_is_declared_only` | `registry::tests::effort_requires_support_and_verified_control_for_non_defaults`、`effective::tests::a_mandated_effort_must_be_declared_exactly` |
 | CFG-FB-01 | `profile_fallbacks::fallback_count_must_match_policy` | `profile::tests::fallback_counts_and_uniqueness_are_structural`、`effective::tests::a_different_fallback_order_is_not_authorized` |
 | CFG-FB-02 | `profile_fallbacks::first_fallback_must_be_google_opencode` | `effective::tests::a_different_fallback_order_is_not_authorized`、`effective::tests::fallback_candidates_must_be_eligible` |
 | CFG-FB-03 | `profile_fallbacks::second_fallback_must_be_deepseek_flash` | `effective::tests::a_different_fallback_order_is_not_authorized`、`effective::tests::fallback_candidates_must_be_eligible` |
@@ -232,12 +232,12 @@
 | CFG-CAP-01 | `profile_effort::capability_name_must_be_known` | `profile::tests::capabilities_must_be_known_and_non_empty` |
 | CFG-CAP-02 | `profile_effort::capability_floor_must_be_verified` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
 | CFG-CAP-03 | `profile_effort::declared_capability_is_insufficient` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
-| CFG-CAP-04 | `profile_effort::session_and_tool_capabilities_block_roles` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
+| CFG-CAP-04 | `profile_effort::session_and_tool_capabilities_block_roles` | `effective::tests::capability_gaps_are_reported_per_slot`、`agents::tests::capability_states_match_the_frozen_table`（`session_ref`/`tool_permissions`） |
 | CFG-LIM-01 | `profile_precedence::max_attempts_range_is_enforced` | `profile::tests::execute_parameters_are_capped` |
 | CFG-LIM-02 | `profile_precedence::max_repair_rounds_range_is_enforced` | `profile::tests::execute_parameters_are_capped` |
 | CFG-LIM-03 | `profile_precedence::concurrency_is_clamped_to_one` | `profile::tests::execute_parameters_are_capped` |
-| CFG-LIM-04 | `profile_precedence::controller_concurrency_is_one` | `profile::tests::execute_parameters_are_capped` |
-| CFG-LIM-05 | `profile_precedence::glm_concurrency_is_one` | `profile::tests::execute_parameters_are_capped` |
+| CFG-LIM-04 | 全局 `concurrency = 1` 上界同时覆盖 Controller（无角色级用例） | `profile::tests::execute_parameters_are_capped` |
+| CFG-LIM-05 | 全局 `concurrency = 1` 上界同时覆盖 GLM 角色（无角色级用例） | `profile::tests::execute_parameters_are_capped` |
 | CFG-LIM-06 | `profile_precedence::timeout_range_is_enforced` | `profile::tests::execute_parameters_are_capped` |
 | CFG-LIM-07 | `profile_precedence::budget_and_quota_fields_are_rejected` | `profile::tests::unknown_fields_never_echo_the_key`、`profile::tests::model_id_and_unknown_role_fields_are_rejected` |
 | CFG-LIM-08 | `effective::tests::execution_parameters_and_policy_change_the_fingerprint`（断言 `AUTHORIZED` 不变，4A-3.2） | `effective::tests::execution_parameters_and_policy_change_the_fingerprint` |
@@ -251,7 +251,7 @@
 | CFG-CFG-08 | `profile_paths::symlinked_agyflow_directory_is_rejected` | —（待实现） |
 | CFG-CFG-09 | `cli_config::project_allowlist_is_enforced` | —（待实现） |
 | CFG-CFG-10 | `profile_precedence::project_fingerprint_must_match_normalized_profile` | —（待实现） |
-| CFG-CFG-11 | `policy::rejects_unauthorized_route_shapes`（现有） | `tests/cli.rs::rejects_unauthorized_route_shapes` |
+| CFG-CFG-11 | 现有 CLI 测试断言退出码 2 与 `validation = FAIL`；违规码待 4A-3.3 完整流水线后才可观察 | `tests/cli.rs::rejects_unauthorized_route_shapes` |
 | CFG-CFG-12 | `profile_paths::uninitialized_project_selection_is_rejected` | —（待实现） |
 | CFG-CFG-13 | `config_validate_reports_the_structure_stage`（`sources[0].sha256` 等于原始字节摘要，4A-3.1） | `tests/cli.rs::config_validate_reports_the_structure_stage` |
 | CFG-CFG-14 | `profile_schema::project_file_cannot_declare_roles` | —（待实现） |
@@ -300,18 +300,19 @@
 | 4A-1 | 五份文档 + 只读复审（**已 PASS，绑定 `c11ef7a`**） | 任何代码或配置改动 |
 | 4A-2（已关闭） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 全部可执行路径；约束集已嵌入（`9ee2655`），Registry 解析与授权匹配已外置并强制 M1/M3/M5/M6/M7 与 effort 能力（`58c7a69`），排除条目归一化与 reviewer 身份等式见 `1d73ef0`/`d882056`；M3 模型家族、M8 参数钳制、M10 指纹绑定待 4A-3/4A-4 |
 | 4A-3.1（已关闭，`608ec6b`） | 结构层：64 KiB 边界、UTF-8/BOM、符号链接文件与目录、非普通文件、穿越名称；TOML 文档解析、头部、`defaults` 与角色字段、回退数量上限（R0/R2/R7/R8）与占位、违规路径脱敏、Schema §7.1 规范化指纹；`config validate` 的 `STRUCTURE` 阶段（无 `--profile` 返回 `PROFILE_NOT_RESOLVED`/退出 2；全局配置错误时更早失败关闭） | resolver、E1–E5、M5 授权判定与 `effective_fingerprint` 未实现；该阶段输出不得作为授权或派发依据 |
-| 4A-3.2（三轮复审，第三轮修复待复核） | `src/effective.rs`：Schema §7.2 授权谓词、E1–E5、回退伪槽位与顺序、能力下限、参数默认与逐角色覆盖、provenance、`agyflow/effective-config/v1` 规范化指纹；Registry `provider`、内嵌约束集版本/指纹/默认值、Agent 能力表与 ROUTING baseline 由支撑改动提供 | 命令层仍未接线（`config validate` 仍只到 `STRUCTURE`）；`effective` 不作为派发依据 |
-| 4A-3（当前） | 4A-3.2 实现子集在 `src::tests` 与 `tests/cli.rs` 全绿；§12.1 第三列逐行可追溯，`DESIGNED` 行清楚标为待实现 | 把 §12.1 的计划测试名当作已存在的覆盖证据；任一负例仅断言「非零退出」 |
+| 4A-3.2（四轮复审，第四轮修复待复核） | `src/effective.rs`：Schema §7.2 授权谓词、E1–E5、回退伪槽位与顺序、能力下限、参数默认与逐角色覆盖、provenance、`agyflow/effective-config/v1` 规范化指纹；Registry `provider`、内嵌约束集版本/指纹/默认值、Agent 能力表与 ROUTING baseline 由支撑改动提供 | 命令层仍未接线（`config validate` 仍只到 `STRUCTURE`）；`effective` 不作为派发依据 |
+| 4A-3（当前） | 4A-3.2 实现子集在 `src::tests` 与 `tests/cli.rs` 全绿；§12.1 的 `IMPLEMENTED` 行均有实际测试且断言该规则，`DESIGNED`/待实现行明确标注；`LIM-04/05` 注明由全局上界覆盖，`CFG-11` 注明码待 4A-3.3 | 把 §12.1 的计划测试名当作已存在的覆盖证据；任一负例仅断言「非零退出」 |
 | 4A-4 | 授权记录与策略/Profile 指纹双向绑定 | 无授权的 Profile 进入 `AUTHORIZED` |
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现（两轮 `ACCEPT_WITH_LIMITATIONS` + 一轮 `AMEND_REQUIRED` → 第三轮修复 `964fafa`/`3552534`，复核确认中），但命令层、授权记录、跨语言向量与部分覆盖项仍待落地；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定（`964fafa`/`3552534`，复核确认中），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
+当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现（两轮 `ACCEPT_WITH_LIMITATIONS` + 两轮 `AMEND_REQUIRED` → 第四轮修复 `b8b0387`/`3552725`，复核确认中），但命令层、授权记录、跨语言向量与部分覆盖项仍待落地；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定（`b8b0387`/`3552725`，复核确认中），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
 
 ## 15. 复审修订记录
 
 | 轮次 | 结论 | 处置 |
 |---|---|---|
+| 4A-3.2 第四轮（`964fafa`） | `AMEND_REQUIRED`（1 个 P2：`Policy` 决策字段仍为 `pub`，failed → PASS 改写可授权；6 处 §12.1 映射无专属断言） | 决策字段改为私有、`inspect` 成为唯一生产构造器；补齐 E1/EFFORT-06 与引用修正；CLI 信封改为 `effective` = `E`、自指字段留在信封层（`b8b0387`/`3552725`） |
 | 第一轮（4A 文档） | `AMEND_REQUIRED`（6 个 P1） | 补齐错误码词表、统一指纹与分帧、冻结授权谓词、改 dirfd 路径原语、拆分 effort 语义、记录 revision 绑定 |
 | 第二轮（`edd9404`） | `AMEND_REQUIRED`（0 个 P1；2 个 FAIL-P2 + 4 个 finding-P2） | 谓词 (c) 覆盖 R0/R7/R8 强制 effort；M8 补 `timeout_s` 上限；`E` 排除 `fingerprint_input` 自指；Runtime reason code 与 AgyFlow blocker 分层命名；通配码枚举；全局配置补 dirfd 规则 |
 | 第三轮（`b73120c`） | `AMEND_REQUIRED`（0 个 P1；5 个 P2） | 等价断言收窄到授权字段；冻结码优先级（专用码不得被 `POLICY_CONSTRAINT_CONFLICT` 覆盖）；reason code 改名 `WORKTREE_CONFIG_MISMATCH`；全局配置负例改为「补齐前 `BLOCKED`、不得删除」并补追溯；§7.3 补自指字段 |

@@ -55,6 +55,8 @@
 | qfree / vnode1 | 3552467 | `9f60d3c...`，Slurm FAILED / 101:0；单测失败（fallback 标识符用例误改主模型 `model_id` 前缀；Scientist effort 用例受同一模型的 Reviewer 回退影响，78/80），未发布产物 |
 | qfree / vnode1 | 3552513 | `026960b...`，Slurm FAILED / 101:0；单测失败（标识符替换仍未限定行尾，79/80），未发布产物 |
 | qfree / vnode1 | 3552534 | `964fafa041122c34c500e7d1674f22cdc31907f7`，Slurm COMPLETED / 0:0；格式、Clippy、80 单元 + 26 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `8110bdb2…75f5`，manifest `4d9242ba…24ed` |
+| qfree / vnode1 | 3552721 | `ecb67fd87d535180f1c64d9e98177df73c117a3d`，Slurm FAILED / 101:0；编译失败（`gate` 仍直接读已私有的 `Policy::roles`），未运行测试、未发布产物 |
+| qfree / vnode1 | 3552725 | `b8b0387bf68ac4f21a27a087876aa9ed591e6a5c`，Slurm COMPLETED / 0:0；格式、Clippy、82 单元 + 26 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `7156f425…8a5b`，manifest `da0239c2…87a0` |
 
 作业 `3551742` 验证 4A-3 增量 3.1（Profile 文档解析与规范化指纹）：`src/profile.rs` 严格 TOML 文档解析、关闭字段集、64 KiB 上限、`$XDG_CONFIG_HOME/agyflow/profiles` 的逐分量 `NOFOLLOW` 读取、违规路径脱敏、Schema §7.1 规范化 JSON 与 `agyflow/profile/v1` 域分离指纹。`agyflow config validate --profile <name>` 仅报告结构阶段（`stage = "STRUCTURE"`、`authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`、`pending = RESOLVE/AUTHORIZE/BIND`），有效来源返回 0；未知、缺失、穿越、符号链接、超限与编码来源均失败关闭（退出码 2）。单元测试由 41 增至 54，CLI 由 18 增至 21。发布二进制 SHA-256 为 `0209b8f23c3fdc3b1598ca4e23502d1094138d37a0cbbfaee24c9eceaf444d44`，`MANIFEST.json` SHA-256 为 `c656e9302124d7548730de55a693f0974e2c278268069e127c68995099aa1dcd`，日志为 `target/slurm-3551742.log`。三个失败作业（Clippy 3 处、TOML 值/文档解析混淆、缺失 Profile 被误报为路径缺陷）如实保留；`3551717`、`3551722` 与 `3551732` 均未产生可用产物，退出码均为 `101:0`。
 
@@ -69,6 +71,8 @@
 
 作业 `3552534` 验证第三轮复审（`AMEND_REQUIRED`）的修复 revision `964fafa`：`Policy` 增加仅由 `inspect` 设置的私有零尺寸标记，`PolicyRef::new` 要求该标记，外部模块无法再用字面量伪造已验证策略（测试夹具移入 `policy` 的 `#[cfg(test)]` 构造器）；Registry Provider 字符串采用与模型键相同的闭合文法，`[REDACTED_PROVIDER]` 不可能与真实值冲突；`PolicyRef::new` 拒绝首尾空白的版本。覆盖补齐：回退候选必须 `fallback_eligible`、回退键经过与主绑定相同的标识符检查、Architect/Reviewer/Scientist 强制 effort、`DECLARED` 能力不满足下限、原始 `model_id` 被拒、回退模型脱敏、空 baseline 不可能授权；§12.1 第三列由实际存在的测试重新生成，CLI 信封说明 `fingerprint`/`fingerprint_input` 与规范化 `E` 的关系。Rust 80 单元 + 26 CLI + 3 exit-code，Python 34 项；发布二进制 SHA-256 `8110bdb23e5e931027351c216a8e941a90e4e6d0111858f298ab3aa1475775f5`，`MANIFEST.json` SHA-256 `4d9242ba793607b35e7cb6d1b2ded4c7960ea32a9738be78a0eaec47749624ed`，日志 `target/slurm-3552534.log`。三个中间失败作业（未使用导入、夹具前缀与共用模型、行尾限定）如实保留且未产生产物。命令层仍未接线，`config validate` 仍只到 `STRUCTURE`。
 
+
+作业 `3552725` 验证第四轮复审（`AMEND_REQUIRED`）的修复 revision `b8b0387`：`Policy` 的 `version`/`fingerprint`/`validation` 等决策字段改为私有，`inspect` 成为唯一生产构造器，同 crate 模块既不能构造字面量也不能把失败结果改写成 PASS，`PolicyRef::new` 只读取受保护的值（`runtime` 不参与授权证明，保持 crate 可见）；测试构造器移入 `#[cfg(test)]`；Registry 拒绝把 `EFFORT_UNVERIFIED` 作为已声明支持的 effort，新增「强制 effort 不受支持时只触发 E1」与 `PolicyRef` 各拒绝分支（失败 `validation`、缺版本、空/带空白版本、缺指纹、大写/短/空指纹）的测试；§12.1 的 EFFORT-05/06/09、CAP-04、MODEL-05、LIM-04/05、CFG-11 映射按实际测试修正并注明全局上界/码可见性限制；CLI 信封改为 `effective` 即规范化 `E`，`fingerprint`/`fingerprint_input`/`provenance` 留在信封层，与 Architecture、Schema 与 resolver 一致。Rust 82 单元 + 26 CLI + 3 exit-code，Python 34 项；发布二进制 SHA-256 `7156f425e22546c1c5338249430b756243abd8a8d618dcd2c4aea31cdef18a5b`，`MANIFEST.json` SHA-256 `da0239c2fa7c9b8ab0e45daadf319ef9d882ca77745fc84a2b7a9054428487a0`，日志 `target/slurm-3552725.log`。中间失败作业 `3552721`（`gate` 仍直接读私有 `roles`）如实保留且未产生产物。命令层仍未接线，`config validate` 仍只到 `STRUCTURE`。
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 

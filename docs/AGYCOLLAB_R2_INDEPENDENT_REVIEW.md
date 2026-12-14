@@ -842,3 +842,23 @@ P3：`[REDACTED_PROVIDER]` 无文法保证；CLI 信封示例把 `fingerprint` �
 | 结论 | 待复核（再次触及授权入口与 Registry 解析） |
 
 处置：`Policy` 增加仅由 `inspect` 设置的私有标记，`PolicyRef::new` 要求该标记，测试夹具移入 `policy` 的 `#[cfg(test)]` 构造器；Provider 采用闭合文法；`PolicyRef` 拒绝首尾空白版本；补齐回退 eligible、回退标识符、Architect/Reviewer/Scientist 强制 effort、`DECLARED` 能力、原始 `model_id`、回退脱敏与空 baseline 测试；§12.1 第三列重新生成；CLI 信封说明补齐；ROADMAP 与术语表更新。失败作业 `3552459`（未使用导入）、`3552467`（夹具前缀/共用模型）、`3552513`（行尾限定）如实保留。
+
+## 4A-3.2 第四轮复审（2026-12-14，`964fafa`/`b25a7db`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `964fafa`（代码）+ `b25a7db`（文档），Slurm job `3552534` |
+| 结论 | **`AMEND_REQUIRED`**（1 个 P2 + 2 个 P3 + 6 处覆盖映射残留） |
+
+关闭：`Policy` 字面量/`Default`/反序列化构造路径、`PolicyRef` 各拒绝分支、Registry Provider 文法、矩阵计划/实际双列的主映射。
+P2：`Policy` 的 `version`/`fingerprint`/`validation` 仍是 `pub`，同 crate 模块可先 `inspect` 一个失败策略再改写为 `PASS`，`PolicyRef::new` 仍会接受；`was_inspected` 对任何可取到的值恒真。
+P3：CLI 信封仍把 `fingerprint`/`fingerprint_input` 嵌在 `effective` 内，与 Architecture/resolver 不一致；矩阵术语表仍写 `a7d49dd`；EFFORT-05/06/09、CAP-04、MODEL-05、LIM-04/05、CFG-11 的映射未断言对应规则。
+
+## 4A-3.2 第四轮复审修复（2026-12-14，`b8b0387`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `b8b0387`（`ecb67fd` + `b8b0387`），Slurm job `3552725` |
+| 结论 | 待复核（授权入口字段可见性变更） |
+
+处置：`Policy` 决策字段改为私有并只读访问，`inspect` 为唯一生产构造器，测试构造器移入 `#[cfg(test)]`；Registry 拒绝 `EFFORT_UNVERIFIED` 的已声明支持；新增 E1 与 `PolicyRef` 拒绝分支测试；§12.1 的六处映射改写并注明全局上界/码可见性；CLI 信封改为 `effective` = `E`，自指字段与 `provenance` 留信封层。失败作业 `3552721`（`gate` 直接读私有 `roles`）如实保留。

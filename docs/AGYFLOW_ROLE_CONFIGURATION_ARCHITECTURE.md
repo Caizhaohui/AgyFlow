@@ -121,7 +121,7 @@ provenance     = { <field-path>: { winner, shadowed[] } }
 fingerprint    = <64 hex>
 ```
 
-`provenance`、`fingerprint` 与 `fingerprint_input` 是信封字段，与 `effective` 平级；`provenance` 不进入 `E`，`fingerprint`/`fingerprint_input` 自指。`RoleBinding` 包含 `agent`、`provider`、`model`（Registry key）、`effort`、`timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency`、`required_capabilities`、`fallbacks[]`、`binding_source`。
+`provenance`、`fingerprint` 与 `fingerprint_input` 是信封字段，与 `effective` 平级；`provenance` 不进入 `E`，`fingerprint`/`fingerprint_input` 自指。CLI 输出的 `effective` 就是 `E` 本身，自指字段一律留在信封层。`RoleBinding` 包含 `agent`、`provider`、`model`（Registry key）、`effort`、`timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency`、`required_capabilities`、`fallbacks[]`、`binding_source`。
 
 指纹算法（冻结，与 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹) 逐字一致）：
 

@@ -490,7 +490,7 @@ AUTHORIZED(profile) ⇔
 
 `E` 与 `P` 相反：**物化**缺省值与继承值（`defaults` 与每角色四个参数一律为整数；未声明的 `effort` 为 `null`）。第三方可直接使用输出的 `fingerprint_input` 复算指纹，无需重走解析；若自行构造，必须同时知道本字段表与 Schema §3.3 的参数默认值。
 
-`effective.fingerprint_input` 可选输出规范化字符串 `E`。它**不参与** `E` 自身，也不参与 `fingerprint`；消费方以 `domain || u64be(len(E)) || E` 重算指纹。
+信封字段 `fingerprint_input`（与 `effective` 平级，不进入 `E`）可选输出规范化字符串 `E`。它**不参与** `E` 自身，也不参与 `fingerprint`；消费方以 `domain || u64be(len(E)) || E` 重算指纹。
 
 ## 8. 错误码
 

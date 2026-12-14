@@ -118,10 +118,11 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
   "policy": {"version": "4.2", "fingerprint": "…64…", "source": "AUTHORITATIVE"},
   "constraints": {"version": "1", "fingerprint": "…64…"},
   "effective": {
-    "fingerprint": "…64…",
-    "origin": "FILE",
-    "fingerprint_input": "<canonical JSON string == E>",
-    "defaults": {"timeout_s": 1800, "max_attempts": 4, "max_repair_rounds": 3, "concurrency": 1},
+    "schema": "agyflow.effective-config",
+    "version": 1,
+    "profile": {"name": "scientific-hpc", "fingerprint": "…64…"},
+    "policy": {"version": "4.2", "fingerprint": "…64…"},
+    "constraints": {"version": "1", "fingerprint": "…64…"},
     "roles": {
       "R3_PRIMARY_DEVELOPER": {
         "agent": "opencode",
@@ -136,8 +137,13 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
         "binding_source": "PROFILE",
         "fallbacks": []
       }
-    }
+    },
+    "defaults": {"timeout_s": 1800, "max_attempts": 4, "max_repair_rounds": 3, "concurrency": 1},
+    "authorization": "NOT_AUTHORIZED",
+    "origin": "FILE"
   },
+  "fingerprint": "…64…",
+  "fingerprint_input": "<canonical JSON string == E>",
   "sources": [
     {"kind": "GLOBAL", "path": "/home/u/.config/agyflow/config.toml", "sha256": "…"},
     {"kind": "PROFILE", "id": "scientific-hpc", "path": "/abs/…", "sha256": "…"},
@@ -159,9 +165,9 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - `effort` 在未声明且模型不暴露控制时为 `null`（JSON），不得伪造成 `"EFFORT_UNVERIFIED"` 模型值。
 - `violations` 顺序稳定：按流水线阶段、再按角色槽位名、再按字段名排序。
 - `sources` 只含实际读取的文件；不存在的来源省略。`sources[].sha256` 是**原始文件字节**摘要，用于复现读取内容。
-- `profile.fingerprint` 与 `effective.fingerprint` 按 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹) 的规范化公式计算，**不是**原始字节摘要。
-- `effective.fingerprint_input` 输出规范化字符串 `E`；消费方可用域前缀 + 长度前缀 + `E` 独立重算 `effective.fingerprint`，无需猜测字段集。
-- `effective` 是 CLI 信封对象：它把规范化 `E` 的成员与 `fingerprint`、`fingerprint_input` 放在一起。`E` 自身不含这两个自指字段；`provenance` 位于 `effective` 之外。Rust resolver 的 `EffectiveConfig` 以 `effective` / `provenance` / `fingerprint` 三个同级字段表达同一结构，4A-3.3 的序列化器按本节键名输出。
+- `profile.fingerprint` 与信封 `fingerprint` 按 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹) 的规范化公式计算，**不是**原始字节摘要。
+- 信封 `fingerprint_input` 输出规范化字符串 `E`；消费方可用域前缀 + 长度前缀 + `E` 独立重算信封 `fingerprint`，无需猜测字段集。
+- `effective` 就是规范化 `E` 本身，不含 `fingerprint`/`fingerprint_input`/`provenance` 这三个自指或信封字段；它们与 `sources`、`violations` 同在 `effective` 之外，与 `effective` 平级。Rust resolver 的 `EffectiveConfig` 使用同一布局（`effective`、`provenance`、`fingerprint`、`fingerprint_input` 等为同级字段），4A-3.3 的序列化器按本节键名输出，不再把自指字段嵌进 `effective`。
 - `effective.roles[]` 必须包含全部 `RoleBinding` 字段（含 `max_attempts`、`max_repair_rounds`、`concurrency`、`binding_source`）；缺字段视为契约缺陷。
 - 不回显原始未知键；错误信息只带 `父路径.[REDACTED_FIELD]`（见 [Schema §6.2](AGYFLOW_PROFILE_SCHEMA_SPEC.md#62-未知字段的路径归一化)）。
 - `STRUCTURE` 阶段（4A-3.1）输出是本信封的**子集**，只含 `schema`、`version`、`command`、`state`、`stage`、`dry_run`、`profile`、`sources`、`validation`、`authorization`、`binding`、`pending`、`violations`。`policy`、`constraints`、`effective`、`provenance`、`next` 尚不输出；`sources[]` 目前只有 `{kind,path,sha256}`（无 `id`）；`violations[]` 目前是 `{code,path}`，顺序为解析器的固定字段顺序，而非上文的「阶段 → 槽位 → 字段」。这些差异随 4A-3.2/4A-3.3 收敛，调用方不得把缺键解释为通过。
@@ -203,7 +209,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 ### 8.6 `config validate`
 
-执行完整流水线，输出 `validation`、`authorization`、`violations`、`effective.fingerprint`。退出码 0/2。
+执行完整流水线，输出 `validation`、`authorization`、`violations`、信封 `fingerprint`。退出码 0/2。
 
 4A-3.1 中间态：resolver 落地前，命令只执行「文件读取 + 编码/BOM 检查 + TOML 结构校验 + 规范化指纹」，输出 `stage = "STRUCTURE"`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`，并固定 `authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`。该中间态不得被当作授权或派发依据；`effective`、`policy`/`constraints` 回显、`provenance`、完整 `violations` 形状与完整流水线随 4A-3.2/4A-3.3 落地。`--role-model`/`--role-effort`/`--dry-run` 覆盖选项同样随 4A-3.3 接线；当前 `dry_run` 字段恒为 `true`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
 
@@ -241,7 +247,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 
 ## 9. 审计与脱敏
 
-- 所有新命令输出 `sources[].sha256`（原始字节）与 `effective.fingerprint_input`（规范化输入），使生效配置可复现。
+- 所有新命令输出 `sources[].sha256`（原始字节）与信封 `fingerprint_input`（规范化输入），使生效配置可复现。
 - 不输出文件内容、不输出凭据、不输出 Registry 之外的模型字符串。
 - 未知角色或非法 Routing 继续不回显原始键（沿用现有策略）。
 - 路径可以输出（运维需要），但不得输出 `HOME` 之外的运行时环境变量。配置解析只接受 `HOME` 与 `XDG_CONFIG_HOME` 两个环境输入；其余变量不参与解析，也不出现在输出中。
