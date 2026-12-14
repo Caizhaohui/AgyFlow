@@ -57,6 +57,17 @@
 | qfree / vnode1 | 3552534 | `964fafa041122c34c500e7d1674f22cdc31907f7`，Slurm COMPLETED / 0:0；格式、Clippy、80 单元 + 26 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `8110bdb2…75f5`，manifest `4d9242ba…24ed` |
 | qfree / vnode1 | 3552721 | `ecb67fd87d535180f1c64d9e98177df73c117a3d`，Slurm FAILED / 101:0；编译失败（`gate` 仍直接读已私有的 `Policy::roles`），未运行测试、未发布产物 |
 | qfree / vnode1 | 3552725 | `b8b0387bf68ac4f21a27a087876aa9ed591e6a5c`，Slurm COMPLETED / 0:0；格式、Clippy、82 单元 + 26 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `7156f425…8a5b`，manifest `da0239c2…87a0` |
+| qfree / vnode1 | 3552881 | `505b9b2`，Slurm COMPLETED / 0:0；命令层实现之前，验证 4A-3.2 后的文档提交；binary `ea80824f…310e`，manifest `ea99c3d2…b1a8`。对 `fd359b8` 不可用 |
+| qfree / vnode1 | 3552943 | `e9934a6`，Slurm FAILED / 101:0；编译失败（`RoleEntry.required_effort` 借用 `constraints`，E0597），未运行测试、未发布产物；已由 `09f0af3` 修复 |
+| qfree / vnode1 | 3552950 | `09f0af3`，Slurm FAILED / 101:0；Clippy 拒绝 `match_like_matches_macro` 与显式解引用，未运行测试、未发布产物；已由 `6a1c2f6` 修复 |
+| qfree / vnode1 | 3552956 | `6a1c2f6`，Slurm FAILED / 101:0；编译失败（`AUTHORIZED_SLOTS.contains` 需要 `&&str`），未运行测试、未发布产物；已由 `2709526` 修复 |
+| qfree / vnode1 | 3552963 | `2709526cec5121d04b0a2a2de790302505707c36`，Slurm COMPLETED / 0:0；82 单元 + 30 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `e17e5412…5e75`，manifest `f523f1cc…251d` |
+| qfree / vnode1 | 3552986 | `fd359b8ece8e8268eda6fe89c2564e38dcd7d387`，Slurm COMPLETED / 0:0；82 单元 + 30 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `5a1f5e4b…5502`，manifest `d55836f9…8b1e` |
+| qfree / vnode1 | 3553212 | `5b6d775`，Slurm FAILED / 101:0；`profiles list` 的 `constraints` 绑定未使用，未运行测试、未发布产物；已由 `856706c` 修复 |
+| qfree / vnode1 | 3553225 | `856706c`，Slurm FAILED / 101:0；CLI 29/30（explain 的 `unauthorized` fixture 未同步 `name`），未发布产物；已由 `c389e9c` 修复 |
+| qfree / vnode1 | 3553254 | `c389e9c49cde7719b25a291b4c0b3cac3d13afb1`，Slurm COMPLETED / 0:0；82 单元 + 30 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `a79ae2be…1419`，manifest `c0d53896…10a4` |
+| qfree / vnode1 | 3553329 | `88bcafb`，Slurm FAILED / 101:0；CLI 29/30（数组叶子测试选了未声明 capabilities 的槽位），未发布产物；已由 `5984036` 修复 |
+| qfree / vnode1 | 3553349 | `598403620a816ca14c1e883ae5a39a6acdf4cb0e`，Slurm COMPLETED / 0:0；82 单元 + 30 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `3df60c04…5bc2`，manifest `91e1f461…034a` |
 
 作业 `3551742` 验证 4A-3 增量 3.1（Profile 文档解析与规范化指纹）：`src/profile.rs` 严格 TOML 文档解析、关闭字段集、64 KiB 上限、`$XDG_CONFIG_HOME/agyflow/profiles` 的逐分量 `NOFOLLOW` 读取、违规路径脱敏、Schema §7.1 规范化 JSON 与 `agyflow/profile/v1` 域分离指纹。`agyflow config validate --profile <name>` 仅报告结构阶段（`stage = "STRUCTURE"`、`authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`、`pending = RESOLVE/AUTHORIZE/BIND`），有效来源返回 0；未知、缺失、穿越、符号链接、超限与编码来源均失败关闭（退出码 2）。单元测试由 41 增至 54，CLI 由 18 增至 21。发布二进制 SHA-256 为 `0209b8f23c3fdc3b1598ca4e23502d1094138d37a0cbbfaee24c9eceaf444d44`，`MANIFEST.json` SHA-256 为 `c656e9302124d7548730de55a693f0974e2c278268069e127c68995099aa1dcd`，日志为 `target/slurm-3551742.log`。三个失败作业（Clippy 3 处、TOML 值/文档解析混淆、缺失 Profile 被误报为路径缺陷）如实保留；`3551717`、`3551722` 与 `3551732` 均未产生可用产物，退出码均为 `101:0`。
 

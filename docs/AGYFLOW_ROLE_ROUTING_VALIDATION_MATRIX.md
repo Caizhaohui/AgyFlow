@@ -147,14 +147,14 @@
 | CFG-CLI-01 | 授权命令拒绝模型覆盖 | `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | A | DESIGNED |
 | CFG-CLI-02 | 授权命令拒绝 effort 覆盖 | `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | A | DESIGNED |
 | CFG-CLI-03 | 授权命令只接受与解析一致的 `--profile` | `PROFILE_OVERRIDE_NOT_ALLOWED` | A | DESIGNED |
-| CFG-CLI-04 | 无解析结果时 `--profile` 失败 | `PROFILE_NOT_RESOLVED` | A | IMPLEMENTED（4A-3.3，待复审） |
+| CFG-CLI-04 | 无解析结果时 `--profile` 失败 | `PROFILE_NOT_RESOLVED` | A | IMPLEMENTED（4A-3.3，已复审） |
 | CFG-CLI-05 | 诊断命令覆盖必须带 `--dry-run` | `DRY_RUN_REQUIRED_FOR_OVERRIDE` | A | DESIGNED |
 | CFG-CLI-06 | 覆盖语法非法 | `OVERRIDE_SYNTAX_INVALID` | A | DESIGNED |
 | CFG-CLI-07 | 覆盖不得指定 Agent/Provider/原始模型 | `OVERRIDE_FIELD_NOT_ALLOWED` | A | DESIGNED |
-| CFG-CLI-08 | 诊断命令 PASS 不等于可派发（`binding = NOT_BOUND`） | — | A | IMPLEMENTED（4A-3.3，待复审） |
+| CFG-CLI-08 | 诊断命令 PASS 不等于可派发（`binding = NOT_BOUND`） | — | A | IMPLEMENTED（4A-3.3，已复审） |
 | CFG-CLI-09 | 现有命令与 JSON 键不回归 | — | A | IMPLEMENTED（回归测试） |
 | CFG-CLI-10 | 覆盖结果带 `origin=CLI_OVERRIDE`，指纹必不同于等值文件 | — | A | DESIGNED |
-| CFG-CLI-11 | `config explain` 未知字段路径 | `CONFIG_FIELD_UNKNOWN` | A | IMPLEMENTED（4A-3.3，待复审） |
+| CFG-CLI-11 | `config explain` 未知字段路径 | `CONFIG_FIELD_UNKNOWN` | A | IMPLEMENTED（4A-3.3，已复审） |
 
 ## 11. Runtime 绑定
 
@@ -306,12 +306,13 @@
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现并关闭（五轮独立复审，最终 `ACCEPT_WITH_LIMITATIONS`，0 个 P2；`b8b0387`/`3552725`）；4A-3.3 已把命令层接到 resolver 并完成两轮独立复审（`ACCEPT_WITH_LIMITATIONS`，0 个 P1；最终 `5984036`/Slurm `3553349`：82 单元 / 30 CLI / 3 退出码 / 34 Python），但授权记录、跨语言向量、覆盖选项与部分覆盖项仍待落地；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定并关闭（`b8b0387`/`3552725`），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
+当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现并关闭（五轮独立复审，最终 `ACCEPT_WITH_LIMITATIONS`，0 个 P2；`b8b0387`/`3552725`）；4A-3.3 已把命令层接到 resolver 并完成三轮独立复审（`ACCEPT_WITH_LIMITATIONS`，0 个 P1/P2；最终 `5984036`/Slurm `3553349`：82 单元 / 30 CLI / 3 退出码 / 34 Python），但授权记录、跨语言向量、覆盖选项与部分覆盖项仍待落地；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定并关闭（`b8b0387`/`3552725`），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
 
 ## 15. 复审修订记录
 
 | 轮次 | 结论 | 处置 |
 |---|---|---|
+| 4A-3.3 第三轮（`5984036`/`fc53efb`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1/P2） | 第二轮 1 个 P2 + 7 个 P3 关闭；8 项文档/覆盖 P3 记录在案，其中 5 项（矩阵状态、台账索引、路径枚举、`pending`/list 文档、示例笔误）已修，余 3 项随覆盖选项增量 |
 | 4A-3.3 第二轮（`c389e9c`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1；1 个新 P2） | 首轮 2 个 P2 与 9 个 P3 关闭；新 P2：只接受标量使 `required_capabilities`/`fallbacks` 不可解释（`5984036`/`3553349` 改为只拒绝对象） |
 | 4A-3.3 首轮（`fd359b8`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1；2 个 P2 + 11 个 P3） | P2：explain 对未授权 Profile 退出 0；`models list --role` 丢弃 `MODEL_ID_UNSAFE`。修复 `c389e9c`/`3553254` |
 | 4A-3.2 第五轮（`b8b0387`） | `ACCEPT_WITH_LIMITATIONS`（**4A-3.2 关闭**；0 个 P1/P2） | 6 个 P3 随 4A-3.3：`DEVELOPMENT_STATE` 轮次摘要、CFG-FB-01/ EFFORT-06/ CAP-04 引用强度、信封顶层摘要说明、`runtime` 不属 `inspect` 证明的注释 |
