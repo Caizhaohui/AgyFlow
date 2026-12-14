@@ -596,10 +596,35 @@ Both eighth-pass fixes work for the reported cases. The staging change introduce
 
 | 项 | 内容 | 状态 |
 |---|---|---|
-| P2-1 | 把 host triple / `Cargo.lock` 守卫上移到产物发布之前；摘要行只在 manifest 成功发布后打印 | 待修复 |
-| P2-2 | 在 binding 契约中写明 canonical 要求；为 binding root 失败提供可区分原因码 | 待修复 |
-| P3-1 | audited revision 交叉比较前先做格式校验 | 待修复 |
-| P3-3 | 限制 `issues` 条数与单条长度 | 待修复 |
-| P3-6 | 把 `CONFORMANT ⇒ issues 为空` 加入机器可读 `guarantees` | 待修复 |
-| P3-9 | 修正 `VALIDATION_EVIDENCE` 对 job `3520333` 增量的归因 | 待修复 |
-| P3-11 | `R2_POLICY_ENFORCEMENT.md` 表头状态改为 `HARDENED_CONTRACT_ONLY` | 待修复 |
+| P2-1 | 把 host triple / `Cargo.lock` 守卫上移到产物发布之前；摘要行只在 manifest 成功发布后打印 | 已在 `f4189a6` 修复，job `3550483` PASS |
+| P2-2 | 在 binding 契约中写明 canonical 要求；为 binding root 失败提供可区分原因码 | 已在 `f4189a6` 修复，文档同步于 `R2_RUNTIME_INTERFACE_CONTRACT.md` §8 与 `V4.2_POLICY_ALIGNMENT.md` §2.4 |
+| P3-1 | audited revision 交叉比较前先做格式校验 | 已在 `f4189a6` 修复 |
+| P3-3 | 限制 `issues` 条数与单条长度 | 已在 `f4189a6` 修复，新增单元测试 |
+| P3-6 | 把 `CONFORMANT ⇒ issues 为空` 加入机器可读 `guarantees` | 已在 `f4189a6` 修复 |
+| P3-9 | 修正 `VALIDATION_EVIDENCE` 对 job `3520333` 增量的归因 | 已修正 |
+| P3-11 | `R2_POLICY_ENFORCEMENT.md` 表头状态改为 `HARDENED_CONTRACT_ONLY` | 已修正 |
+
+## 4A 设计文档复审（2026-12-10）
+
+| 项目 | 值 |
+|---|---|
+| 审查对象 | 五份 R2-C 设计文档 + 路线图/状态/决策日志增量 |
+| 审查代码基线 | `f4189a6`（仅对照，不评审代码） |
+| 结论 | `AMEND_REQUIRED`（6 个 P1，无重新设计必要） |
+| P1-1 | 错误码词表未冻结；10 个 AgyFlow 码与 3 个 Runtime 码缺定义 |
+| P1-2 | 冻结文档被未复审改动，冻结 revision 与工作树不一致 |
+| P1-3 | 指纹分帧三处矛盾；`profile_fingerprint` 用原始字节与「键序/描述无关」向量冲突 |
+| P1-4 | 授权判定谓词未定义，可能只比较模型即放行 |
+| P1-5 | 路径安全引用 `read_text` 的 `O_NOFOLLOW`，保护不到 `.agyflow` 中间分量 |
+| P1-6 | 4A-1 的「无代码改动 + 复审绑定」在当前 HEAD 不成立（现已由 job `3550483` 绑定 `f4189a6`） |
+
+处置（本修订）：
+
+- 错误码统一到 `AGYFLOW_PROFILE_SCHEMA_SPEC.md` §8，Runtime 码单列 §8.2 并同步契约 §7.1。
+- 指纹统一为「域前缀 + u64be 长度 + 规范化载荷」；`profile_fingerprint` 改为规范化内容哈希；原始字节只出现在 `sources[].sha256`。
+- 冻结 `AUTHORIZED` 谓词（模型、回退序列、effort、agent 四项逐槽位相等），并声明执行参数不参与授权。
+- 路径读取改为 dirfd 逐分量 `openat + O_NOFOLLOW`，新增 `.agyflow` 符号链接负例。
+- effort 拆成模型 `default_effort` 与 Agent `effort_control`；`agy` 降为 `DECLARED`。
+- 记录 `f4189a6` + job `3550483` 的验证绑定，替换过期的 `e799419` 叙述。
+
+该修订尚未复审。在修订通过只读复审前，4A-1 不得标记为 PASS，也不得进入 4A-2。

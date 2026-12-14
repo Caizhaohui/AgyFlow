@@ -26,6 +26,7 @@
 | qfree / vnode1 | 3518581 | 干净 revision `1de17b26377b0baed2f40d39a78b7e54031395c4`；本地日志记录 pinned source integrity、31 项 Rust 与 30 项 Python 测试、release 与隔离 smoke PASS；binary SHA-256 `212531bf44cb4af052b2851e08a03eea7b674321a24fb2fcc766b42385584301`。该证据不代表独立审查或生产授权 |
 | qfree / vnode1 | 3520271 | 干净 revision `13cb5db1a8293ffca02c32af66d91f53ef86bfaf`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 3 exit-code、34 项 Python、release、authoritative gate smoke、artifact manifest 与隔离 smoke 全部 PASS |
 | qfree / vnode1 | 3520333 | 干净 revision `e799419488f67a3c31714e6b68ab7383cb874f59`，Slurm COMPLETED / 0:0；格式、Clippy、11 单元 + 18 CLI + 3 exit-code、34 项 Python、release、authoritative gate smoke、artifact manifest 与隔离 smoke 全部 PASS |
+| qfree / vnode1 | 3550483 | `f4189a696a54c2123dfb2d41f05b1f86acb5ad94`，Slurm COMPLETED / 0:0；格式、Clippy、13 单元 + 18 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `fd2281f8…ecf5d`，manifest `4ff91cb9…9d4d` |
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 
@@ -46,6 +47,8 @@
 作业 `3520271` 验证硬化学法 revision `13cb5db1a8293ffca02c32af66d91f53ef86bfaf`。Rust 测试为 11 unit、18 `cli.rs` 与 3 exit-code；Python 为 34 项。隔离 smoke 先确认授权命令拒绝 `--policy-dir`，再用 fixture 权威目录确认 gate 因六类 Runtime/契约阻断保持 `DENY`。发布二进制为 `.agyflow-verified-artifacts/agyflow-verified-12e0c173525e4ed897ca3453eef68c64/release/agyflow`，SHA-256 为 `fa13402fe450bc73e8ad2aa158351745533e6ea2fdba87c965faa4f00e311cb0`。同目录 `MANIFEST.json` 的 SHA-256 为 `c0d6c60ec8d904de8fbaa98055fe7a196c610e551cb6ac7f60ec5ae17ad2449e`，绑定 source revision、verifier hash、job ID、host triple、Python interpreter、Cargo.lock hash 和全部完成阶段。日志位于 `target/slurm-3520271.log`。
 
 作业 `3520333` 验证独立复审修复 revision `e799419488f67a3c31714e6b68ab7383cb874f59`。测试规模与作业 `3520271` 相同；本轮增量只新增对 conformance `issues` 与 `audited_code_revision` 的阻断，root 与 release revision 一致性沿用 `13cb5db` 已有检查。发布二进制为 `.agyflow-verified-artifacts/agyflow-verified-a2256c8f5a9f4dd3a171d39519cb7216/release/agyflow`，SHA-256 为 `df7533b6cb451d3a64c2d6e51602a2ad8258184e0de1122a0dd55094c7b78b8f`；`MANIFEST.json` SHA-256 为 `564164a0ef0af9c3c931aa07aa78f72a62fcbe82e6922346bd79dc6dfbbdb9ce`。日志位于 `target/slurm-3520333.log`。
+
+作业 `3550483` 验证第二轮复审遗留项的修复 revision `f4189a696a54c2123dfb2d41f05b1f86acb5ad94`：manifest 守卫前移到产物发布之前、binding root 失败原因可区分、conformance `issues` 条数与长度受限、audited revision 先做格式校验再交叉比对、机器可读契约新增 `CONFORMANT ⇒ issues 为空`。Rust 测试为 13 unit、18 `cli.rs` 与 3 exit-code；Python 为 34 项。发布二进制为 `.agyflow-verified-artifacts/agyflow-verified-2db91c3163d74d519c26998d25198d36/release/agyflow`，SHA-256 为 `fd2281f80486958eff635a55a11268f509119a1a4263e0baba776646e88ecf5d`；`MANIFEST.json` SHA-256 为 `4ff91cb9bb263cd07eb213a2cc68ea622c3ebcf2102faaf8a404479126bd9d4d`。日志位于 `target/slurm-3550483.log`。该作业不覆盖真实 Runtime、lease/session 或 conformance 实现。
 
 自硬化学法起，后续通过完整验证的 artifact 会原子发布 `MANIFEST.json`，记录 source revision、verifier hash、job ID、host triple、Python interpreter、Cargo.lock hash、binary hash 和完成的阶段。此前 artifact 没有 manifest，其 provenance 只能由日志与外部记录重建。
 

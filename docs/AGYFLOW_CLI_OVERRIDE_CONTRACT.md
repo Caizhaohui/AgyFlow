@@ -41,7 +41,9 @@
 - 拒绝 `--role-model`、`--role-effort`：`OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION`，退出码 2。
 - 接受 `--profile <name>` 仅当它等于解析结果（项目选择优先，其次全局默认）。不一致 → `PROFILE_OVERRIDE_NOT_ALLOWED`；无解析结果 → `PROFILE_NOT_RESOLVED`。
 - 继续拒绝 `--policy-dir`（现状不变）。
-- 当 Effective Configuration 未被 Runtime 绑定时，追加 `PROFILE_UNBOUND` 阻断码。v4.2 契约下这是恒定状态，因此 `gate` 仍为 `DENY`。
+- 当**已解析出 Profile 且授权通过**、但 Effective Configuration 未被 Runtime 绑定时，追加 `PROFILE_UNBOUND` 阻断码。v4.2 契约下这是恒定状态，因此 `gate` 仍为 `DENY`。
+- 未选择任何 Profile 时，`blockers` 与现状逐字节相同，**不**追加 `PROFILE_UNBOUND`。
+- 已选择 Profile 但未通过授权谓词时，追加 `PROFILE_NOT_AUTHORIZED`，不得静默回退到默认绑定。
 - `start` / `resume` 继续返回 `BLOCKED`，不构造 launch argv。
 
 ### 3.2 诊断命令
@@ -82,6 +84,8 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - 覆盖违反强制约束 → `*_CONSTRAINT_CONFLICT`，不自动纠正。
 - 覆盖不改变 Registry 授权：覆盖目标 key 仍须 enabled、未排除、授权范围覆盖该槽位。
 - 覆盖不改变 Profile 指纹；但它改变 `effective_fingerprint`，并在 `provenance` 中标记 `CLI` 为获胜来源。
+- 规范化输入包含 `origin = "CLI_OVERRIDE"`（文件解析为 `"FILE"`）。因此即使覆盖值与文件值完全相同，`effective_fingerprint` 也必然不同；覆盖结果不能冒充文件授权。
+- `--dry-run` 不参与指纹：它是安全闩锁，不是配置值。缺失时命令直接失败（`DRY_RUN_REQUIRED_FOR_OVERRIDE`），不会产生可消费的输出。
 
 ## 6. 退出码
 
@@ -113,6 +117,8 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
   "constraints": {"version": "1", "fingerprint": "…64…"},
   "effective": {
     "fingerprint": "…64…",
+    "origin": "FILE",
+    "fingerprint_input": "<canonical JSON string == E>",
     "defaults": {"timeout_s": 1800, "max_attempts": 4, "max_repair_rounds": 3, "concurrency": 1},
     "roles": {
       "R3_PRIMARY_DEVELOPER": {
@@ -120,8 +126,12 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
         "provider": "zhipuai-coding-plan",
         "model": "opencode_glm_5_4",
         "effort": null,
-        "timeout_s": 3600,
+        "timeout_s": 1800,
+        "max_attempts": 4,
+        "max_repair_rounds": 3,
+        "concurrency": 1,
         "required_capabilities": ["model_call", "worktree_write"],
+        "binding_source": "PROFILE",
         "fallbacks": []
       }
     }
@@ -146,8 +156,11 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - `schema` / `version` 为信封契约；新增键只允许追加。
 - `effort` 在未声明且模型不暴露控制时为 `null`（JSON），不得伪造成 `"EFFORT_UNVERIFIED"` 模型值。
 - `violations` 顺序稳定：按流水线阶段、再按角色槽位名、再按字段名排序。
-- `sources` 只含实际读取的文件；不存在的来源省略。
-- 不回显原始未知键；错误信息只带字段路径。
+- `sources` 只含实际读取的文件；不存在的来源省略。`sources[].sha256` 是**原始文件字节**摘要，用于复现读取内容。
+- `profile.fingerprint` 与 `effective.fingerprint` 按 [Schema §7](AGYFLOW_PROFILE_SCHEMA_SPEC.md#7-规范化与指纹) 的规范化公式计算，**不是**原始字节摘要。
+- `effective.fingerprint_input` 输出规范化字符串 `E`；消费方可用域前缀 + 长度前缀 + `E` 独立重算 `effective.fingerprint`，无需猜测字段集。
+- `effective.roles[]` 必须包含全部 `RoleBinding` 字段（含 `max_attempts`、`max_repair_rounds`、`concurrency`、`binding_source`）；缺字段视为契约缺陷。
+- 不回显原始未知键；错误信息只带 `父路径.[REDACTED_FIELD]`（见 [Schema §6.2](AGYFLOW_PROFILE_SCHEMA_SPEC.md#62-未知字段的路径归一化)）。
 
 非 JSON 模式沿用现有扁平分栏打印（`key = value`），数组按行展开。
 
@@ -216,15 +229,17 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 ### 8.9 `gate` / `start` / `resume`
 
 - 仅新增阻断码，不改变既有阻断码含义。
-- 新增：`PROFILE_UNBOUND`、`PROFILE_OVERRIDE_NOT_ALLOWED`、`PROFILE_NOT_RESOLVED`、`OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION`。
+- 未选择 Profile 时，`blockers` 与现状逐字节相同。
+- 选择 Profile 后允许新增：`PROFILE_UNBOUND`、`PROFILE_NOT_AUTHORIZED`、`PROFILE_OVERRIDE_NOT_ALLOWED`、`PROFILE_NOT_RESOLVED`、`OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION`。
 - `gate --json` 信封保持不变；`effective_config` 作为**可选**对象字段追加（`fingerprint` 与 `authorization`）。
 
 ## 9. 审计与脱敏
 
-- 所有新命令输出 `sources[].sha256`，使生效配置可复现。
+- 所有新命令输出 `sources[].sha256`（原始字节）与 `effective.fingerprint_input`（规范化输入），使生效配置可复现。
 - 不输出文件内容、不输出凭据、不输出 Registry 之外的模型字符串。
 - 未知角色或非法 Routing 继续不回显原始键（沿用现有策略）。
-- 路径可以输出（运维需要），但不得输出 `HOME` 之外的运行时环境变量。
+- 路径可以输出（运维需要），但不得输出 `HOME` 之外的运行时环境变量。配置解析只接受 `HOME` 与 `XDG_CONFIG_HOME` 两个环境输入；其余变量不参与解析，也不出现在输出中。
+- 诊断输出不落盘，不建立审计日志或事件流；需要留证时由调用方重定向 stdout。
 
 ## 10. 兼容性
 
@@ -234,8 +249,9 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 | 现有退出码 | 不变 |
 | 现有 JSON 键 | 不变；只追加 |
 | `--policy-dir` 边界 | 不变：`gate`/`start`/`resume` 拒绝 |
-| 未配置 Profile | 解析结果等于当前 `v4.2-contract.toml` 绑定，`gate` 输出不变 |
-| 旧二进制 + `schema = 2` | 结构化拒绝，不静默忽略 |
+| 未配置 Profile | 解析结果等于当前 `v4.2-contract.toml` 绑定，`gate` 的 `blockers` 逐字节不变 |
+| CLI 覆盖指纹 | 覆盖结果必带 `origin=CLI_OVERRIDE`，指纹与等值文件不同，不能冒充授权配置 |
+| 旧二进制 + `schema = 2` | 结构化拒绝（`GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`），不静默忽略 |
 | 文本输出 | 沿用扁平分栏；不引入表格对齐 |
 
 ## 11. 实现顺序与测试
@@ -248,7 +264,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 | 4 | `profiles/roles/agents/models list` | 空目录、坏文件隔离、脱敏 |
 | 5 | `doctor --profile` | 现有 doctor 测试不回归 |
 | 6 | 授权命令拒绝覆盖 | `gate/start/resume` 三类覆盖拒绝 |
-| 7 | 授权记录与 Runtime 绑定 | 未绑定恒 `PROFILE_UNBOUND` |
+| 7 | 授权记录与 Runtime 绑定 | 已解析 Profile 但未绑定时追加 `PROFILE_UNBOUND`；未选择 Profile 时 blockers 不变 |
 
 所有测试使用隔离 fixture（临时 HOME、临时 XDG、临时策略目录），不得读取生产配置。
 

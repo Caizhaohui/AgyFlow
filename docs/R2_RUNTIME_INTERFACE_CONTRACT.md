@@ -114,6 +114,20 @@ CONFORMANCE_DRIFT
 UNSUPPORTED
 ```
 
+### 7.1 契约 v2 计划追加（未生效）
+
+以下 reason code 与字段属于契约 v2。v1 的 `error_codes` 是封闭列表，因此它们**不得**在 v1 中出现；v2 落地时必须显式追加并同步 [Schema §8.2](AGYFLOW_PROFILE_SCHEMA_SPEC.md#82-runtime-契约-v2-新增码4b)。
+
+| 新增 | 类型 | 说明 |
+|---|---|---|
+| `EFFECTIVE_CONFIG_MISMATCH` | reason code | 回显的有效配置指纹与 AgyFlow 解析结果不一致 |
+| `WORKTREE_MISMATCH` | reason code | 同一 `project_id` 下 worktree 与有效配置绑定不一致 |
+| `ROUTE_UNAUTHORIZED` | reason code | 收到未授权角色、模型或回退 |
+| `effective_config_fingerprint` | 响应字段 | 逐角色绑定所依据的有效配置指纹 |
+| `worktree` | 响应字段 | 有效配置绑定的 worktree |
+
+对应 AgyFlow 门禁阻断码（`RUNTIME_EFFECTIVE_CONFIG_MISMATCH`、`WORKTREE_CONFIG_MISMATCH`、`ROUTE_UNAUTHORIZED`）只在 v2 生效后使用。
+
 ## 8. AgyFlow 侧适配
 
 `src/runtime_adapter.rs` 定义 `RuntimeAdapter` trait：

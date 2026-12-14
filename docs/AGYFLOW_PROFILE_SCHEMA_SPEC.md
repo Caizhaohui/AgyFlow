@@ -6,7 +6,9 @@
 
 配套文档：[架构](AGYFLOW_ROLE_CONFIGURATION_ARCHITECTURE.md)、[CLI 覆盖契约](AGYFLOW_CLI_OVERRIDE_CONTRACT.md)、[Runtime 兼容性](AGYFLOW_RUNTIME_CONFIGURATION_COMPATIBILITY.md)、[验证矩阵](AGYFLOW_ROLE_ROUTING_VALIDATION_MATRIX.md)。
 
-实现约束：所有文档使用 TOML，`deny_unknown_fields` 语义，UTF-8，无 BOM，禁止类型强转，禁止环境变量插值。
+实现约束：所有文档使用 TOML，`deny_unknown_fields` 语义，UTF-8，无 BOM，禁止类型强转，禁止环境变量插值。配置**位置**只由 `HOME` 与 `XDG_CONFIG_HOME` 两个环境变量决定；其余环境变量不参与解析。
+
+**错误码唯一权威**：本文件 §8 是全部 AgyFlow 错误码与 Runtime reason code 的唯一词表。其他文档引用错误码时必须与 §8 一致；新增码需要一次独立复审。
 
 ## 1. 文档类型总览
 
@@ -14,7 +16,7 @@
 |---|---|---|---|---|---|
 | 全局配置 | `$XDG_CONFIG_HOME/agyflow/config.toml` | `1` 或 `2`（整数） | n/a | 用户 | CLI 路径、策略目录、Profile 默认与允许列表 |
 | Profile | `$XDG_CONFIG_HOME/agyflow/profiles/<name>.toml` | `"agyflow.profile"` | `1` | 用户 | 角色绑定与执行参数 |
-| 项目选择 | `<worktree>/.agyflow/profile.toml` | `"agyflow.project-profile"` | `1` | 项目 | 选择 Profile 并可选固定指纹 |
+| 项目选择 | `<worktree>/.agyflow/profile.toml` | `"agyflow.project-profile"` | `1` | 项目 | 选择 Profile 并固定指纹 |
 | 约束集（内置） | `constraints/v4.2-constraints.toml` | `"agyflow.constraints"` | `1` | 否 | M1–M10 的机器可读形式 |
 | Agent 注册表（内置） | 编译期表 | `"agyflow.agents"` | `1` | 否 | Agent 标识、CLI、能力状态 |
 | 模型注册表（权威） | 活动策略 `MODEL_REGISTRY.yaml` | `v4.model-registry` | `2` | 否 | 模型、Provider、排除、授权范围 |
@@ -51,7 +53,7 @@ default = "standard"
 # DENY：项目不得选择 Profile；ALLOWLIST：只能选择 allowed 中的名称
 project_selection = "ALLOWLIST"
 allowed = ["standard", "scientific-hpc"]
-# 项目选择必须在 .agyflow/profile.toml 中固定指纹（默认 true）
+# 项目选择必须在 .agyflow/profile.toml 中固定指纹（v1 仅允许 true）
 require_project_fingerprint = true
 ```
 
@@ -65,6 +67,8 @@ require_project_fingerprint = true
 | `profiles.require_project_fingerprint` | 布尔 | 否 | `true` | 仅允许 `true`（v1） |
 
 `project_selection = "ALLOWLIST"` 且 `allowed` 为空属于 `PROFILE_CONFIG_INVALID`。`schema = 2` 但出现未知段或未知键一律 `PROFILE_UNKNOWN_FIELD`。
+
+`schema = 1` 的旧二进制读取 `schema = 2` 必须结构化拒绝（`GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`，退出码 2），不得忽略 `[profiles]` 后继续。
 
 ## 3. Profile 文档
 
@@ -100,7 +104,7 @@ required_capabilities = ["model_call", "read_only", "effort_control"]
 agent = "opencode"
 provider = "zhipuai-coding-plan"
 model = "opencode_glm_5_4"
-timeout_s = 3600
+timeout_s = 1800
 required_capabilities = ["model_call", "worktree_write"]
 
 [[roles.R3_PRIMARY_DEVELOPER.fallbacks]]
@@ -110,6 +114,24 @@ model = "opencode_gemini_4_hydrogen"
 required_capabilities = ["model_call", "worktree_write"]
 
 [[roles.R3_PRIMARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "deepseek"
+model = "opencode_deepseek_flash"
+required_capabilities = ["model_call", "worktree_write"]
+
+[roles.R4_SECONDARY_DEVELOPER]
+agent = "opencode"
+provider = "zhipuai-coding-plan"
+model = "opencode_glm_5_3_flash"
+required_capabilities = ["model_call", "worktree_write"]
+
+[[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "google"
+model = "opencode_gemini_4_hydrogen"
+required_capabilities = ["model_call", "worktree_write"]
+
+[[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
 agent = "opencode"
 provider = "deepseek"
 model = "opencode_deepseek_flash"
@@ -144,18 +166,22 @@ required_capabilities = ["model_call", "read_only"]
 | `schema` | 字符串 | 是 | 必须等于 `"agyflow.profile"` | `PROFILE_SCHEMA_INVALID` |
 | `version` | 整数 | 是 | 必须等于 `1` | `PROFILE_SCHEMA_INVALID` |
 | `name` | 字符串 | 是 | `[a-z0-9][a-z0-9._-]{0,63}`；必须等于文件名 | `PROFILE_NAME_INVALID` |
-| `description` | 字符串 | 否 | ≤ 256 字节；不得含控制字符 | `PROFILE_SCHEMA_INVALID` |
+| `description` | 字符串 | 否 | ≤ 256 字节；不得含控制字符；不参与指纹 | `PROFILE_SCHEMA_INVALID` |
 
 ### 3.3 `defaults` 与执行参数
 
-| 字段 | 类型 | 必需 | 默认 | 范围 | 失败码 |
+| 字段 | 类型 | 必需 | 默认 | 范围（v1） | 失败码 |
 |---|---|---|---|---|---|
-| `timeout_s` | 整数 | 否 | 1800 | 60–3600；Controller ≤ 1800 | `TIMEOUT_OUT_OF_RANGE` |
+| `timeout_s` | 整数 | 否 | 1800 | 60–1800；Controller ≤ 1800 | `TIMEOUT_OUT_OF_RANGE` |
 | `max_attempts` | 整数 | 否 | 4 | 1–4 | `BUDGET_EXCEEDS_CEILING` |
 | `max_repair_rounds` | 整数 | 否 | 3 | 0–3 | `BUDGET_EXCEEDS_CEILING` |
-| `concurrency` | 整数 | 否 | 1 | 1–全局 `max_concurrent`；Controller 恒为 1 | `CONCURRENCY_EXCEEDS_CEILING` |
+| `concurrency` | 整数 | 否 | 1 | v1 仅 1；Controller 恒为 1 | `CONCURRENCY_EXCEEDS_CEILING` |
 
-上限来源：`timeout_s` 上限与现有 Runtime 路由表最大值一致；`max_attempts`/`max_repair_rounds` 对应 Runtime `EXECUTION_POLICY.md` §3 的有界修复；`concurrency` 上限对应 `oma_runtime.py --max-concurrent` 默认值。Profile 只能收紧。
+上限来源与效力：
+
+- 这些值是 **声明上限**（declared ceiling），不是 Runtime 的授权值。Runtime 保留更低上限与否决权；Active Runtime 的 `--max-concurrent` 默认值未被审计取证，因此 v1 把 `concurrency` 收紧为 1。放宽需要先补证据并复审。
+- `max_attempts` / `max_repair_rounds` 的有界修复语义来自 Runtime 执行策略，但本仓库未持有 `EXECUTION_POLICY.md` 副本；v1 采用更紧的 `[1,4]` / `[0,3]`，标注为 `DECLARED` 而非引自该文件。
+- 参数不参与 §7 的授权谓词（见 §7.2）。改变参数不授予任何路由权限，只改变 Effective Configuration 指纹。
 
 Profile **不得**声明：货币预算、配额豁免、凭据、API key、Provider 账户、Worker 并发池大小、Slurm 资源。出现即为 `PROFILE_UNKNOWN_FIELD`。
 
@@ -166,7 +192,7 @@ Profile **不得**声明：货币预算、配额豁免、凭据、API key、Prov
 | 字段 | 类型 | 必需 | 约束 | 失败码 |
 |---|---|---|---|---|
 | `agent` | 字符串 | 是 | Agent 注册表中的 id | `AGENT_UNREGISTERED` |
-| `provider` | 字符串 | 是 | 必须等于 Registry 条目的 `provider` | `PROVIDER_MISMATCH` |
+| `provider` | 字符串 | 是 | 必须等于 Registry 条目的 `provider`（冗余断言，不是新权威） | `PROVIDER_MISMATCH` |
 | `model` | 字符串 | 是 | Registry key，非原始 `model_id` | `MODEL_UNKNOWN` |
 | `effort` | 字符串 | 角色相关 | 见 §3.5 | `EFFORT_UNSUPPORTED` |
 | `timeout_s` | 整数 | 否 | 覆盖 `defaults`，范围同上 | `TIMEOUT_OUT_OF_RANGE` |
@@ -174,7 +200,7 @@ Profile **不得**声明：货币预算、配额豁免、凭据、API key、Prov
 | `max_repair_rounds` | 整数 | 否 | 覆盖 `defaults` | `BUDGET_EXCEEDS_CEILING` |
 | `concurrency` | 整数 | 否 | 覆盖 `defaults` | `CONCURRENCY_EXCEEDS_CEILING` |
 | `required_capabilities` | 字符串数组 | 否 | 固定词汇表；去重；不得为空数组 | `CAPABILITY_MISSING` |
-| `fallbacks` | 表数组 | 否 | 数量与成员受限，见 §3.6 | `FALLBACK_CHAIN_TOO_LONG` |
+| `fallbacks` | 表数组 | 条件 | 数量与成员必须复现 `ROUTING.yaml`，见 §3.6 | `FALLBACK_CHAIN_TOO_LONG` |
 | `model_id` | — | 禁止 | 原始模型 ID 不得出现 | `PROFILE_UNKNOWN_FIELD` |
 
 `required_capabilities` 词汇表：`model_call`、`read_only`、`worktree_write`、`effort_control`、`session_ref`、`tool_permissions`。
@@ -183,36 +209,60 @@ Profile **不得**声明：货币预算、配额豁免、凭据、API key、Prov
 
 ### 3.5 effort 规则
 
-| 角色槽位 | effort | 说明 |
+模型属性与 Agent 能力必须分开判定：
+
+- **模型属性** `default_effort` / `supported_efforts` 来自 `MODEL_REGISTRY.yaml`。
+- **Agent 能力** `effort_control` 来自内置 Agent 注册表，三态为 `VERIFIED` / `DECLARED` / `UNVERIFIED`。
+
+| 规则 | 内容 | 失败码 |
 |---|---|---|
-| `R0_CONTROLLER` | 必须 `medium` | 与 V4.2 Controller 绑定一致；不得省略 |
-| `R2_ARCHITECT` | 必须 `high` | M2；省略或其它值 → `EFFORT_CONSTRAINT_CONFLICT` |
-| `R3_PRIMARY_DEVELOPER` | 省略或模型支持值 | OpenCode 模型 `supported_efforts` 为空时不得声明 |
-| `R4_SECONDARY_DEVELOPER` | 省略或模型支持值 | 同上 |
-| `R7_SCIENTIFIC_ANALYST` | 必须 `high` | 与 V4.2 §2 一致 |
-| `R8_INDEPENDENT_REVIEWER` | 必须 `high` | routine 与 critical 均为 high |
-| 回退候选 | 各自独立校验 | 不得借用主绑定的 effort |
+| E1 | 声明的 `effort` 必须在 `supported_efforts` 内 | `EFFORT_UNSUPPORTED` |
+| E2 | 声明值不等于模型 `default_effort` 时，Agent 的 `effort_control` 必须为 `VERIFIED`，且该值必须可由 Agent CLI 显式传递 | `EFFORT_UNSUPPORTED` |
+| E3 | 角色强制 effort 必须显式声明：`R0_CONTROLLER` = `medium`；`R2_ARCHITECT` = `high`；`R7_SCIENTIFIC_ANALYST` = `high`；`R8_INDEPENDENT_REVIEWER` = `high`（routine 与 critical 均为 `high`） | `EFFORT_CONSTRAINT_CONFLICT` |
+| E4 | 回退候选独立校验，不得继承主绑定的 effort | `EFFORT_UNSUPPORTED` |
+| E5 | 角色要求 `effort_control` 能力时，Agent 必须为 `VERIFIED` | `CAPABILITY_UNVERIFIED` |
 
-通用规则：
+当前 Agent 能力事实：
 
-- `effort` 必须在 Registry 条目的 `supported_efforts` 内，否则 `EFFORT_UNSUPPORTED`。
-- 条目 `default_effort = "EFFORT_UNVERIFIED"` 时，省略 `effort` 为合法，显式声明为 `EFFORT_UNVERIFIED` 之外的值即 `EFFORT_UNSUPPORTED`。
-- 角色要求 `effort_control` 能力时，Agent 必须为 `VERIFIED` 具备该能力。
+| Agent | `effort_control` | 依据 |
+|---|---|---|
+| `agy` | `DECLARED` | V4.2 路由使用 effort 参数，但无独立探针记录显式传递；因此只能靠 E1+E2 的「等于 `default_effort`」路径 |
+| `opencode` | `UNVERIFIED` | 无 effort 控制证据；不得声明显式 effort |
+| `codex` | `VERIFIED` | 现有路由显式传 `--effort` / `low`…`ultra` |
+
+因此 `R0` / `R7` / 评审回退可以使用 `agy`，但 `effort` 必须等于模型 `default_effort`；不满足 E2 的声明一律拒绝，不因 Agent 是 `agy` 而放行。
 
 ### 3.6 回退链
 
-| 角色槽位 | 最大回退数 | 成员限制 |
+回退数量**必须与 `ROUTING.yaml` 完全一致**：不允许更少，也不允许更多。文档中「最多 N」是硬上限，不是可选择的数量。
+
+| 角色槽位 | 必需数量 | 成员限制 |
 |---|---|---|
 | `R0_CONTROLLER` | 0 | 任何回退 → `CONTROLLER_FALLBACK_FORBIDDEN` |
-| `R2_ARCHITECT` | 0 | 策略未授权 Architect 回退 |
-| `R3_PRIMARY_DEVELOPER` | 2 | 第 1 个必须为 `google` Provider；第 2 个必须为 `deepseek/deepseek-flash` |
+| `R2_ARCHITECT` | 0 | 策略未授权 Architect 回退；出现即 `FALLBACK_UNAUTHORIZED` |
+| `R3_PRIMARY_DEVELOPER` | 2 | 第 1 个为 `opencode_gemini_4_hydrogen`（`google` / opencode）；第 2 个为 `opencode_deepseek_flash`（`deepseek`） |
 | `R4_SECONDARY_DEVELOPER` | 2 | 同上 |
 | `R7_SCIENTIFIC_ANALYST` | 0 | 任何升级 → `ESCALATION_FORBIDDEN` |
-| `R8_INDEPENDENT_REVIEWER` | 1 | 必须非 `chatgpt-plus` 家族 → 否则 `REVIEWER_FALLBACK_MUST_BE_NON_GPT` |
+| `R8_INDEPENDENT_REVIEWER` | 1 | 必须为 `agy_gemini_neon_high`；Agent 不得为 `codex`（非 GPT 家族） → 否则 `REVIEWER_FALLBACK_MUST_BE_NON_GPT` |
 
-回退候选同样必须满足：enabled、未排除、ID 安全、`authorization_scope` 覆盖对应回退槽位、`fallback_eligible = true`、能力下限满足。任一候选不满足 → `FALLBACK_UNAUTHORIZED`，而不是跳过该候选继续。
+#### 3.6.1 `authorization_scope` 与回退伪槽位
 
-顺序即优先级；不允许空候选占位，不允许重复 key，不允许与主绑定相同。
+`MODEL_REGISTRY.yaml` 的 `authorization_scope` 使用以下伪槽位。Profile 回退绑定必须按其位置映射到对应伪槽位：
+
+| 绑定位置 | 伪槽位 |
+|---|---|
+| `roles.<ROLE>`（主绑定） | `<ROLE>` |
+| `roles.R3_PRIMARY_DEVELOPER.fallbacks[0]` | `R3_QUOTA_FALLBACK` |
+| `roles.R3_PRIMARY_DEVELOPER.fallbacks[1]` | `R3_SECONDARY_QUOTA_FALLBACK` |
+| `roles.R4_SECONDARY_DEVELOPER.fallbacks[0]` | `R4_QUOTA_FALLBACK` |
+| `roles.R4_SECONDARY_DEVELOPER.fallbacks[1]` | `R4_SECONDARY_QUOTA_FALLBACK` |
+| `roles.R8_INDEPENDENT_REVIEWER.fallbacks[0]` | `R8_INDEPENDENT_REVIEWER_FALLBACK` |
+
+映射表是封闭集合；新增伪槽位需要策略修订与独立复审。
+
+回退候选同样必须满足：enabled、未排除、ID 安全、`authorization_scope` 覆盖上表伪槽位、`fallback_eligible = true`、能力下限满足。任一候选不满足 → `FALLBACK_UNAUTHORIZED`，而不是跳过该候选继续。
+
+顺序即优先级；不允许空候选占位、重复 key、与主绑定相同。冲突分别返回 `FALLBACK_DUPLICATE`（重复/占位）与 `FALLBACK_UNAUTHORIZED`（成员不合法）。
 
 ### 3.7 Role Registry 槽位
 
@@ -236,9 +286,9 @@ Profile **不得**声明：货币预算、配额豁免、凭据、API key、Prov
 
 | id | CLI | 能力（状态） |
 |---|---|---|
-| `agy` | `agy` | `model_call` VERIFIED、`read_only` VERIFIED、`worktree_write` VERIFIED、`effort_control` VERIFIED、`session_ref` UNVERIFIED、`tool_permissions` UNVERIFIED |
+| `agy` | `agy` | `model_call` VERIFIED、`read_only` VERIFIED、`worktree_write` VERIFIED（历史路由）、`effort_control` DECLARED、`session_ref` UNVERIFIED、`tool_permissions` UNVERIFIED |
 | `opencode` | `opencode` | `model_call` VERIFIED、`read_only` VERIFIED、`worktree_write` VERIFIED、`effort_control` UNVERIFIED、`session_ref` UNVERIFIED、`tool_permissions` UNVERIFIED |
-| `codex` | `codex` | `model_call` VERIFIED、`read_only` VERIFIED、`worktree_write` VERIFIED、`effort_control` VERIFIED（`low`…`ultra`）、`session_ref` UNVERIFIED、`tool_permissions` UNVERIFIED |
+| `codex` | `codex` | `model_call` VERIFIED、`read_only` VERIFIED、`worktree_write` VERIFIED（历史路由）、`effort_control` VERIFIED（`low`…`ultra`）、`session_ref` UNVERIFIED、`tool_permissions` UNVERIFIED |
 
 `agent` 必须与 Registry 条目的 `cli` 字段一致，否则 `AGENT_CLI_MISMATCH`。注册表不可由配置扩展；新增 Agent 必须代码评审。
 
@@ -256,13 +306,17 @@ expected_profile_fingerprint = "<64 lowercase hex>"
 | `schema` | 字符串 | 是 | `"agyflow.project-profile"` | `PROFILE_SCHEMA_INVALID` |
 | `version` | 整数 | 是 | `1` | `PROFILE_SCHEMA_INVALID` |
 | `profile` | 字符串 | 是 | 合法名称 | `PROFILE_UNKNOWN` |
-| `expected_profile_fingerprint` | 字符串 | 条件 | 全局 `require_project_fingerprint = true` 时必需；64 位小写十六进制 | `PROFILE_FINGERPRINT_MISMATCH` |
+| `expected_profile_fingerprint` | 字符串 | 是（v1） | 64 位小写十六进制；与 §7 的 `profile_fingerprint` 相等 | `PROFILE_FINGERPRINT_MISMATCH` |
+
+`expected_profile_fingerprint` 缺失或格式非法属于 `PROFILE_SCHEMA_INVALID`；只有格式合法但与实际指纹不等才是 `PROFILE_FINGERPRINT_MISMATCH`。
 
 项目文档**不得**包含 `roles`、`defaults`、`cli`、`policy_dir`。出现即 `PROFILE_UNKNOWN_FIELD`。项目不能改变角色绑定，只能选择已授权 Profile。
 
+前置条件：项目必须已初始化（`.agyflow/project.toml` 存在且通过现有校验）。未初始化时出现本文件 → `PROJECT_NOT_INITIALIZED`，不静默忽略。这与 `gate` 的现有 `PROJECT_NOT_INITIALIZED` 语义一致。
+
 全局 `project_selection = "DENY"` 时出现本文件 → `PROJECT_PROFILE_NOT_ALLOWED`；`ALLOWLIST` 且名称不在 `allowed` → `PROFILE_NOT_ALLOWED_FOR_PROJECT`。
 
-该文件位于 `.agyflow/` 目录，读取必须拒绝符号链接并校验其位于工作树内。它不修改 `.agyflow/project.toml` 的项目身份语义。
+该文件位于 `.agyflow/` 目录，读取必须按 §6 的 dirfd 规则拒绝符号链接并校验其位于工作树内。它不修改 `.agyflow/project.toml` 的项目身份语义。
 
 ## 5. 约束集（内置，只读）
 
@@ -274,48 +328,56 @@ policy_document_version = "4.2"
 [controller]
 role = "R0_CONTROLLER"
 agent = "agy"
-max_fallbacks = 0
+fallbacks = 0
 effort = "medium"
 
 [architect]
 role = "R2_ARCHITECT"
 effort = "high"
-max_fallbacks = 0
+fallbacks = 0
 
 [developer]
 roles = ["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"]
-max_fallbacks = 2
-secondary_fallback_model = "deepseek/deepseek-flash"
+fallbacks = 2
+fallback_models = [
+  "opencode_gemini_4_hydrogen",
+  "opencode_deepseek_flash",
+]
 
 [reviewer]
 role = "R8_INDEPENDENT_REVIEWER"
 effort = "high"
-max_fallbacks = 1
-fallback_provider_excludes = ["chatgpt-plus"]
+fallbacks = 1
+fallback_model = "agy_gemini_neon_high"
 
 [scientist]
 role = "R7_SCIENTIFIC_ANALYST"
 effort = "high"
-max_fallbacks = 0
+fallbacks = 0
 
 [limits]
-timeout_s = [60, 3600]
-controller_timeout_s = [60, 1800]
+timeout_s = [60, 1800]
 max_attempts = [1, 4]
 max_repair_rounds = [0, 3]
-concurrency = [1, 4]
+concurrency = [1, 1]
 
 [excluded_providers]
-entries = ["cursor-pro", "cursor-acp", "opencode/*-free", "opencode-go", "omo", "pi"]
+source = "MODEL_REGISTRY.excluded_providers"
+require_non_empty = true
+forbid_additional = true
 ```
 
-约束集编译期嵌入并计算 SHA-256。指纹进入 Effective Configuration，因此修改约束集必然改变绑定。约束集不可被任何用户文档覆盖或追加；出现同名文件不生效。
+约束集说明：
+
+- **排除清单不在约束集复制。** 唯一权威是 `MODEL_REGISTRY.yaml` 的 `excluded_providers`；约束集只声明「必须消费该清单、必须非空、不得再有第二份清单」。一致性测试在 fixture 中加入一个新的排除项，验证无需改代码即被拒绝。
+- 约束集将在 4A-2 编译期嵌入（`include_str!`），并计算 SHA-256 参与指纹。本文件冻结结构，不表示该文件当前已存在。
+- 约束集不可被任何用户文档覆盖或追加；出现同名用户文件不生效。
 
 ## 6. 校验流水线
 
-顺序固定；**收集全部违规**后一次性返回，不因首个失败短路（除解析失败）。
+顺序固定；**收集全部违规**后一次性返回，不因首个失败短路（除解析失败）。每一步使用的字节必须来自同一次读取（见 §7.3）。
 
-1. 文件读取：大小、编码、非常规文件、符号链接、路径逃逸。
+1. 文件读取：大小（Profile ≤ 64 KiB；全局配置 ≤ 1 MiB）、编码、非常规文件、符号链接、路径逃逸。
 2. TOML 解析：语法、重复键、未知字段、类型。
 3. 头部版本：`schema`、`version`、`name`。
 4. 解析来源与优先级；检测同层冲突与不可覆盖项。
@@ -323,20 +385,53 @@ entries = ["cursor-pro", "cursor-acp", "opencode/*-free", "opencode-go", "omo", 
 6. 角色槽位：存在性、授权状态、必需角色齐全。
 7. 绑定：Agent、Provider、模型、enabled、排除、ID 安全、授权范围。
 8. effort 与能力下限。
-9. 回退链：长度、顺序、成员、独立性。
-10. 执行参数：范围与上限（只能收紧）。
-11. 授权：与 `ROUTING.yaml` 一致，或存在显式 Profile 授权记录。
+9. 回退链：数量、顺序、成员、独立性、伪槽位映射。
+10. 执行参数：范围与声明上限（只能收紧）。
+11. 授权：按 §7.2 谓词判定。
 12. 生成规范化 Effective Configuration 与指纹。
 
 任一步失败 → `validation = FAIL`，命令退出码 2；第 11 步失败时结构可为 `NOT_AUTHORIZED`，仍退出 2。
 
-## 7. 规范化与指纹
+### 6.1 路径读取原语（冻结）
+
+禁止沿用「整路径 `open + O_NOFOLLOW`」作为项目文件的唯一保护：`O_NOFOLLOW` 只作用于最后一个分量，`.agyflow` 本身被替换为符号链接时仍会逃逸工作树。
+
+必须使用仓库已有的 dirfd 模式（参照 `src/project_metadata.rs` 的 `DIR_FLAGS`、`openat`）：
 
 ```text
-profile_fingerprint   = sha256(raw file bytes)
-effective_fingerprint = sha256("agyflow/effective-config/v1\0" ||
-                               u64be(len(canonical_json)) || canonical_json)
+root  = open(canonical(worktree), RDONLY|DIRECTORY|NOFOLLOW|CLOEXEC)
+dir   = openat(root, ".agyflow", RDONLY|DIRECTORY|NOFOLLOW|CLOEXEC)   ; ELOOP/ENOTDIR → PROFILE_PATH_INVALID
+file  = openat(dir, "profile.toml", RDONLY|NOFOLLOW|NONBLOCK|CLOEXEC)
+bytes = read_file(file, limit = 64 KiB)
 ```
+
+- Profile 目录与 Profile 文件采用同样的逐分量规则：目录用 `DIRECTORY|NOFOLLOW` 打开，文件用 `NOFOLLOW` 打开。
+- 任何 `ELOOP`、`ENOTDIR`、非常规文件、超过上限 → `PROFILE_PATH_INVALID`（Profile/项目文件）或 `PROFILE_CONFIG_INVALID`（全局配置）。
+- 工作树根本身可以是符号链接入口（例如用户给出的路径），因此先 `canonicalize`，再以 `NOFOLLOW` 打开其中的元数据目录。
+
+### 6.2 未知字段的路径归一化
+
+错误响应只给出父路径 + 固定占位 `[REDACTED_FIELD]`，不回显未知键文本。例如：
+
+```text
+roles.R3_PRIMARY_DEVELOPER.[REDACTED_FIELD]  PROFILE_UNKNOWN_FIELD
+```
+
+未知**角色名**不回显，响应为 `roles.[REDACTED_ROLE]`；未知顶层段同理。这样「把敏感串粘进键名」不会通过错误信息泄露。
+
+## 7. 规范化与指纹
+
+### 7.1 定义
+
+```text
+P = canonical_json(profile_without_description)     ; 语义内容
+E = canonical_json(effective_without_fingerprint)   ; 含 origin
+
+profile_fingerprint   = sha256("agyflow/profile/v1\0"          || u64be(len(P)) || P)
+effective_fingerprint = sha256("agyflow/effective-config/v1\0" || u64be(len(E)) || E)
+```
+
+`u64be` 为 8 字节大端无符号整数。域前缀 + 长度分帧三者缺一不可；本规格与[架构](AGYFLOW_ROLE_CONFIGURATION_ARCHITECTURE.md)使用同一公式，任何实现不得省略长度前缀。
 
 `canonical_json`：
 
@@ -347,45 +442,101 @@ effective_fingerprint = sha256("agyflow/effective-config/v1\0" ||
 - 数组保持声明顺序；
 - 字符串最小转义（`"`、`\`、控制字符）。
 
-参与指纹的内容：`schema`、`version`、Profile 名与指纹、策略指纹、约束集指纹、全部角色绑定与回退、`defaults`、`authorization`。不参与：`provenance`、`description`、文件路径、时间戳。
+### 7.2 授权谓词（冻结）
 
-同一输入在任何主机、任何语言实现下必须产生同一指纹；实现需提供跨语言测试向量。
+```text
+AUTHORIZED(profile) ⇔
+  ∀ slot ∈ {R0_CONTROLLER, R2_ARCHITECT, R3_PRIMARY_DEVELOPER,
+             R4_SECONDARY_DEVELOPER, R7_SCIENTIFIC_ANALYST,
+             R8_INDEPENDENT_REVIEWER}:
+    (a) roles[slot].model == ROUTING.roles[slot].primary
+    (b) roles[slot].fallbacks 的 key 序列与 ROUTING 的回退序列逐项相等（数量、顺序、key 全部相等）
+    (c) ROUTING 声明 effort 时，roles[slot].effort == 该值
+    (d) roles[slot].agent == MODEL_REGISTRY[model].cli
+```
+
+- 谓词是**唯一**授权判定；不存在「只比较模型就放行」的实现空间。
+- `timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency` **不是**授权值：它们受 §3.3 上限钳制，参与 `effective_fingerprint`，但不参与 `AUTHORIZED` 判定。因此改小或改大这些参数既不能获得新路由，也不会把未授权路由「洗白」。
+- 谓词成立 → `AUTHORIZED`。谓词不成立且不存在显式 Profile 授权记录 → `NOT_AUTHORIZED`。v4.2 无授权记录格式，因此任何偏离 `ROUTING.yaml` 的 Profile 都停在 `NOT_AUTHORIZED`。
+- 谓词成立的 Profile 与 `v4.2-contract.toml` 的默认绑定相同，因此 `gate` 在「未选择 Profile」与「选择默认等价 Profile」两种情况下判定一致。
+
+### 7.3 参与与不参与指纹的内容
+
+| 参与 | 不参与 |
+|---|---|
+| `schema`、`version`、`name` | `description` |
+| `defaults` 与全部角色绑定（含回退、capabilities） | `provenance` |
+| 策略版本与指纹、约束集版本与指纹 | 文件路径、时间戳 |
+| `authorization` | `dry_run`（安全闩锁，不是配置） |
+| `origin`（`FILE` \| `CLI_OVERRIDE`） | `sources[].sha256`（原始字节摘要，单独展示） |
+
+- `profile_fingerprint` 对规范化内容求值，因此键序不同、`description` 不同的等价 Profile 得到相同指纹；原始文件字节摘要另由 `sources[].sha256` 提供。
+- `origin` 参与 `E`，因此 CLI 覆盖结果与「数值相同的 Profile 文件」得到**不同**的 `effective_fingerprint`；覆盖永远不会产出与文件授权相同的绑定。
+- 单次读取：解析与指纹必须使用同一份字节。实现不得先读文件解析、再重新读文件求哈希。
+
+`effective.fingerprint_input` 可选输出规范化字符串 `E`（或等价的规范化 JSON），使消费方可自行重算指纹。
 
 ## 8. 错误码
 
-| 错误码 | 触发 |
-|---|---|
-| `PROFILE_SCHEMA_INVALID` | schema/version/类型错误、解析失败 |
-| `PROFILE_UNKNOWN_FIELD` | 未知段或键、禁止字段 |
-| `PROFILE_NAME_INVALID` | 名称不合规或与文件名不一致 |
-| `PROFILE_UNKNOWN` | 选择的 Profile 不存在 |
-| `PROFILE_NOT_ALLOWED_FOR_PROJECT` | 不在全局允许列表 |
-| `PROJECT_PROFILE_NOT_ALLOWED` | 全局禁止项目选择 |
-| `PROFILE_FINGERPRINT_MISMATCH` | 固定指纹与文件不一致 |
-| `PROFILE_CONFIG_INVALID` | 全局配置自相矛盾 |
-| `CONFIG_SOURCE_CONFLICT` | 同优先级重复声明 |
-| `ROLE_UNKNOWN` / `ROLE_NOT_AUTHORIZED` | 槽位未知 / 已知未授权 |
-| `ROLE_BINDING_MISSING` | 必需槽位未绑定 |
-| `AGENT_UNREGISTERED` / `AGENT_CLI_MISMATCH` | Agent 未注册 / 与 Registry CLI 不符 |
-| `PROVIDER_MISMATCH` / `PROVIDER_EXCLUDED` | Provider 不符 / 已排除 |
-| `MODEL_UNKNOWN` / `MODEL_DISABLED` / `MODEL_EXCLUDED` / `MODEL_ID_UNSAFE` | 模型不可用 |
-| `MODEL_DUPLICATE_BINDING` | 同一 Profile 内主绑定重复 |
-| `MODEL_NOT_AUTHORIZED_FOR_ROLE` | 授权范围不含该槽位 |
-| `EFFORT_UNSUPPORTED` / `EFFORT_CONSTRAINT_CONFLICT` | effort 不可用 / 违反强制约束 |
-| `CAPABILITY_MISSING` / `CAPABILITY_UNVERIFIED` | 能力不足 / 未验证 |
-| `FALLBACK_CHAIN_TOO_LONG` / `FALLBACK_UNAUTHORIZED` | 回退超限 / 成员不合法 |
-| `CONTROLLER_FALLBACK_FORBIDDEN` / `CONTROLLER_EXCLUSIVITY_VIOLATION` | Controller 回退 / 非 agy |
-| `ESCALATION_FORBIDDEN` | Scientist 升级 |
-| `REVIEWER_NOT_INDEPENDENT` / `REVIEWER_FALLBACK_MUST_BE_NON_GPT` | 评审独立性 |
-| `BUDGET_EXCEEDS_CEILING` / `CONCURRENCY_EXCEEDS_CEILING` / `TIMEOUT_OUT_OF_RANGE` | 参数越界 |
-| `PROFILE_NOT_AUTHORIZED` / `PROFILE_UNBOUND` | 无授权记录 / Runtime 未绑定 |
+### 8.1 AgyFlow 校验与 CLI（唯一词表）
 
-错误响应只包含字段路径与稳定码，不回显未知键原文。
+| 错误码 | 触发 | 强制点 |
+|---|---|---|
+| `PROFILE_SCHEMA_INVALID` | schema/version/类型错误、解析失败、必需字段缺失 | A |
+| `PROFILE_UNKNOWN_FIELD` | 未知段或键、禁止字段 | A |
+| `PROFILE_NAME_INVALID` | 名称不合规或与文件名不一致 | A |
+| `PROFILE_PATH_INVALID` | 符号链接、非常规文件、目录逃逸、超过大小上限 | A |
+| `PROFILE_UNKNOWN` | 选择的 Profile 不存在 | A |
+| `PROFILE_NOT_ALLOWED_FOR_PROJECT` | 不在全局允许列表 | A |
+| `PROJECT_PROFILE_NOT_ALLOWED` | 全局禁止项目选择 | A |
+| `PROJECT_NOT_INITIALIZED` | 项目选择文件存在但项目未初始化 | A |
+| `PROFILE_FINGERPRINT_MISMATCH` | 固定指纹与规范化内容指纹不一致 | A |
+| `PROFILE_CONFIG_INVALID` | 全局配置自相矛盾（含 `ALLOWLIST` 为空） | A |
+| `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 旧二进制读取 `schema = 2` | A |
+| `CONFIG_SOURCE_CONFLICT` | 同优先级重复声明 | A |
+| `CONFIG_FIELD_UNKNOWN` | `config explain --field` 路径不存在 | A |
+| `ROLE_UNKNOWN` / `ROLE_NOT_AUTHORIZED` | 槽位未知 / 已知未授权 | A |
+| `ROLE_BINDING_MISSING` | 必需槽位未绑定 | A |
+| `AGENT_UNREGISTERED` / `AGENT_CLI_MISMATCH` | Agent 未注册 / 与 Registry CLI 不符 | A |
+| `PROVIDER_MISMATCH` / `PROVIDER_EXCLUDED` | Provider 不符 / 已排除 | A |
+| `MODEL_UNKNOWN` / `MODEL_DISABLED` / `MODEL_EXCLUDED` / `MODEL_ID_UNSAFE` | 模型不可用 | A |
+| `MODEL_DUPLICATE_BINDING` | 同一 Profile 内主绑定重复 | A |
+| `MODEL_NOT_AUTHORIZED_FOR_ROLE` | 授权范围不含该槽位或回退伪槽位 | A |
+| `EFFORT_UNSUPPORTED` / `EFFORT_CONSTRAINT_CONFLICT` | effort 不可用 / 违反强制约束 | A |
+| `CAPABILITY_MISSING` / `CAPABILITY_UNVERIFIED` | 能力不足 / 未验证 | A |
+| `FALLBACK_CHAIN_TOO_LONG` | 回退数量超过角色上限 | A |
+| `FALLBACK_UNAUTHORIZED` | 回退成员不合法或数量与策略不一致 | A |
+| `FALLBACK_DUPLICATE` | 回退重复、占位或与主绑定相同 | A |
+| `CONTROLLER_FALLBACK_FORBIDDEN` / `CONTROLLER_EXCLUSIVITY_VIOLATION` | Controller 回退 / 非 agy 或重复 | A |
+| `ESCALATION_FORBIDDEN` | Scientist 升级 | A |
+| `REVIEWER_NOT_INDEPENDENT` / `REVIEWER_FALLBACK_MUST_BE_NON_GPT` | 评审独立性 / 回退为 GPT 家族 | A |
+| `BUDGET_EXCEEDS_CEILING` / `CONCURRENCY_EXCEEDS_CEILING` / `TIMEOUT_OUT_OF_RANGE` | 参数越界 | A |
+| `PROFILE_NOT_AUTHORIZED` / `PROFILE_UNBOUND` | 无授权记录 / Runtime 未绑定有效配置 | A |
+| `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | 授权命令收到模型/effort 覆盖 | A |
+| `PROFILE_OVERRIDE_NOT_ALLOWED` / `PROFILE_NOT_RESOLVED` | `--profile` 与解析不一致 / 无解析结果 | A |
+| `DRY_RUN_REQUIRED_FOR_OVERRIDE` | 诊断命令使用覆盖但未带 `--dry-run` | A |
+| `OVERRIDE_SYNTAX_INVALID` / `OVERRIDE_FIELD_NOT_ALLOWED` | 覆盖语法非法 / 覆盖 Agent、Provider 或原始模型 | A |
+| `FALLBACK_EXHAUSTED` | 全部回退候选在调度期不可用 | **R** |
+
+### 8.2 Runtime 契约 v2 新增码（4B）
+
+以下码只在 Runtime 契约 v2 生效后使用；当前契约 v1 的 `error_codes` 是封闭列表，必须在 v2 中显式追加并同步 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md#7-错误码)。
+
+| 码 | 触发 | 强制点 |
+|---|---|---|
+| `RUNTIME_EFFECTIVE_CONFIG_MISMATCH` | 回显的 `effective_config_fingerprint` 与 AgyFlow 解析结果不一致 | A+R |
+| `WORKTREE_CONFIG_MISMATCH` | 同一 `project_id` 下 worktree 与有效配置绑定不一致 | A+R |
+| `ROUTE_UNAUTHORIZED` | Runtime 收到未授权角色、模型或回退 | R |
+
+### 8.3 响应规则
+
+错误响应只包含：稳定错误码、归一化字段路径（§6.2）、角色槽位、来源种类、必要时摘要后的值。原始未知键、令牌、凭据、完整模型输出一律不回显。
 
 ## 9. 版本与兼容
 
 - Profile `version = 1` 为本规格。新增可选字段需要 `version` 升版；删除或收紧语义同样升版。
 - 未知 `version` → `PROFILE_SCHEMA_INVALID`，不得按最新版猜测解析。
 - 全局配置 `schema = 1` 永远按当前行为解析；`schema = 2` 才启用 `[profiles]`。
-- 旧二进制读取 `schema = 2` 必须结构化拒绝，而不是忽略 `[profiles]` 后继续。
-- 本文档冻结后，任何字段命名变更都需要一次独立复审并更新 [验证矩阵](AGYFLOW_ROLE_ROUTING_VALIDATION_MATRIX.md)。
+- 旧二进制读取 `schema = 2` 必须返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` 与退出码 2。该行为已存在于 `src/config.rs`（`schema != 1` → `Error::Schema`），但当前没有专门测试；4A-2 必须补测试并把码固定。
+- 回滚需要同时降级二进制与配置文件；只降级二进制的旧二进制会拒绝 `schema = 2`（fail closed）。操作步骤见 `docs/INSTALLATION_AND_ROLLBACK.md`。
+- 本文档冻结后，任何字段命名或错误码变更都需要一次独立复审并更新 [验证矩阵](AGYFLOW_ROLE_ROUTING_VALIDATION_MATRIX.md)。

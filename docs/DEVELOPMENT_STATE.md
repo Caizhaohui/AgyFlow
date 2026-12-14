@@ -12,13 +12,13 @@
 | Runtime conformance | UNVERIFIED | binding 必须携带 release/audit revision；conformance 仍为自报契约缺失，部署内容一致性未验证 |
 | R2-A 全局策略 | DEPLOYED_2026-12-08 / REPOSITORY_AHEAD | 活动 V4.2 指纹仍为 `16b73f3e...`；仓库候选加入未部署的 routing 加固，迁移需单独授权 |
 | R2-B 门禁与契约 | HARDENED_CONTRACT_ONLY | `gate` 检查兼容性、契约协商、部署 root/revision 与运行时一致性后仍 fail closed；契约 v1 为 UNIMPLEMENTED，生产适配器不可用，Mock 仅用于测试 |
-| R2-C 可配置角色路由 | DESIGN_FROZEN_4A | 架构、Profile Schema、CLI 覆盖契约、Runtime 兼容性与验证矩阵已冻结；未实现、未改变运行时行为 |
+| R2-C 可配置角色路由 | DESIGN_AMENDED_PENDING_REVIEW | 五份文档已按 4A 设计复审的 6 个 P1 修订（错误码唯一词表、指纹分帧、授权谓词、dirfd 路径原语、effort 语义拆分、revision 绑定）；未实现、未改变运行时行为；修订后需再次只读复审 |
 | Runtime 配置权威 | DRIFT_CONFIRMED | 只读审计确认执行期路由来自 `routes.py` 代码常量，权威 `ROUTING.yaml`/`MODEL_REGISTRY.yaml` 不参与执行；Runtime 快照与活动副本哈希不同 |
-| 已验证代码提交 | `e799419488f67a3c31714e6b68ab7383cb874f59` | gate/契约硬化、conformance identity/issues 交叉校验、策略与 Registry 语义收紧、迁移 PATH 消除、恢复 marker 测试、artifact manifest 与隔离 authoritative smoke |
-| 当前树验证 | PASS（代码 revision `e799419`） | Slurm job `3520333`：Rust 11 unit + 18 CLI + 3 exit-code，Python 34 项，release 与隔离 smoke PASS；binary `df7533b6...b78b8f`，manifest `564164a0...db9ce` |
-| 当前独立审查 | `ACCEPT_WITH_LIMITATIONS`（绑定 `e799419`，第二轮复审）；无 P1、无当前可达 fail-open；遗留 2 个 P2（manifest 守卫位置、binding root canonical 语义）与若干 P3 | 第一轮绑定 `13cb5db`；历史 PASS 绑定 `dfca42e` / `e28733a`，均不能转移。复审未执行构建/测试，测试证据仍归属 Slurm job `3520333` |
+| 已验证代码提交 | `f4189a696a54c2123dfb2d41f05b1f86acb5ad94` | gate/契约硬化、conformance identity/issues 交叉校验、artifact 发布守卫前移、conformance 报告脱敏与格式校验、可配置角色路由设计冻结 |
+| 当前树验证 | PASS（代码 revision `f4189a6`） | Slurm job `3550483`：Rust 13 unit + 18 CLI + 3 exit-code，Python 34 项，release 与隔离 smoke PASS；binary `fd2281f8...ecf5d`，manifest `4ff91cb9...9d4d` |
+| 当前独立审查 | 代码：`ACCEPT_WITH_LIMITATIONS`（绑定 `e799419`，第二轮复审）；其 P2/P3 修复在 `f4189a6` 并通过 Slurm，但修复 diff 尚未单独复审。设计：4A 五份文档复审为 `AMEND_REQUIRED`，已修订待复审 | 第一轮绑定 `13cb5db`；历史 PASS 绑定 `dfca42e` / `e28733a`，均不能转移。复审未执行构建/测试，测试证据归属 Slurm job `3550483` |
 | Production activation | NOT_AUTHORIZED | 不启动 Runtime、不派发模型、不更改生产插件或活动策略 |
-| 下一阶段 | R2-C / 4A：实现约束集外置与 Profile 解析 | 4A-1 设计已冻结；实现需先通过只读复审。批次 4B 真实 Runtime 纵切片仍需 `allow_oma_patch` 或维护方分支 |
+| 下一阶段 | R2-C / 4A：修订文档复审通过后实现约束集外置与 Profile 解析 | 4A-1 设计经 `AMEND_REQUIRED` 后已修订，待再次只读复审。批次 4B 真实 Runtime 纵切片仍需 `allow_oma_patch` 或维护方分支 |
 
 本表是当前状态汇总。R0 能力细节见 [架构审计](R0_AUDIT_AND_ARCHITECTURE.md)，CLI 证据见 [兼容性矩阵](AGYCOLLAB_CLI_COMPATIBILITY_MATRIX.md)，Runtime 差异见 [conformance gap](V4.2_RUNTIME_CONFORMANCE_GAP.md)，测试和审查 provenance 见 [验证记录](VALIDATION_EVIDENCE.md) 与 [R1 审查记录](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md)。
 

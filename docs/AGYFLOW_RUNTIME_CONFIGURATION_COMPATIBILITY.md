@@ -111,9 +111,9 @@
 
 | 项 | 现状 | 影响 | 结论 |
 |---|---|---|---|
-| 项目身份 | `.agyflow/project.toml`（schema 1）共享于 linked worktree | 身份稳定 | 兼容 |
-| Profile 选择位置 | 新增 `.agyflow/profile.toml` | 不触碰身份文件 | 兼容 |
-| linked worktree 选择 | 每个 worktree 有独立 `.agyflow/` | 同一项目不同 worktree 可选择不同 Profile | 需 Runtime 按 worktree 绑定有效配置指纹 |
+| 项目身份 | `.agyflow/project.toml`（schema 1）位于**每个 worktree 根**；`project_id` 由 git common dir 派生并在 linked worktree 间共享 | 身份稳定，worktree 可区分 | 兼容 |
+| Profile 选择位置 | 新增 `.agyflow/profile.toml`，同样按 worktree 存放 | 不触碰身份文件 | 兼容 |
+| linked worktree 选择 | 每个 worktree 有独立 `.agyflow/`，同一 `project_id` 下可选择不同 Profile | 同一项目不同有效配置 | 需 Runtime 按 worktree 绑定有效配置指纹 |
 | 项目元数据写入 | `init` 原子创建 | 新文件不参与 `init` | 兼容，但 `config validate` 必须先存在 |
 | 策略覆盖 | `.agyflow/profile.toml` 不能含 `policy_dir` | 防止项目改变策略来源 | 强制 |
 | 单调性 | 项目只能选择全局允许的 Profile | 项目不能创造授权 | 强制 |
@@ -153,7 +153,7 @@ C1–C6 是 Profile 生效的最小集合；C7–C8 是 conformance `CONFORMANT`
 | linked worktree 配置分歧 | 中 | 同项目不同有效配置 | 绑定必须含 worktree 与有效配置指纹 |
 | `oma_cli.py status` 可写打开 | 高 | 会建目录、设 WAL | AgyFlow 永不调用；只用契约端点 |
 | dispatch 缺指纹 | 中 | 无法回溯当时配置 | C5 |
-| 配置热加载语义 | 低 | 未来可能需重启 | 先冻结「启动时加载一次 + 重启交接」 |
+| 配置热加载语义 | 低 | 未来可能需重启 | 已冻结「进程启动时加载一次；`gate` 与 `start` 各自解析并要求同一有效配置指纹」；重启交接仍待契约 |
 | 配置泄露 | 低 | Profile 可能含路径 | Schema 禁止凭据；输出脱敏 |
 
 ## 7. 验收条件（4B 入口）
@@ -175,7 +175,8 @@ C1–C6 是 Profile 生效的最小集合；C7–C8 是 conformance `CONFORMANT`
 - Runtime 在真实租约、真实项目、真实会话下的行为。
 - `registry/models.json` 是否仍被任何生产路径读取（仅确认 `m2_live_dispatch.py` 读取）。
 - 外部成本预算文件的当前状态与归属细节。
-- OpenCode / Antigravity 的 effort 控制与权限链证据。
+- OpenCode / Antigravity 的 effort 控制与权限链证据（`agy` 只能记为 `DECLARED`）。
+- `oma_runtime.py --max-concurrent` 的实际默认值；因此 v1 把声明并发收紧为 1。
 - 跨节点 `/proc` 静默检查（迁移限制，见 [R2-A](R2A_GLOBAL_POLICY_MIGRATION.md)）。
 
 这些限制不因本文件冻结而消失；它们必须在 4B 的真实纵切片中逐项关闭或明确记录。
