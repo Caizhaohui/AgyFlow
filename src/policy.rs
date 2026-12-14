@@ -102,34 +102,41 @@ struct Routing {
     complexity_levels: BTreeMap<String, String>,
 }
 
-/// Proof that `inspect` produced this value. The type and the field are private,
-/// so no other module can build a `Policy` literal; `PolicyRef::new` can
-/// therefore trust that inspection actually ran.
-#[derive(Clone, Copy, Debug)]
-struct Inspected;
-
+/// The report shape the CLI serialises. Every field that feeds an
+/// authorization decision is private, so `inspect` is the only production
+/// constructor: no other module can build a `Policy` literal or rewrite
+/// `validation`, `version` or `fingerprint`, and `PolicyRef` can therefore
+/// trust the values it reads. `runtime` stays crate-visible because it is not
+/// part of that proof.
 #[derive(Serialize)]
 pub struct Policy {
-    pub version: Option<&'static str>,
-    pub fingerprint: Option<String>,
-    pub source: &'static str,
-    pub registry: &'static str,
-    pub validation: &'static str,
-    pub reasons: Vec<&'static str>,
-    pub roles: Vec<String>,
-    pub controller_model: Option<String>,
-    pub controller_reasoning: Option<String>,
-    pub runtime: Runtime,
-    /// Not part of the JSON report.
-    #[serde(skip)]
-    inspected: Inspected,
+    version: Option<&'static str>,
+    fingerprint: Option<String>,
+    source: &'static str,
+    registry: &'static str,
+    validation: &'static str,
+    reasons: Vec<&'static str>,
+    roles: Vec<String>,
+    controller_model: Option<String>,
+    controller_reasoning: Option<String>,
+    pub(crate) runtime: Runtime,
 }
 
 impl Policy {
-    /// True for every value this module produced; there is no other way to
-    /// obtain one.
-    pub(crate) fn was_inspected(&self) -> bool {
-        matches!(self.inspected, Inspected)
+    pub(crate) fn version(&self) -> Option<&'static str> {
+        self.version
+    }
+
+    pub(crate) fn fingerprint(&self) -> Option<&str> {
+        self.fingerprint.as_deref()
+    }
+
+    pub(crate) fn validation(&self) -> &'static str {
+        self.validation
+    }
+
+    pub(crate) fn roles(&self) -> &[String] {
+        &self.roles
     }
 
     pub fn inspect(config: &Config) -> Self {
@@ -220,22 +227,31 @@ impl Policy {
             roles,
             controller_model: controller.map(|model| model.model_id.clone()),
             controller_reasoning: controller.map(|model| model.default_effort.clone()),
-            inspected: Inspected,
         }
     }
 }
 
 #[cfg(test)]
 impl Policy {
-    /// Test-only starting point. Callers may mutate the public fields; the
-    /// marker still records that this module built the value.
+    /// Test-only starting point for a successfully inspected policy.
     pub(crate) fn fixture() -> Self {
+        Self::fixture_with(Some("4.2"), Some(&"f".repeat(64)), "PASS")
+    }
+
+    /// Test-only builder for the `PolicyRef` rejection cases. Production code
+    /// has no equivalent: the fields are private and `inspect` is the only
+    /// constructor.
+    pub(crate) fn fixture_with(
+        version: Option<&'static str>,
+        fingerprint: Option<&str>,
+        validation: &'static str,
+    ) -> Self {
         Self {
-            version: Some("4.2"),
-            fingerprint: Some("f".repeat(64)),
+            version,
+            fingerprint: fingerprint.map(str::to_owned),
             source: "AUTHORITATIVE",
             registry: "PASS",
-            validation: "PASS",
+            validation,
             reasons: Vec::new(),
             roles: Vec::new(),
             controller_model: None,
@@ -252,8 +268,16 @@ impl Policy {
                 worker: "PASS",
                 blocked_reason: "",
             },
-            inspected: Inspected,
         }
+    }
+
+    pub(crate) fn set_roles(&mut self, roles: Vec<String>) {
+        self.roles = roles;
+    }
+
+    pub(crate) fn set_controller(&mut self, model: &str, reasoning: &str) {
+        self.controller_model = Some(model.to_owned());
+        self.controller_reasoning = Some(reasoning.to_owned());
     }
 }
 

@@ -139,13 +139,13 @@ pub fn evaluate(
 ) -> GateDecision {
     let mut blockers = Vec::new();
 
-    if policy.validation != "PASS" {
+    if policy.validation() != "PASS" {
         add(&mut blockers, "POLICY_VALIDATION_FAILED");
     }
-    if policy.version != Some("4.2") {
+    if policy.version() != Some("4.2") {
         add(&mut blockers, "POLICY_VERSION_NOT_V4_2");
     }
-    if policy.fingerprint.is_none() {
+    if policy.fingerprint().is_none() {
         add(&mut blockers, "POLICY_FINGERPRINT_UNAVAILABLE");
     }
     if !initialized {
@@ -200,7 +200,7 @@ pub fn evaluate(
         _ => add(&mut blockers, "RUNTIME_PROJECT_UNVERIFIED"),
     }
 
-    let ownership = adapter.ownership_status(project, policy.fingerprint.as_deref());
+    let ownership = adapter.ownership_status(project, policy.fingerprint());
     match ownership.state {
         "HELD" => {
             if ownership.project_id.as_deref() != Some(project.id.as_str()) {
@@ -218,7 +218,7 @@ pub fn evaluate(
             if ownership.revision.as_deref() != Some(revision) {
                 add(&mut blockers, "RUNTIME_OWNERSHIP_REVISION_MISMATCH");
             }
-            if ownership.policy_fingerprint.as_deref() != policy.fingerprint.as_deref() {
+            if ownership.policy_fingerprint.as_deref() != policy.fingerprint() {
                 add(&mut blockers, "RUNTIME_OWNERSHIP_POLICY_MISMATCH");
             }
             if ownership.worktree.as_ref() != Some(&project.root) {
@@ -238,7 +238,7 @@ pub fn evaluate(
         _ => add(&mut blockers, "RUNTIME_OWNERSHIP_UNVERIFIED"),
     }
 
-    let session = adapter.session_status(project, policy.fingerprint.as_deref());
+    let session = adapter.session_status(project, policy.fingerprint());
     match session.state {
         "BOUND" => {
             if session.project_id.as_deref() != Some(project.id.as_str()) {
@@ -256,7 +256,7 @@ pub fn evaluate(
             if !revision.is_empty() && session.revision.as_deref() != Some(revision) {
                 add(&mut blockers, "RUNTIME_SESSION_REVISION_MISMATCH");
             }
-            if session.policy_fingerprint.as_deref() != policy.fingerprint.as_deref() {
+            if session.policy_fingerprint.as_deref() != policy.fingerprint() {
                 add(&mut blockers, "RUNTIME_SESSION_POLICY_MISMATCH");
             }
         }
@@ -275,10 +275,10 @@ pub fn evaluate(
         _ => {}
     }
 
-    let conformance = adapter.conformance_status(project, policy.fingerprint.as_deref());
+    let conformance = adapter.conformance_status(project, policy.fingerprint());
     match conformance.state {
         "CONFORMANT" => {
-            if conformance.policy_fingerprint.as_deref() != policy.fingerprint.as_deref() {
+            if conformance.policy_fingerprint.as_deref() != policy.fingerprint() {
                 add(&mut blockers, "RUNTIME_CONFORMANCE_POLICY_MISMATCH");
             }
             if conformance.project_id.as_deref() != Some(project.id.as_str()) {
@@ -381,10 +381,10 @@ pub fn evaluate(
         revision: revision_out,
         blockers,
         policy: PolicySummary {
-            version: policy.version,
-            validation: policy.validation,
-            fingerprint: policy.fingerprint.clone(),
-            roles: policy.roles.clone(),
+            version: policy.version(),
+            validation: policy.validation(),
+            fingerprint: policy.fingerprint().map(str::to_owned),
+            roles: policy.roles().to_vec(),
         },
         project: ProjectSummary {
             id: project.id.clone(),
@@ -418,19 +418,20 @@ mod tests {
 
     fn policy() -> Policy {
         let mut policy = Policy::fixture();
-        policy.roles = [
-            "R0_CONTROLLER",
-            "R2_ARCHITECT",
-            "R3_PRIMARY_DEVELOPER",
-            "R4_SECONDARY_DEVELOPER",
-            "R7_SCIENTIFIC_ANALYST",
-            "R8_INDEPENDENT_REVIEWER",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        policy.controller_model = Some("gemini-4-hydrogen-medium".to_owned());
-        policy.controller_reasoning = Some("medium".to_owned());
+        policy.set_roles(
+            [
+                "R0_CONTROLLER",
+                "R2_ARCHITECT",
+                "R3_PRIMARY_DEVELOPER",
+                "R4_SECONDARY_DEVELOPER",
+                "R7_SCIENTIFIC_ANALYST",
+                "R8_INDEPENDENT_REVIEWER",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        );
+        policy.set_controller("gemini-4-hydrogen-medium", "medium");
         policy.runtime.root = Some(PathBuf::from("/tmp/runtime"));
         policy.runtime.release_revision = Some("b".repeat(40));
         policy.runtime.audited_code_revision = Some("c".repeat(40));

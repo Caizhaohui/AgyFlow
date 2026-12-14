@@ -211,7 +211,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
     }
     let config = Config::load(args.policy_dir.as_deref())?;
     let policy = Policy::inspect(&config);
-    let blocked_reason = if policy.validation != "PASS" {
+    let blocked_reason = if policy.validation() != "PASS" {
         "Authoritative V4.2 policy validation failed"
     } else {
         policy.runtime.blocked_reason
@@ -233,7 +233,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         Some(Command::Policy { json }) => report(
             &policy,
             json,
-            u8::from(policy.validation != "PASS" || policy.runtime.binding != "PASS") * 2,
+            u8::from(policy.validation() != "PASS" || policy.runtime.binding != "PASS") * 2,
         ),
         Some(Command::Gate {
             json,
@@ -273,7 +273,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
                     &project.root,
                 )
             });
-            let fail = policy.validation != "PASS"
+            let fail = policy.validation() != "PASS"
                 || policy.runtime.binding != "PASS"
                 || cli.iter().any(|probe| probe.state == "FAIL");
             report(
@@ -383,7 +383,7 @@ fn launch(
     if executable.is_none() {
         blockers.push("Antigravity executable unavailable");
     }
-    if status.policy.validation != "PASS" {
+    if status.policy.validation() != "PASS" {
         blockers.push("Authoritative V4.2 policy validation failed");
     }
     if !status.initialized {

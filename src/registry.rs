@@ -104,8 +104,21 @@ fn provider_is_addressable(provider: &str) -> bool {
         })
 }
 
+/// `EFFORT_UNVERIFIED` is a sentinel, not an effort a Profile may request. A
+/// model that declares it may not advertise any supported effort, and no model
+/// may list the sentinel itself; otherwise E1 (`supported`) could accept a
+/// declaration that E2 (`explicit`) was meant to stop.
+fn effort_declarations_are_consistent(model: &Model) -> bool {
+    !model
+        .supported_efforts
+        .iter()
+        .any(|effort| effort == "EFFORT_UNVERIFIED")
+        && (model.default_effort != "EFFORT_UNVERIFIED" || model.supported_efforts.is_empty())
+}
+
 /// Parses a registry document and accepts only the supported schema version,
-/// addressable model keys and providers, and well-formed exclusion entries.
+/// addressable model keys and providers, consistent effort declarations and
+/// well-formed exclusion entries.
 pub(crate) fn parse(doc: &str) -> Option<Registry> {
     serde_saphyr::from_str::<Registry>(doc)
         .ok()
@@ -129,6 +142,12 @@ pub(crate) fn parse(doc: &str) -> Option<Registry> {
                     .as_deref()
                     .is_none_or(provider_is_addressable)
             })
+        })
+        .filter(|registry| {
+            registry
+                .models
+                .values()
+                .all(effort_declarations_are_consistent)
         })
 }
 
@@ -281,6 +300,23 @@ excluded_providers:
         assert!(parse(DOC).is_some());
         assert!(parse(&DOC.replace("version: 2", "version: 1")).is_none());
         assert!(parse(&DOC.replace("v4.model-registry", "v4.other")).is_none());
+    }
+
+    #[test]
+    fn an_unverified_effort_cannot_be_advertised() {
+        let sentinel_default = DOC.replace(
+            "    default_effort: high\n    supported_efforts: [low, medium, high]",
+            "    default_effort: EFFORT_UNVERIFIED\n    supported_efforts: [low, medium, high]",
+        );
+        assert_ne!(sentinel_default, DOC);
+        assert!(parse(&sentinel_default).is_none());
+
+        let sentinel_supported = DOC.replace(
+            "    default_effort: high\n    supported_efforts: [low, medium, high]",
+            "    default_effort: high\n    supported_efforts: [EFFORT_UNVERIFIED]",
+        );
+        assert_ne!(sentinel_supported, DOC);
+        assert!(parse(&sentinel_supported).is_none());
     }
 
     #[test]

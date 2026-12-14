@@ -49,17 +49,17 @@ pub(crate) struct PolicyRef<'a> {
 }
 
 impl<'a> PolicyRef<'a> {
-    /// `None` unless the value came from `Policy::inspect`, returned
-    /// `validation = PASS`, carries a non-empty version and the 64 lowercase
-    /// hex digits `policy::digest` emits. A caller cannot obtain an
-    /// `AUTHORIZED` result from a hand-built policy.
+    /// `None` unless inspection passed, with a non-empty unpadded version and
+    /// the 64 lowercase hex digits `policy::digest` emits. `Policy`'s decision
+    /// fields are private, so in production every `&Policy` was built by
+    /// `Policy::inspect`; these shape checks are defence in depth and the
+    /// only way to exercise them is the crate's test builder.
     pub(crate) fn new(policy: &'a Policy) -> Option<Self> {
         let version = policy
-            .version
+            .version()
             .filter(|version| !version.is_empty() && version.trim() == *version)?;
-        let fingerprint = policy.fingerprint.as_deref()?;
-        (policy.was_inspected()
-            && policy.validation == "PASS"
+        let fingerprint = policy.fingerprint()?;
+        (policy.validation() == "PASS"
             && fingerprint.len() == 64
             && fingerprint
                 .bytes()
@@ -861,9 +861,7 @@ effort = "high"
     }
 
     fn validated_policy(fingerprint: &str) -> Policy {
-        let mut policy = Policy::fixture();
-        policy.fingerprint = Some(fingerprint.to_string());
-        policy
+        Policy::fixture_with(Some("4.2"), Some(fingerprint), "PASS")
     }
 
     fn validate(policy: &Policy) -> PolicyRef<'_> {
@@ -1010,30 +1008,14 @@ effort = "high"
     fn the_policy_reference_requires_a_passed_validation() {
         let good = "a".repeat(64);
         assert!(PolicyRef::new(&validated_policy(&good)).is_some());
-
-        let mut failed = validated_policy(&good);
-        failed.validation = "FAIL";
-        assert!(PolicyRef::new(&failed).is_none());
-
-        let mut unversioned = validated_policy(&good);
-        unversioned.version = None;
-        assert!(PolicyRef::new(&unversioned).is_none());
-
-        let mut empty_version = validated_policy(&good);
-        empty_version.version = Some("");
-        assert!(PolicyRef::new(&empty_version).is_none());
-
-        let mut padded_version = validated_policy(&good);
-        padded_version.version = Some(" 4.2 ");
-        assert!(PolicyRef::new(&padded_version).is_none());
-
-        // The marker is set by the constructor path only; fixtures live in
-        // `policy` so no other module can build the struct.
-        assert!(Policy::fixture().was_inspected());
-
-        let mut missing = validated_policy(&good);
-        missing.fingerprint = None;
-        assert!(PolicyRef::new(&missing).is_none());
+        // A failed inspection can never authorize, whatever the report says.
+        assert!(PolicyRef::new(&Policy::fixture_with(Some("4.2"), Some(&good), "FAIL")).is_none());
+        assert!(PolicyRef::new(&Policy::fixture_with(None, Some(&good), "PASS")).is_none());
+        assert!(PolicyRef::new(&Policy::fixture_with(Some(""), Some(&good), "PASS")).is_none());
+        assert!(
+            PolicyRef::new(&Policy::fixture_with(Some(" 4.2 "), Some(&good), "PASS")).is_none()
+        );
+        assert!(PolicyRef::new(&Policy::fixture_with(Some("4.2"), None, "PASS")).is_none());
 
         assert!(PolicyRef::new(&validated_policy("")).is_none());
         assert!(PolicyRef::new(&validated_policy(&"A".repeat(64))).is_none());
@@ -1188,6 +1170,21 @@ effort = "high"
         );
         let config = resolve_profile(&doc, &registry);
         assert!(codes(&config).contains(&"EFFORT_UNSUPPORTED"));
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn an_unsupported_mandated_effort_fails_e1_only() {
+        // The Architect keeps its mandated `high` and its model default, but
+        // the model no longer advertises support for it, so only E1 can fail.
+        let registry = registry::parse(&REGISTRY.replace(
+            "  codex_gpt_6_2_astra:\n    cli: codex\n    provider: chatgpt-plus\n    model_id: gpt-6.2-astra\n    default_effort: high\n    supported_efforts: [low, medium, high]",
+            "  codex_gpt_6_2_astra:\n    cli: codex\n    provider: chatgpt-plus\n    model_id: gpt-6.2-astra\n    default_effort: high\n    supported_efforts: [low, medium]",
+        ))
+        .expect("registry");
+        let config = resolve_profile(PROFILE, &registry);
+        assert!(codes(&config).contains(&"EFFORT_UNSUPPORTED"));
+        assert!(!codes(&config).contains(&"EFFORT_CONSTRAINT_CONFLICT"));
         assert_eq!(config.authorization, "NOT_AUTHORIZED");
     }
 
