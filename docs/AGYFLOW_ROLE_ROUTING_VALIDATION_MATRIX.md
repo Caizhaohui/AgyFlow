@@ -300,18 +300,19 @@
 | 4A-1 | 五份文档 + 只读复审（**已 PASS，绑定 `c11ef7a`**） | 任何代码或配置改动 |
 | 4A-2（已关闭） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 全部可执行路径；约束集已嵌入（`9ee2655`），Registry 解析与授权匹配已外置并强制 M1/M3/M5/M6/M7 与 effort 能力（`58c7a69`），排除条目归一化与 reviewer 身份等式见 `1d73ef0`/`d882056`；M3 模型家族、M8 参数钳制、M10 指纹绑定待 4A-3/4A-4 |
 | 4A-3.1（已关闭，`608ec6b`） | 结构层：64 KiB 边界、UTF-8/BOM、符号链接文件与目录、非普通文件、穿越名称；TOML 文档解析、头部、`defaults` 与角色字段、回退数量上限（R0/R2/R7/R8）与占位、违规路径脱敏、Schema §7.1 规范化指纹；`config validate` 的 `STRUCTURE` 阶段（无 `--profile` 返回 `PROFILE_NOT_RESOLVED`/退出 2；全局配置错误时更早失败关闭） | resolver、E1–E5、M5 授权判定与 `effective_fingerprint` 未实现；该阶段输出不得作为授权或派发依据 |
-| 4A-3.2（四轮复审，第四轮修复待复核） | `src/effective.rs`：Schema §7.2 授权谓词、E1–E5、回退伪槽位与顺序、能力下限、参数默认与逐角色覆盖、provenance、`agyflow/effective-config/v1` 规范化指纹；Registry `provider`、内嵌约束集版本/指纹/默认值、Agent 能力表与 ROUTING baseline 由支撑改动提供 | 命令层仍未接线（`config validate` 仍只到 `STRUCTURE`）；`effective` 不作为派发依据 |
+| 4A-3.2（已关闭，`b8b0387`/`3552725`） | `src/effective.rs`：Schema §7.2 授权谓词、E1–E5、回退伪槽位与顺序、能力下限、参数默认与逐角色覆盖、provenance、`agyflow/effective-config/v1` 规范化指纹；Registry `provider`、内嵌约束集版本/指纹/默认值、Agent 能力表与 ROUTING baseline 由支撑改动提供 | 命令层仍未接线（`config validate` 仍只到 `STRUCTURE`）；`effective` 不作为派发依据 |
 | 4A-3（当前） | 4A-3.2 实现子集在 `src::tests` 与 `tests/cli.rs` 全绿；§12.1 的 `IMPLEMENTED` 行均有实际测试且断言该规则，`DESIGNED`/待实现行明确标注；`LIM-04/05` 注明由全局上界覆盖，`CFG-11` 注明码待 4A-3.3 | 把 §12.1 的计划测试名当作已存在的覆盖证据；任一负例仅断言「非零退出」 |
 | 4A-4 | 授权记录与策略/Profile 指纹双向绑定 | 无授权的 Profile 进入 `AUTHORIZED` |
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现（两轮 `ACCEPT_WITH_LIMITATIONS` + 两轮 `AMEND_REQUIRED` → 第四轮修复 `b8b0387`/`3552725`，复核确认中），但命令层、授权记录、跨语言向量与部分覆盖项仍待落地；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定（`b8b0387`/`3552725`，复核确认中），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
+当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现（两轮 `ACCEPT_WITH_LIMITATIONS` + 两轮 `AMEND_REQUIRED` → 第四轮修复 `b8b0387`/`3552725`；第五轮复核 `ACCEPT_WITH_LIMITATIONS`，0 个 P2，已关闭；6 项 P3 随 4A-3.3），但命令层、授权记录、跨语言向量与部分覆盖项仍待落地；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定并关闭（`b8b0387`/`3552725`），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
 
 ## 15. 复审修订记录
 
 | 轮次 | 结论 | 处置 |
 |---|---|---|
+| 4A-3.2 第五轮（`b8b0387`） | `ACCEPT_WITH_LIMITATIONS`（**4A-3.2 关闭**；0 个 P1/P2） | 6 个 P3 随 4A-3.3：`DEVELOPMENT_STATE` 轮次摘要、CFG-FB-01/ EFFORT-06/ CAP-04 引用强度、信封顶层摘要说明、`runtime` 不属 `inspect` 证明的注释 |
 | 4A-3.2 第四轮（`964fafa`） | `AMEND_REQUIRED`（1 个 P2：`Policy` 决策字段仍为 `pub`，failed → PASS 改写可授权；6 处 §12.1 映射无专属断言） | 决策字段改为私有、`inspect` 成为唯一生产构造器；补齐 E1/EFFORT-06 与引用修正；CLI 信封改为 `effective` = `E`、自指字段留在信封层（`b8b0387`/`3552725`） |
 | 第一轮（4A 文档） | `AMEND_REQUIRED`（6 个 P1） | 补齐错误码词表、统一指纹与分帧、冻结授权谓词、改 dirfd 路径原语、拆分 effort 语义、记录 revision 绑定 |
 | 第二轮（`edd9404`） | `AMEND_REQUIRED`（0 个 P1；2 个 FAIL-P2 + 4 个 finding-P2） | 谓词 (c) 覆盖 R0/R7/R8 强制 effort；M8 补 `timeout_s` 上限；`E` 排除 `fingerprint_input` 自指；Runtime reason code 与 AgyFlow blocker 分层命名；通配码枚举；全局配置补 dirfd 规则 |

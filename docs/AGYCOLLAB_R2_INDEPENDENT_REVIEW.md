@@ -862,3 +862,14 @@ P3：CLI 信封仍把 `fingerprint`/`fingerprint_input` 嵌在 `effective` 内�
 | 结论 | 待复核（授权入口字段可见性变更） |
 
 处置：`Policy` 决策字段改为私有并只读访问，`inspect` 为唯一生产构造器，测试构造器移入 `#[cfg(test)]`；Registry 拒绝 `EFFORT_UNVERIFIED` 的已声明支持；新增 E1 与 `PolicyRef` 拒绝分支测试；§12.1 的六处映射改写并注明全局上界/码可见性；CLI 信封改为 `effective` = `E`，自指字段与 `provenance` 留信封层。失败作业 `3552721`（`gate` 直接读私有 `roles`）如实保留。
+
+## 4A-3.2 第五轮复核（2026-12-14，`b8b0387`/`d7eb6be`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `b8b0387`（代码）+ `d7eb6be`（文档），Slurm job `3552725` |
+| 结论 | **`ACCEPT_WITH_LIMITATIONS`（4A-3.2 关闭；0 个 P1/P2）** |
+
+关闭：第四轮 P2-1（`Policy` 决策字段私有 + `inspect` 唯一构造器，failed → PASS 改写无法再构造 `PolicyRef`）与 P2-2（MODEL-05/EFFORT-05/06/09/CAP-04/LIM-04/05/CFG-11 六处映射）。独立验证：JSON 键集不变；`runtime` 不在 `PolicyRef` 证明内；权威 Registry 15 项全部通过 `EFFORT_UNVERIFIED` 守卫；CLI 信封 `effective` 成员集与 `effective::Effective` 一致；`3552725` 摘要与文件一致。
+
+P3（随 4A-3.3）：`DEVELOPMENT_STATE` 的轮次摘要仍停在第三轮；CFG-FB-01 未引用角色级回退上限测试；CFG-EFFORT-06 引用的是 Registry 结构守卫而非 resolver 码；CFG-CAP-04 未在 resolver 层断言 `tool_permissions`；信封顶层 `profile`/`policy`/`constraints`/`authorization` 摘要未说明；`runtime` 的 crate 可见性应在注释中明确不属 `inspect` 证明。
