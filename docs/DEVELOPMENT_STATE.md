@@ -12,13 +12,13 @@
 | Runtime conformance | UNVERIFIED | binding 必须携带 release/audit revision；conformance 仍为自报契约缺失，部署内容一致性未验证 |
 | R2-A 全局策略 | DEPLOYED_2026-12-08 / REPOSITORY_AHEAD | 活动 V4.2 指纹仍为 `16b73f3e...`；仓库候选加入未部署的 routing 加固，迁移需单独授权 |
 | R2-B 门禁与契约 | HARDENED_CONTRACT_ONLY | `gate` 检查兼容性、契约协商、部署 root/revision 与运行时一致性后仍 fail closed；契约 v1 为 UNIMPLEMENTED，生产适配器不可用，Mock 仅用于测试 |
-| R2-C 可配置角色路由 | 4A_2_CONSTRAINTS_EMBEDDED | 4A-1 设计 PASS（绑定 `c11ef7a`）；4A-2 首个增量已嵌入约束集与严格解析器（`9ee2655`，M1/M2/M4/M6/M8 有测试）；Registry 解析器未外置，运行时行为未变 |
+| R2-C 可配置角色路由 | 4A_2_CLOSED | 4A-1 设计 PASS（绑定 `c11ef7a`）；4A-2 增量 1 嵌入约束集与严格解析器（`9ee2655`），增量 2 外置 Registry 解析与授权匹配（`58c7a69`）并强制 M1/M3/M5/M6/M7 与 effort 能力；Profile 解析尚未实现，运行时行为未变 |
 | Runtime 配置权威 | DRIFT_CONFIRMED | 只读审计确认执行期路由来自 `routes.py` 代码常量，权威 `ROUTING.yaml`/`MODEL_REGISTRY.yaml` 不参与执行；Runtime 快照与活动副本哈希不同 |
-| 已验证代码提交 | `9ee2655b16085ba328772ef440e73164716b1891` | 上述 R2-B 硬化 + 4A-2 嵌入式约束集（`constraints/v4.2-constraints.toml`）、严格 TOML 解析与冻结摘要；4A-1 设计文档绑定 `c11ef7a` |
-| 当前树验证 | PASS（代码 revision `9ee2655`） | Slurm job `3551031`：Rust 21 unit + 18 CLI + 3 exit-code，Python 34 项，release 与隔离 smoke PASS；binary `30d32e06...c8bc`，manifest `7278943e...c9ea` |
-| 当前独立审查 | 代码：`ACCEPT_WITH_LIMITATIONS`（绑定 `e799419`，第二轮复审）；`f4189a6` 的修复 diff 与 `9ee2655` 的 4A-2 增量均未单独复审。设计：4A-1 `PASS`（绑定 `c11ef7a`，`ACCEPT_WITH_LIMITATIONS`，3 项文档精度残留已修） | 第一轮绑定 `13cb5db`；历史 PASS 绑定 `dfca42e` / `e28733a`，均不能转移。复审未执行构建/测试，测试证据归属 Slurm job `3551031` |
+| 已验证代码提交 | `c97b0472b5e905cc583047966cc26c7b4b72e700` | 上述 R2-B 硬化 + 4A-2 嵌入式约束集（`constraints/v4.2-constraints.toml`，含 `[reviewer]` Agent pinning）+ Registry 解析与授权匹配外置（`src/registry.rs`、`src/agents.rs`）+ 排除条目归一化、reviewer 身份等式与 Provider 文法对齐（4A-2 关闭）；4A-1 设计文档绑定 `c11ef7a` |
+| 当前树验证 | PASS（代码 revision `c97b047`） | Slurm job `3551672`：Rust 41 unit + 18 CLI + 3 exit-code，Python 34 项，release 与隔离 smoke PASS；binary `0326eb00...5d9d`，manifest `31995200...9d4e`。`58c7a69` 由 `3551505`（36 unit）、`b4a4c67` 由 `3551575`（40 unit）、`1d73ef0` 由 `3551627`、`d882056` 由 `3551652`（41 unit）验证；`d78e536` 的作业 `3551486` 在 Clippy 阶段编译失败（101:0），未产生测试或产物 |
+| 当前独立审查 | 代码：`ACCEPT_WITH_LIMITATIONS`（绑定 `e799419`，第二轮复审）；`f4189a6` 的修复 diff 未单独复审。4A-2 增量 1：`ACCEPT_WITH_LIMITATIONS`（绑定 `9ee2655`，2 项 P2 + 4 项 P3 已在 `58c7a69` 闭合）；增量 2：`ACCEPT_WITH_LIMITATIONS`（绑定 `58c7a69`，2 项 P2 + 4 项 P3）；`b4a4c67` 复审留有排除归一化与 reviewer 身份谓词两项，已由 `1d73ef0` 修复并复审为 `ACCEPT`（4 个 P3）；`d882056` 与 `c97b047` 处理其 P3 并复审为 `ACCEPT`（1 个措辞 P3），4A-2 已关闭。设计：4A-1 `PASS`（绑定 `c11ef7a`，`ACCEPT_WITH_LIMITATIONS`，3 项文档精度残留已修） | 第一轮绑定 `13cb5db`；历史 PASS 绑定 `dfca42e` / `e28733a`，均不能转移。复审未执行构建/测试，测试证据归属 Slurm job `3551505` / `3551575` / `3551627` / `3551652` / `3551672` |
 | Production activation | NOT_AUTHORIZED | 不启动 Runtime、不派发模型、不更改生产插件或活动策略 |
-| 下一阶段 | R2-C / 4A-2：Registry 解析器外置与 M3/M5/M7/M9/M10 测试，随后 4A-3 Profile 解析 | 4A-1 已 PASS；约束集增量已在 `9ee2655` 通过 Slurm `3551031`。所有代码改动须经 Slurm 验证；4B 真实 Runtime 纵切片仍需 `allow_oma_patch` 或维护方分支 |
+| 下一阶段 | R2-C / 4A-3：Profile 文档解析、规范化指纹、Effective Configuration 解析与 `config validate/explain`、四个 `list` | 4A-1、4A-2 已关闭；4A-3 尚未开始。所有代码改动须经 Slurm 验证；4B 真实 Runtime 纵切片仍需 `allow_oma_patch` 或维护方分支 |
 
 本表是当前状态汇总。R0 能力细节见 [架构审计](R0_AUDIT_AND_ARCHITECTURE.md)，CLI 证据见 [兼容性矩阵](AGYCOLLAB_CLI_COMPATIBILITY_MATRIX.md)，Runtime 差异见 [conformance gap](V4.2_RUNTIME_CONFORMANCE_GAP.md)，测试和审查 provenance 见 [验证记录](VALIDATION_EVIDENCE.md) 与 [R1 审查记录](AGYCOLLAB_R1_INDEPENDENT_REVIEW.md)。
 

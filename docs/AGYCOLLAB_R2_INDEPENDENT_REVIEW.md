@@ -653,3 +653,99 @@ Both eighth-pass fixes work for the reported cases. The staging change introduce
 | P2-3 | 全局配置负例函数名改为 `symlinked_xdg_agyflow_dir_is_rejected`，避免与工作树 `.agyflow` 用例混淆 | 已修 |
 
 复审限制：未复现任何构建或测试；4A 设计不改变运行时行为；代码证据仍归属 Slurm job `3550483`（`f4189a6`）。
+
+## 4A-2 增量 1 复审（2026-12-14）
+
+| 项目 | 值 |
+|---|---|
+| 审查对象 | `constraints/v4.2-constraints.toml`、`src/constraints.rs`、`src/policy.rs`（`matches_constraints` 接线）、`src/main.rs` |
+| 审查 revision | `9ee2655`（= `183f8f8` + `9ee2655`；`72efd34` 为纯文档证据绑定，不计入） |
+| 结论 | **`ACCEPT_WITH_LIMITATIONS`**（0 个 P1；2 个 P2；4 个 P3） |
+| 验收 | 增量 1 可验收；允许在 `9ee2655` 之上继续增量 2 |
+
+逐项结论（0 个 FAIL）：Schema §5 与 TOML 逐字节相同（44 行）；M1/M2/M4/M6/M8 语义与声明一致，M3/M5/M7/M9/M10 未被文档声称已实现；8 个结构体全部 `deny_unknown_fields`，所有错误路径 fail closed 且不回显未知键；指纹公式、域隔离、801 字节含末尾换行、摘要 `85f27d64…374d` 全部实测吻合；约束集失败必经 `policy.validation = FAIL`；正常路径 JSON/退出码/`gate`/`start`/`resume` 零变化；Slurm `3551031` 的 revision、21/18/3/34 计数、binary `30d32e06…c8bc`、manifest `7278943e…c9ea` 与两份状态文档一致，且未把测试通过写成独立复审通过。
+
+| 项 | 内容 | 处置 |
+|---|---|---|
+| P2-1 | `matches_constraints` 只比 effort 与回退数量，不比 Controller CLI、回退 key 身份、reviewer 回退 key；交换两条 developer 回退可同时通过约束集与 `routing_valid` | 已在增量 2 修复：谓词补三项身份等式，并新增「内嵌契约与约束集身份一致」回归测试（`58c7a69`） |
+| P2-2 | `require_non_empty` / `forbid_additional` 无强制点；Registry 删除整段 `excluded_providers` 仍 `validation = PASS` | 已在增量 2 修复：`models_valid` 要求清单非空，`tests/cli.rs` 新增删除清单即退出码 2 的负例（`58c7a69`，`b4a4c67` 区分「清单缺失」与「清单损坏」） |
+| P3-1 | 约束集角色标签只校验形状，`role = "R9_ANYTHING"` 仍可加载 | 已在增量 2 修复：`check()` 把 5 组角色标签与常量逐项比对，并补 5 条负例 |
+| P3-2 | `check()` 不校验 M8 上限值，`[60, 3600]` 结构合法 | 以「抬高上限必须同时改摘要」的负例固定（`DigestMismatch`）；执行参数钳制仍属 4A-3，未声称已强制 |
+| P3-3 | 指纹公式只存在于 `DECISION_LOG`，未进入冻结 Schema §5 | 已纳入 Schema §5，并显式声明该摘要当前不参与对外指纹（M10 随 4A-3/4A-4） |
+| P3-4 | 未知字段负例只覆盖最后一个表；无错误 `schema` 字符串用例 | 已参数化为顶表 + 7 个表 + `schema` 字符串共 9 个负例 |
+
+复审边界：只读复审，未执行 `cargo`/测试/`sacct`，未读取生产策略、Runtime 或凭据；`COMPLETED / 0:0` 与 artifact 目录内容沿用文档已披露的 `UNVERIFIED` 状态。增量 2 的代码变更为 `58c7a69`，其验证证据与复审结论另行绑定，不得由本条转移。
+
+## 4A-2 增量 2 复审（2026-12-14）
+
+| 项目 | 值 |
+|---|---|
+| 审查对象 | `src/registry.rs`、`src/agents.rs`、`src/policy.rs`、`src/constraints.rs`、`tests/cli.rs` |
+| 审查 revision | `58c7a69`，Slurm job `3551505` |
+| 结论 | **`ACCEPT_WITH_LIMITATIONS`**（0 个 P1；2 个 P2；4 个 P3） |
+
+逐项结论：`safe_model_id`/`has_provider`/`is_excluded` 搬迁与旧实现一致，`compatible` 的条件序列与原 `compatible_model` 等价且仅单向收紧；M1/M5/M6（存在性）/M7/M9 与 effort (a)/(b) 规则有真实强制点与可失败测试；`authorization_scope` 缺失不会静默通过；JSON 键、退出码与 `gate`/`start`/`resume` 形态未变，有效输入 `reasons = []`；Slurm `3551505` 的 revision、36/18/3/34、binary `9cd8fe97…cffa`、manifest `c45fd57b…b3ce` 自洽。
+
+| 项 | 内容 | 处置 |
+|---|---|---|
+| P2-A | M3 的「回退 Agent 非 codex」只由 contract 数据 + `fallback.cli != reviewer.cli` 隐含；同时改两份内嵌文档即可让 reviewer=agy、fallback=codex 通过 | `b4a4c67`：约束集 `[reviewer]` 增 `agent`/`fallback_agent` 并强制二者不同，`reviewer_is_independent` 改为比对 Registry 模型 CLI 与 pin 值 |
+| P2-B | 空白排除条目使清单「非空但零排除」，M6 语义整体失效 | `b4a4c67`：`registry::parse` 拒绝空段/超长条目；CLI 负例区分「清单缺失」（registry PASS、validation FAIL）与「清单损坏」（registry FAIL）。复审判定：只闭合纯空白形态，归一化不一致仍在，见下节 |
+| P3-C | M6 测试只断言访问器，未覆盖闸门本身 | `b4a4c67`：抽出 `exclusion_source_is_usable` 并在 `models_valid` 消费，单测与 CLI 负例分别覆盖 |
+| P3-D | P3-3 的 Schema §5 公式在被审提交中未落地 | `b4a4c67` 随约束集字节变更同步落地 §5 代码块、公式、域隔离与「当前不参与对外指纹」说明 |
+| P3-E | 未知 CLI 由「任意非 codex 按默认 effort 放行」收紧为拒绝，未记录也无覆盖 | `b4a4c67`：新增 `unknown_agent_model` 用例，收紧写入本台账与验证记录 |
+| P3-F | `require_non_empty` 是装饰字段 | `b4a4c67`：新增 `exclusions_must_be_non_empty()` 并由闸门消费 |
+
+复审边界：只读，未执行 `cargo`/测试/`sacct`；`COMPLETED / 0:0` 与 artifact 沿用文档披露的 `UNVERIFIED` 状态。该结论不能转移给 `b4a4c67`。
+\n
+## 4A-2 增量 2 复审修复的复审（2026-12-14，`b4a4c67`）
+
+| 项目 | 值 |
+|---|---|
+| 审查对象 | `constraints/v4.2-constraints.toml`、`src/constraints.rs`、`src/registry.rs`、`src/policy.rs`、`tests/cli.rs`、Schema §5 |
+| 审查 revision | `b4a4c67`，Slurm job `3551575` |
+| 结论 | **`ACCEPT_WITH_LIMITATIONS`**（0 个 P1；1 个残留 P2；4 个 P3） |
+
+已闭合：P2-A 的「同时替换两份内嵌文档」路径被 Registry CLI 与 pin 值比对阻断（端到端 `validation = FAIL`）；P3-C 的 `exclusion_source_is_usable` 真被 `models_valid` 消费，CLI 负例能区分清单缺失与清单损坏；P3-E 的未知 CLI 用例只能由 `agents::lookup` 返回 `None` 通过；840 字节冻结代码块与 `948fcf23…ea13` 经独立重算吻合。
+
+| 项 | 内容 | 处置 |
+|---|---|---|
+| P2 残留 | 校验侧 `trim`、匹配侧原样比较，`"*"`、`" cursor"`、双空格分隔、块标量尾换行、`"a/*/"`、零宽空格仍「解析成功但永不命中」，M6 仍 fail-open | `1d73ef0`：校验与匹配共用 `segments()`；每段须为内置 Agent 名、`safe_model_id` 或合法 `<provider>/*<suffix>`；表驱动负例覆盖 8 种形状，另有正例证明带空格的条目仍能命中 |
+| P3-1 | `matches_constraints` 只比 Controller CLI，reviewer 身份只由 `compatible` 事后兜住；单侧对调内嵌合同仍使谓词为 true | `1d73ef0`：补 reviewer/fallback Agent 等式，并新增「对调两份内嵌 reviewer CLI 后 `matches_constraints` 与 `models_valid` 同时为 false」用例 |
+| P3-4 | 两处 CLI 排除负例追加重复 `excluded_providers` 键，serde 在解析阶段即失败，断言只证明 `registry = FAIL` | `1d73ef0`：改为替换原条目，断言 `registry = PASS` + `validation = FAIL`；`fixture/*-free` 用例先断言未修改注册表通过 |
+| P3-3 | `require_non_empty` 虽被读取，但 `check()` 固定其为 true，`false` 分支不可达 | `1d73ef0`：注释与 Schema §5 明确它是 `check()` 固定的不变量，不声称是可配置开关 |
+| P3-5 | 未知 CLI 的收紧实际发生在 `58c7a69`，`b4a4c67` 仅补覆盖；记录只落在未提交台账 | 已在本节与验证记录中写清「收紧随 `58c7a69`，`b4a4c67` 补覆盖」 |
+
+复审边界：只读，未执行 `cargo`/测试/`sacct`；`COMPLETED / 0:0` 与 artifact 沿用文档披露的 `UNVERIFIED` 状态。该结论绑定 `b4a4c67`，不得转移给 `1d73ef0`。
+
+## 4A-2 末轮复审（2026-12-14，`1d73ef0`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `1d73ef0`，Slurm job `3551627` |
+| 结论 | **`ACCEPT`**（0 个 P1/P2；4 个 P3） |
+
+闭合项：校验与匹配共用 `segments()` 归一化，`"*"`、`" cursor"`、双空格、块标量尾换行、`"a/*/"`、零宽空格、`"cursor/**"`、`"/*"` 全部被拒，且无过度排除；`matches_constraints` 的 reviewer 身份等式生效；两处 CLI 排除负例改为替换条目后真正证明清单被消费；候选注册表四条排除项静态判定全部通过；840 字节与 `948fcf23…ea13` 独立重算吻合。
+
+| 项 | 内容 | 处置 |
+|---|---|---|
+| P3-1 | Schema §5 与代码注释声称非空清单「必然命中」，但候选注册表就有 `grok`/`pi`/`omo`/`opencode-go`/`opencode/*-free` 等零命中条目 | `d882056`：改为「存在且可寻址」，并写明 M6 不保证覆盖全部应排除 Provider |
+| P3-2 | `models_valid` 对「对调内嵌 reviewer CLI」的拒绝来自 `compatible` 而非 pin；CLI suffix 用例缺 `assert_ne!` | `d882056`：注释写明拒绝层，补防呆断言 |
+| P3-3 | Provider 文法拒绝 `.`，与匹配侧字符串比较不一致；分段无长度上限 | `d882056`：接受 `.` 并复用 96 字节上限，新增点号 Provider 正例 |
+| P3-4 | 两条由 `check()` 保证的恒真断言 | `d882056`：注释标明其固定字面值，保留断言 |
+
+复审边界：只读，未执行 `cargo`/测试/`sacct`；artifact 内容沿用文档披露的 `UNVERIFIED` 状态。结论绑定 `1d73ef0`，不得转移给 `d882056`。
+
+## 4A-2 收尾复审（2026-12-14，`d882056`）
+
+| 项目 | 值 |
+|---|---|
+| 审查 revision | `d882056`，Slurm job `3551652` |
+| 结论 | **`ACCEPT`**（0 个 P1/P2；1 个措辞 P3） |
+
+闭合项：Provider 文法接受 `.` 且 provider/suffix 复用 96 字节上限，`"*"`/`"a/*/"`/`"/*"`/`"cursor/**"`/零宽仍被拒，`"deepseek.ai/*"` 可解析且可命中；注释与 Schema §5 不再声称「必然命中」；reviewer 身份用例注释区分 pin 层与 `compatible` 层；CLI suffix 负例补 `assert_ne!`；冻结摘要与 840 字节不变；41/18/3/34 与 artifact 摘要自洽。
+
+| 项 | 内容 | 处置 |
+|---|---|---|
+| P3-1 | 把「校验器能力边界」写成「M6 要求本身」，与架构文档的 M6 内容覆盖要求并读会误解 | `c97b047`：Schema §5 改为「校验器只保证存在且可寻址，内容覆盖由清单数据与审查保证，M6 要求不因此缩减」，代码注释示例改为「当前无对应模型的名字」 |
+
+**4A-2 关闭记录**：代码与契约面（M1/M3/M5/M6/M7/M9 的强制点、`registry`/`validation` 汇总、JSON 键、退出码、`gate`/`start`/`resume` 形态、冻结摘要）全部就位且有可失败用例。已知边界随 4A-2 关闭保留：M6 的清单内容覆盖由数据与审查保证、生产注册表条目 `UNVERIFIED`、M3 模型家族分离与 M8/M10 待 4A-3/4A-4。关闭绑定 `c97b047`（Slurm `3551672`）。

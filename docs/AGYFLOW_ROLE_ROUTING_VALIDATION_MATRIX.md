@@ -298,13 +298,13 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 | 阶段 | 必须全部通过 | 不得放行 |
 |---|---|---|
 | 4A-1 | 五份文档 + 只读复审（**已 PASS，绑定 `c11ef7a`**） | 任何代码或配置改动 |
-| 4A-2（当前） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10；约束集已嵌入（`9ee2655`，M1/M2/M4/M6/M8 测试就位），Registry 解析器待续 |
-| 4A-3 | CFG-ROLE/MODEL/EFFORT/FB/CAP/LIM/CFG/CLI 全绿；§12.1 逐行可追溯 | 任一负例仅断言「非零退出」 |
+| 4A-2（已关闭） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 全部可执行路径；约束集已嵌入（`9ee2655`），Registry 解析与授权匹配已外置并强制 M1/M3/M5/M6/M7 与 effort 能力（`58c7a69`），排除条目归一化与 reviewer 身份等式见 `1d73ef0`/`d882056`；M3 模型家族、M8 参数钳制、M10 指纹绑定待 4A-3/4A-4 |
+| 4A-3（当前） | CFG-ROLE/MODEL/EFFORT/FB/CAP/LIM/CFG/CLI 全绿；§12.1 逐行可追溯 | 任一负例仅断言「非零退出」 |
 | 4A-4 | 授权记录与策略/Profile 指纹双向绑定 | 无授权的 Profile 进入 `AUTHORIZED` |
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 相关项全部 `DESIGNED`；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。
+当前事实：Profile 相关项全部 `DESIGNED`；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制，但 Profile 解析、合并与授权记录尚不存在，`gate` 仍为 `DENY`。
 
 ## 15. 复审修订记录
 
@@ -315,3 +315,8 @@ Rust 与 Python 实现必须共享同一组向量文件（`tests/fixtures/finger
 | 第三轮（`b73120c`） | `AMEND_REQUIRED`（0 个 P1；5 个 P2） | 等价断言收窄到授权字段；冻结码优先级（专用码不得被 `POLICY_CONSTRAINT_CONFLICT` 覆盖）；reason code 改名 `WORKTREE_CONFIG_MISMATCH`；全局配置负例改为「补齐前 `BLOCKED`、不得删除」并补追溯；§7.3 补自指字段 |
 | 第四轮（`2d87d77`） | `AMEND_REQUIRED`（1 个 FAIL-P2 + 1 个 P2） | 全局配置负例改名到 `$XDG_CONFIG_HOME/agyflow`、根符号链接改判正例；补「同一事实命中多码」裁决 |
 | 第五轮（`c11ef7a`） | `ACCEPT_WITH_LIMITATIONS`（**4A-1 PASS**） | 三项文档精度残留（CFG-CFG-07 码列、`MODEL_EXCLUDED` 可达性、负例函数名）已按复核方最小修复落地；可进入 4A-2 |
+| 4A-2 增量 1（`9ee2655`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1） | P2-1 身份谓词、P2-2 排除清单强制已由增量 2 修复；P3-1 角色标签 pinning、P3-2 上限抬高负例、P3-3 指纹公式入 Schema §5、P3-4 未知字段负例扩面一并闭环 |
+| 4A-2 增量 2（`58c7a69`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1；2 个 P2 + 4 个 P3） | P2-A M3 回退 Agent 未冻结、P2-B 空白排除条目、P3-C 闸门测试、P3-D §5 未落地、P3-E 未知 CLI 收紧、P3-F 装饰字段；均由 `b4a4c67` 修复 |
+| 4A-2 增量 2 复审修复（`b4a4c67`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1） | 排除条目仅拒绝纯空白，`"*"`/前导空格/双空格/`"a/*/"` 仍可「解析成功但永不命中」（P2 残留）；`matches_constraints` 缺 reviewer 身份等式（P3）；两处 CLI 排除负例靠重复键在解析阶段失败。均由 `1d73ef0` 处理（job `3551627`），待末轮复审 |
+| 4A-2 末轮（`1d73ef0`） | `ACCEPT`（0 个 P1/P2；4 个 P3） | 排除归一化、reviewer 身份等式、CLI 负例证据力均闭合；P3 为措辞与文法对齐，由 `d882056` 处理（job `3551652`） |
+| 4A-2 收尾（`d882056`） | `ACCEPT`（0 个 P1/P2；1 个措辞 P3） | 文法对齐与上限、注释、断言防呆闭合；措辞由 `c97b047` 修正（job `3551672`） |
