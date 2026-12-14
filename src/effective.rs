@@ -266,16 +266,16 @@ pub(crate) fn resolve(
         authorization,
         origin: "FILE",
     };
-    let fingerprint_input = canonical(&effective);
+    let fingerprint_input = canonical(&effective)?;
     let fingerprint = fingerprint_of(&fingerprint_input);
-    EffectiveConfig {
+    Ok(EffectiveConfig {
         effective,
         fingerprint_input,
         fingerprint,
         authorization,
         violations,
         provenance,
-    }
+    })
 }
 
 fn limits(declared: &ExecuteParams, constraints: &Constraints) -> Limits {
