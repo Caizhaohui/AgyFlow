@@ -32,32 +32,31 @@ pub struct Args {
 
 impl Args {
     pub const fn json(&self) -> bool {
-        match self.command {
+        matches!(
+            self.command,
             Some(Command::Doctor { json: true })
-            | Some(Command::Status { json: true })
-            | Some(Command::Policy { json: true })
-            | Some(Command::Gate { json: true, .. })
-            | Some(Command::Contract { json: true })
-            | Some(Command::Config {
-                command:
-                    ConfigCommand::Validate { json: true, .. }
-                    | ConfigCommand::Show { json: true, .. }
-                    | ConfigCommand::Explain { json: true, .. },
-            })
-            | Some(Command::Profiles {
-                command: ListCommand::List { json: true },
-            })
-            | Some(Command::Roles {
-                command: ListCommand::List { json: true },
-            })
-            | Some(Command::Agents {
-                command: ListCommand::List { json: true },
-            })
-            | Some(Command::Models {
-                command: ModelsCommand::List { json: true, .. },
-            }) => true,
-            _ => false,
-        }
+                | Some(Command::Status { json: true })
+                | Some(Command::Policy { json: true })
+                | Some(Command::Gate { json: true, .. })
+                | Some(Command::Contract { json: true })
+                | Some(Command::Config {
+                    command: ConfigCommand::Validate { json: true, .. }
+                        | ConfigCommand::Show { json: true, .. }
+                        | ConfigCommand::Explain { json: true, .. },
+                })
+                | Some(Command::Profiles {
+                    command: ListCommand::List { json: true },
+                })
+                | Some(Command::Roles {
+                    command: ListCommand::List { json: true },
+                })
+                | Some(Command::Agents {
+                    command: ListCommand::List { json: true },
+                })
+                | Some(Command::Models {
+                    command: ModelsCommand::List { json: true, .. },
+                })
+        )
     }
 }
 
@@ -778,8 +777,9 @@ fn roles_list(json: bool) -> Result<u8, Error> {
     report.roles = Some(
         profile::KNOWN_SLOTS
             .iter()
+            .copied()
             .map(|slot| RoleEntry {
-                slot: *slot,
+                slot,
                 authorization: if profile::AUTHORIZED_SLOTS.contains(slot) {
                     "AUTHORIZED"
                 } else {
