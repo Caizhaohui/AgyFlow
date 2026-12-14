@@ -1,12 +1,77 @@
 # 阶段路线图
 
-| 阶段 | 交付门槛 |
-|---|---|
-| R1 | 封闭式 Rust CLI、项目标识、策略与 Runtime 绑定检查、隔离验证 |
-| R2 | 在现有 Runtime 上发布版本化只读项目状态及授权 Dispatch 契约。仓库门禁已硬化：授权路径禁止策略覆盖，gate 必须协商契约、兼容性并绑定部署身份。全局活动包尚未迁移显式 Architect effort 加固；真实 Runtime 契约仍为 `UNIMPLEMENTED`，派发保持 `DENY` |
-| R3 | 会话引用与项目、Worktree、revision、策略绑定。进程与 Slurm reconciliation、单写锁、租约代际和幂等恢复 |
-| R4 | 验证真实 headless 流式事件与停止条件。原生 TUI 同时只允许单个持有者，调度职责必须互斥 |
-| R5 | 授权后的隔离长稳和跨项目测试，包括退出、重复分派、恢复、配额和修订 |
-| R6 | 二进制、依赖检查、插件资源、升级、回退、迁移与运行手册 |
+本路线图区分**已实现**、**已冻结待实现**、**需授权**三类工作。任何阶段都不构成生产激活授权。
 
-本轮授权覆盖 R2-A 全局策略统一与 R2-B 策略执行门禁。OMA 源码修改范围仍为 `adapter_and_contract_only`。在 Runtime 实现只读项目状态、原子所有权、会话绑定和 conformance 报告之前，不启用任何真实会话或调度。
+## 1. 阶段总表
+
+| 阶段 | 交付门槛 | 当前状态 |
+|---|---|---|
+| R1 | 封闭式 Rust CLI、项目标识、策略与 Runtime 绑定检查、隔离验证 | 已交付 |
+| R2-A | 全局策略统一为 V4.2 | 2026-12-08 已部署；仓库候选领先一个安全性修正 |
+| R2-B | 版本化只读 Runtime 契约与确定性门禁 | 已硬化；契约 v1 为 `UNIMPLEMENTED`，真实派发保持 `DENY` |
+| R3 | 会话引用与项目、Worktree、revision、策略绑定；进程与 Slurm reconciliation、单写锁、租约代际、幂等恢复 | 未开始；依赖 R2-B 真实纵切片 |
+| R4 | 真实 headless 流式事件与停止条件；原生 TUI 单持有者 | 未开始 |
+| R5 | 授权后的隔离长稳与跨项目测试 | 未开始 |
+| R6 | 二进制、依赖、插件资源、升级、回退、迁移与运行手册 | 未开始 |
+| **R2-C / 4A** | **可配置角色路由：架构、Schema、CLI、兼容性、验证矩阵冻结** | **本轮冻结；未实现** |
+| **R2-C / 4B** | **Runtime 契约 v2：Effective Configuration 消费与只读纵切片** | **阻塞：需 `allow_oma_patch` 或维护方分支** |
+| **R2-C / 4C** | **原子 ownership/session 与 `start`/`resume` 放开** | **阻塞：需 4B 完成与独立复审** |
+
+## 2. R2-C 子阶段
+
+| 子阶段 | 内容 | 前置 | 验收 |
+|---|---|---|---|
+| 4A-1 | 五份设计文档与约束矩阵冻结 | 无 | 只读独立复审；零代码/零配置改动 |
+| 4A-2 | 约束集外置、Registry 解析器、约束指纹 | 4A-1 复审 | M1–M10 全部有测试；现有 CLI 输出不变 |
+| 4A-3 | Profile 解析、合并、provenance、`config validate/explain`、四个 `list` | 4A-2 | 负例矩阵全覆盖；不接触 Runtime |
+| 4A-4 | Profile 授权记录格式与迁移工具 | 4A-3 | 授权记录与策略/Profile 指纹双向绑定 |
+| 4B | Runtime 契约 v2 与配置消费 | 4A-4 + OMA 授权 | 真实只读 `conformance_report` 回显有效配置指纹；`gate` 仍因租约/会话 `DENY` |
+| 4C | ownership/session 原子化 | 4B 通过 | 端到端隔离测试 + 独立复审；才允许 `ALLOW` |
+
+## 3. 现有实现、拟新增能力与依赖
+
+| 能力 | 现状 | 目标阶段 | 依赖 |
+|---|---|---|---|
+| 策略四文件读取与指纹 | 已实现 | — | — |
+| Registry 结构/授权/排除校验 | 已实现 | — | — |
+| 六角色、四复杂度、Architect effort | 已实现（候选包） | 活动迁移 | 迁移授权 |
+| 授权路径拒绝策略覆盖 | 已实现 | — | — |
+| 兼容性/契约/conformance/部署身份门禁 | 已实现（Mock 验证） | — | 真实 adapter |
+| 多 Profile 与角色→模型选择 | 未实现 | 4A-2/4A-3 | 约束集外置 |
+| `config validate/show/explain`、四类 `list` | 未实现 | 4A-3 | Profile 解析 |
+| `--profile` / `--role-model` / `--role-effort` | 未实现 | 4A-3 | CLI 契约 |
+| 有效配置指纹与 provenance | 未实现 | 4A-2/4A-3 | 规范化算法 |
+| Profile 授权记录 | 未实现 | 4A-4 | 格式决策 |
+| Runtime 配置消费 | 未实现 | 4B | OMA 授权 |
+| 只读 `project_status` / `conformance_report` | 未实现 | 4B | OMA 授权 |
+| 原子 ownership/session | 未实现 | 4C | 4B |
+
+## 4. 兼容性风险
+
+| 风险 | 影响 | 处理 |
+|---|---|---|
+| 三份配置权威（活动目录、Runtime 快照、代码常量） | 选择与执行可能不一致 | 三层职责冻结；Runtime 快照只读 |
+| 活动策略未迁移 Architect effort 加固 | 用硬化学法校验活动包会 FAIL | 迁移前保持 fail closed；迁移单独授权 |
+| Profile 与 `ROUTING.yaml` 绑定不一致 | 可能成为绕过授权的通道 | 无授权记录即 `NOT_AUTHORIZED` |
+| 项目级模型选择 | 可能绕过全局授权 | Profile 只能从 Registry 授权集合选择；项目只能选允许的 Profile |
+| linked worktree 配置分歧 | 同项目不同有效配置 | 绑定必须含 worktree 与有效配置指纹 |
+| Runtime 逐调用配置缺失 | CLI 覆盖无法生效 | 授权命令拒绝覆盖；诊断命令强制 `--dry-run` |
+| OpenCode effort 未验证 | 可能伪造 reasoning 控制 | 能力三态；未验证即不得声明 |
+| 旧二进制读取 `schema = 2` | 静默忽略新配置 | 结构化拒绝 |
+
+## 5. 验收条件（全局）
+
+任何阶段放行必须同时满足：
+
+1. Slurm 全量验证：fmt、Clippy、Rust 单元/CLI/exit-code、Python、release、smoke、artifact manifest。
+2. 文档绑定「已验证 revision ↔ 验证作业 ↔ 二进制与 manifest 哈希」。
+3. 独立只读复审明确绑定被审 revision；修复 diff 需再次复审或显式记录限制。
+4. 隔离 fixture；不触碰生产项目、会话、Runtime 数据、全局插件、规则或凭据。
+5. `Cargo.lock` 入库；仅本地 commit。
+6. 生产激活、活动策略迁移、生产插件/策略修改、OMA 源码修改各自单独授权。
+
+## 6. 当前边界
+
+本轮授权覆盖 R2-C / 4A 的**设计与契约冻结**，以及既有 R2-B 硬化维护。OMA 源码修改范围仍为 `adapter_and_contract_only`。
+
+在 Runtime 实现只读项目状态、原子所有权、会话绑定与 conformance 报告之前，不启用任何真实会话或调度；`gate` 保持 `DENY`，`start` / `resume` 保持 `BLOCKED`。

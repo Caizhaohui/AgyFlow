@@ -24,3 +24,12 @@
 | Mock 适配层仅用于测试 | 证明 `ALLOW` 正向路径可达，不暴露为生产绕过开关 |
 | 门禁角色来自活动 Routing | 未知或 V4.0 遗留角色返回 `ROLE_UNKNOWN` / `ROLE_NOT_AUTHORIZED` |
 | 策略统一不等于派发授权 | Runtime 执行层未对齐时 `gate` 保持 `DENY`，`start` / `resume` 保持 `BLOCKED` |
+| Profile 是选择，`ROUTING.yaml` 是授权 | 防止项目配置成为绕过全局授权的第二套路由权威；无授权记录只能 `NOT_AUTHORIZED` |
+| 模型只能按 Registry key 引用 | 禁止伪造 `model_id`；Provider 与 Agent 由 Registry/内置表决定，配置文件不得创造新条目 |
+| 无 Profile 授权记录格式前不启用绑定 | v4.2 只有默认绑定；先冻结格式（ROUTING 升版或独立授权文件），再实现 |
+| 授权命令拒绝模型/effort 覆盖 | Runtime 无按请求传配置的原子接口；允许覆盖会形成不可审计的派发路径 |
+| 诊断覆盖必须带 `--dry-run` | 防止覆盖结果被脚本当作稳定配置消费 |
+| Effective Configuration 指纹绑定策略与约束集 | 任一输入变化都必须改变绑定，避免选择性漂移 |
+| 能力采用三态且 `DECLARED` 不满足下限 | OpenCode effort 与 session/tool 权限尚无证据，不得凭声明放行 |
+| linked worktree 绑定必须含 worktree | 同一项目身份可有不同有效配置，避免跨 worktree 配置串用 |
+| 4A 阶段零代码改动 | 先冻结设计与契约，再实施；避免在授权未定时引入可执行路径 |

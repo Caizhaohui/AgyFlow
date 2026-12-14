@@ -570,3 +570,36 @@ Both eighth-pass fixes work for the reported cases. The staging change introduce
 两个 P2 的修复为：`CONFORMANT` 且 `issues` 非空时返回 `RUNTIME_CONFORMANCE_ISSUES_REPORTED`；conformance 报告必须回传 `audited_code_revision` 并与 binding 相等，否则分别返回 `MISMATCH` 或 `UNAVAILABLE`。P3 修复包括文档门禁序列与历史结果区分、Rust/Python binding root 均拒绝 symlink 成分、/proc 检查范围成文、manifest 拒绝空 host triple 或缺失 Cargo.lock，以及 Registry 内容完整性由指纹 pinning 承担的说明。
 
 剩余边界不变：活动策略尚未迁移显式 Architect effort；真实 Runtime、lease/session、conformance 与生产激活均未授权。
+
+## 第二轮复审：修复 diff 绑定 `e799419`（2026-12-10）
+
+| 项目 | 值 |
+|---|---|
+| 审查 code revision | `e799419488f67a3c31714e6b68ab7383cb874f59` |
+| 审查时 docs HEAD | `786f061`（`src/`、`scripts/`、`tests/` 与 `e799419` 字节一致） |
+| 上轮被审 revision | `13cb5db1a8293ffca02c32af66d91f53ef86bfaf` |
+| 同轮 Slurm | job `3520333`，`COMPLETED / 0:0` |
+| 结论 | `ACCEPT_WITH_LIMITATIONS`；无 P1，无当前可达 fail-open |
+| 修复正确性 | 两个 P2 判定位置正确、阻断码不可被后续逻辑覆盖、`None` 组合全覆盖、新字段所有构造点已初始化 |
+| 新增 P2-1 | manifest 守卫位于二进制发布与摘要打印之后，守卫失败会留下无 manifest 的「已验证」外观产物 |
+| 新增 P2-2 | `deployed_runtime_path` 新增 canonical 强制，但要求未写入 binding 契约，且失败原因不可区分 |
+| 新增 P3 | 格式校验被相等比较替代、新拒绝分支测试不足、`issues` 无界回显、字段名与契约不一致、契约未定义 audit revision 等 |
+
+本轮 PASS 的适用范围与限制：
+
+- 结论只绑定 `e799419` 的代码；`786f061` 及之后仅有文档增量，不能把结论扩展到后续代码 revision。
+- 复审未执行构建或测试；11 unit + 18 CLI + 3 exit-code、34 项 Python、release 与隔离 smoke 的证据仍归属 job `3520333`，属未独立复现。
+- 不覆盖真实 Runtime、lease/session、conformance 实现，不构成活动策略迁移或生产激活许可。
+- `P2-1` / `P2-2` 与新增 P3 见「后续加固」；在修复并重新验证前，`e799419` 只能记为 `ACCEPT_WITH_LIMITATIONS`。
+
+## 后续加固（第二轮复审遗留）
+
+| 项 | 内容 | 状态 |
+|---|---|---|
+| P2-1 | 把 host triple / `Cargo.lock` 守卫上移到产物发布之前；摘要行只在 manifest 成功发布后打印 | 待修复 |
+| P2-2 | 在 binding 契约中写明 canonical 要求；为 binding root 失败提供可区分原因码 | 待修复 |
+| P3-1 | audited revision 交叉比较前先做格式校验 | 待修复 |
+| P3-3 | 限制 `issues` 条数与单条长度 | 待修复 |
+| P3-6 | 把 `CONFORMANT ⇒ issues 为空` 加入机器可读 `guarantees` | 待修复 |
+| P3-9 | 修正 `VALIDATION_EVIDENCE` 对 job `3520333` 增量的归因 | 待修复 |
+| P3-11 | `R2_POLICY_ENFORCEMENT.md` 表头状态改为 `HARDENED_CONTRACT_ONLY` | 待修复 |

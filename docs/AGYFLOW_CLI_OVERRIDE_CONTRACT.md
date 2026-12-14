@@ -1,0 +1,261 @@
+# AgyFlow CLI 覆盖契约
+
+状态：`DESIGN_FROZEN_4A`（候选接口冻结，未实现）。
+
+本文件冻结可配置角色路由的 CLI 表面：命令分类、覆盖语法、优先级、退出码、JSON 形状与审计要求。目标是**增量兼容**现有 CLI；现有 `doctor` / `status` / `policy` / `gate` / `contract` / `start` / `resume` / `init` 的名称、退出码语义与已有 JSON 键不得改变。
+
+配套：[架构](AGYFLOW_ROLE_CONFIGURATION_ARCHITECTURE.md)、[Schema](AGYFLOW_PROFILE_SCHEMA_SPEC.md)、[Runtime 兼容性](AGYFLOW_RUNTIME_CONFIGURATION_COMPATIBILITY.md)、[验证矩阵](AGYFLOW_ROLE_ROUTING_VALIDATION_MATRIX.md)。
+
+## 1. 原则
+
+1. **诊断不等于授权。** 新增命令只能产生解析、校验与解释结果，不能产生派发、租约、会话或进程。
+2. **覆盖不能绕过约束。** CLI 覆盖优先级高于项目配置，但永远低于 Mandatory Policy Constraints。
+3. **授权命令收紧。** `gate` / `start` / `resume` 不接受模型或 effort 覆盖；`--profile` 只允许复述已解析结果。
+4. **一次解析。** 每个命令先构造 Effective Configuration，再执行完整 Policy Conformance Validation，最后才输出。
+5. **稳定输出。** JSON 键为契约；新增键必须可选，不得重命名或改变类型。
+6. **不回显敏感值。** 未知角色键、未知字段原文、令牌、凭据、模型输出一律不回显。
+
+## 2. 命令分类
+
+| 命令 | 类别 | 读取 Runtime | 改变系统 | 覆盖 |
+|---|---|---|---|---|
+| `profiles list` | 诊断 | 否 | 否 | 不接受 |
+| `roles list` | 诊断 | 否 | 否 | 不接受 |
+| `agents list` | 诊断 | 否 | 否 | 不接受 |
+| `models list` | 诊断 | 否 | 否 | 不接受（可按角色过滤） |
+| `config show` | 诊断 | 否 | 否 | 接受 |
+| `config validate` | 诊断 | 否 | 否 | 接受 |
+| `config explain` | 诊断 | 否 | 否 | 接受 |
+| `doctor` | 诊断 | 只读探针 | 否 | 接受 `--profile` |
+| `status` / `policy` / `contract` | 诊断 | 否 | 否 | 不适用（`policy` 仍支持 `--policy-dir`） |
+| `gate` | 授权前置 | 只读契约 | 否 | 拒绝模型/effort 覆盖 |
+| `start` / `resume` | 授权 | 只读契约 | **是（未来）** | 拒绝模型/effort 覆盖 |
+| `init` | 项目元数据 | 否 | 是（本地） | 不接受 |
+
+`gate` 仍是预检，不持有任何凭据。真实 dispatch 必须由 Runtime 在事务内复核策略指纹、有效配置指纹、租约与 revision。
+
+## 3. 授权命令与诊断命令
+
+### 3.1 `gate` / `start` / `resume`
+
+- 拒绝 `--role-model`、`--role-effort`：`OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION`，退出码 2。
+- 接受 `--profile <name>` 仅当它等于解析结果（项目选择优先，其次全局默认）。不一致 → `PROFILE_OVERRIDE_NOT_ALLOWED`；无解析结果 → `PROFILE_NOT_RESOLVED`。
+- 继续拒绝 `--policy-dir`（现状不变）。
+- 当 Effective Configuration 未被 Runtime 绑定时，追加 `PROFILE_UNBOUND` 阻断码。v4.2 契约下这是恒定状态，因此 `gate` 仍为 `DENY`。
+- `start` / `resume` 继续返回 `BLOCKED`，不构造 launch argv。
+
+### 3.2 诊断命令
+
+- 接受 `--profile`、`--role-model`、`--role-effort`、`--dry-run`。
+- 输出必须包含 `binding = "NOT_BOUND"` 与 `authorization` 状态，避免被误读为可派发。
+- 使用覆盖时必须显式传入 `--dry-run`，否则 `DRY_RUN_REQUIRED_FOR_OVERRIDE`。理由：覆盖结果不允许被脚本当作稳定配置消费。
+- 诊断命令永不接触 Runtime 数据库、租约、任务或会话。
+
+## 4. 选项语法
+
+| 选项 | 取值 | 可重复 | 说明 |
+|---|---|---|---|
+| `--profile <NAME>` | `[a-z0-9][a-z0-9._-]{0,63}` | 否 | 选择 Profile |
+| `--role-model <ROLE>=<KEY>` | 角色别名或槽位名；Registry key | 是 | 覆盖角色模型 |
+| `--role-effort <ROLE>=<EFFORT>` | 角色别名；`low`\|`medium`\|`high`\|`xhigh`\|`max`\|`ultra` | 是 | 覆盖 reasoning effort |
+| `--dry-run` | 无值 | 否 | 声明无副作用；覆盖时为必需 |
+| `--json` | 无值 | 否 | 机器可读输出 |
+
+语法规则：
+
+1. 值必须形如 `A=B`，两侧非空；`ROLE` 先经现有别名表规范化为槽位名。
+2. 未知角色 → `ROLE_UNKNOWN`；已知未授权槽位 → `ROLE_NOT_AUTHORIZED`。
+3. 同一角色重复覆盖 → `CONFIG_SOURCE_CONFLICT`。
+4. 覆盖值为空的 `A=` 或缺少 `=` → `OVERRIDE_SYNTAX_INVALID`。
+5. 覆盖不得包含原始 `model_id`、Provider 或 Agent；这些只能由 Profile 与 Registry 决定。尝试覆盖 → `OVERRIDE_FIELD_NOT_ALLOWED`。
+6. 覆盖值不得以 `-` 开头，不得包含空白或控制字符。
+
+角色别名沿用现有映射：`controller`、`architect`、`developer` / `complex_developer`、`routine_developer`、`reviewer` / `independent_reviewer`、`scientist` / `scientific_analyst`。输出始终使用规范槽位名。
+
+## 5. 覆盖与优先级
+
+```text
+Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile > Global Defaults > Built-in Defaults
+```
+
+- 覆盖逐字段生效，不整文档替换。
+- 覆盖违反强制约束 → `*_CONSTRAINT_CONFLICT`，不自动纠正。
+- 覆盖不改变 Registry 授权：覆盖目标 key 仍须 enabled、未排除、授权范围覆盖该槽位。
+- 覆盖不改变 Profile 指纹；但它改变 `effective_fingerprint`，并在 `provenance` 中标记 `CLI` 为获胜来源。
+
+## 6. 退出码
+
+| 码 | 含义 |
+|---|---|
+| `0` | 结构校验 PASS，且（若适用）授权记录成立、`authorization = AUTHORIZED` |
+| `2` | 任意违规、未授权、未绑定、覆盖被拒绝、输出写入失败 |
+
+沿用现有约定：`policy` 在 `validation != PASS` 或 `runtime.binding != PASS` 时返回 2。新命令不引入第三个退出码，避免调用方需要新增分支。
+
+`config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。在 4A-4 授权记录格式冻结前，任何偏离 `ROUTING.yaml` 的 Profile 都返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0。
+
+## 7. JSON 契约
+
+统一信封（所有 `config *` 与 `profiles/roles/agents/models list`）：
+
+```json
+{
+  "schema": "agyflow.config",
+  "version": 1,
+  "command": "config.validate",
+  "state": "PASS",
+  "validation": "PASS",
+  "authorization": "NOT_AUTHORIZED",
+  "binding": "NOT_BOUND",
+  "dry_run": true,
+  "profile": {"name": "scientific-hpc", "fingerprint": "…64…", "path": "/abs/…"},
+  "policy": {"version": "4.2", "fingerprint": "…64…", "source": "AUTHORITATIVE"},
+  "constraints": {"version": "1", "fingerprint": "…64…"},
+  "effective": {
+    "fingerprint": "…64…",
+    "defaults": {"timeout_s": 1800, "max_attempts": 4, "max_repair_rounds": 3, "concurrency": 1},
+    "roles": {
+      "R3_PRIMARY_DEVELOPER": {
+        "agent": "opencode",
+        "provider": "zhipuai-coding-plan",
+        "model": "opencode_glm_5_4",
+        "effort": null,
+        "timeout_s": 3600,
+        "required_capabilities": ["model_call", "worktree_write"],
+        "fallbacks": []
+      }
+    }
+  },
+  "sources": [
+    {"kind": "GLOBAL", "path": "/home/u/.config/agyflow/config.toml", "sha256": "…"},
+    {"kind": "PROFILE", "id": "scientific-hpc", "path": "/abs/…", "sha256": "…"},
+    {"kind": "PROJECT", "path": "/work/.agyflow/profile.toml", "sha256": "…"}
+  ],
+  "provenance": {
+    "roles.R3_PRIMARY_DEVELOPER.model": {"winner": "PROFILE", "shadowed": ["GLOBAL", "BUILTIN"]}
+  },
+  "violations": [
+    {"code": "MODEL_NOT_AUTHORIZED_FOR_ROLE", "role": "R3_PRIMARY_DEVELOPER", "field": "model", "source": "PROFILE"}
+  ],
+  "next": "Resolve the listed violations before requesting Runtime binding"
+}
+```
+
+稳定性要求：
+
+- `schema` / `version` 为信封契约；新增键只允许追加。
+- `effort` 在未声明且模型不暴露控制时为 `null`（JSON），不得伪造成 `"EFFORT_UNVERIFIED"` 模型值。
+- `violations` 顺序稳定：按流水线阶段、再按角色槽位名、再按字段名排序。
+- `sources` 只含实际读取的文件；不存在的来源省略。
+- 不回显原始未知键；错误信息只带字段路径。
+
+非 JSON 模式沿用现有扁平分栏打印（`key = value`），数组按行展开。
+
+## 8. 命令规格
+
+### 8.1 `profiles list`
+
+列出可见 Profile：名称、路径、指纹、是否在当前项目允许、是否已授权。
+
+```json
+{"schema":"agyflow.config","version":1,"command":"profiles.list","profiles":[
+  {"name":"standard","path":"/abs/standard.toml","fingerprint":"…","selected":true,
+   "allowed_for_project":true,"authorization":"NOT_AUTHORIZED","validation":"PASS"}
+]}
+```
+
+任一 Profile 解析失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。退出码 0，除非 Profile 目录本身不可读（2）。
+
+### 8.2 `roles list`
+
+列出 Role Registry 槽位、授权状态、最大回退数、是否必需 effort。
+
+### 8.3 `agents list`
+
+列出内置 Agent 注册表：`id`、`cli`、能力及状态、`executable`（来自现有探针）。能力为 `UNVERIFIED` 时必须显式呈现，不得省略。
+
+### 8.4 `models list`
+
+列出 Registry 条目：key、`cli`、`provider`、`model_id`、`enabled`、`fallback_eligible`、`authorization_scope`、`default_effort`、`supported_efforts`。支持 `--role <ROLE>` 过滤为「该槽位可用」。
+
+`model_id` 输出遵循现有 `safe_model_id` 规则；不安全值以 `[REDACTED]` 替代并标注 `MODEL_ID_UNSAFE`。
+
+### 8.5 `config show`
+
+打印 Effective Configuration（不含 `provenance` 细节，除非 `--json`）。必须包含 `authorization` 与 `binding`。
+
+### 8.6 `config validate`
+
+执行完整流水线，输出 `validation`、`authorization`、`violations`、`effective.fingerprint`。退出码 0/2。
+
+### 8.7 `config explain`
+
+按字段路径解释来源与遮蔽链，支持 `--field <path>`：
+
+```text
+$ agyflow config explain --field roles.R3_PRIMARY_DEVELOPER.model
+roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
+  winner   PROFILE  scientific-hpc (sha256:…)
+  shadowed GLOBAL   config.toml
+  shadowed BUILTIN  v4.2-contract
+  constraint M5     authorization_scope contains R3_PRIMARY_DEVELOPER: PASS
+```
+
+未知字段路径 → `CONFIG_FIELD_UNKNOWN`，退出码 2。已授权命令不提供该功能。
+
+### 8.8 `doctor`
+
+新增可选 `--profile` 与覆盖。输出新增：
+
+```json
+{"profile_binding":"DIAGNOSTIC_ONLY","effective_fingerprint":"…","authorization":"NOT_AUTHORIZED"}
+```
+
+现有键与语义不变；`launch` 仍为 `BLOCKED`，`authentication` / `model_availability` / `native_plugin` 仍为 `UNVERIFIED`。
+
+### 8.9 `gate` / `start` / `resume`
+
+- 仅新增阻断码，不改变既有阻断码含义。
+- 新增：`PROFILE_UNBOUND`、`PROFILE_OVERRIDE_NOT_ALLOWED`、`PROFILE_NOT_RESOLVED`、`OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION`。
+- `gate --json` 信封保持不变；`effective_config` 作为**可选**对象字段追加（`fingerprint` 与 `authorization`）。
+
+## 9. 审计与脱敏
+
+- 所有新命令输出 `sources[].sha256`，使生效配置可复现。
+- 不输出文件内容、不输出凭据、不输出 Registry 之外的模型字符串。
+- 未知角色或非法 Routing 继续不回显原始键（沿用现有策略）。
+- 路径可以输出（运维需要），但不得输出 `HOME` 之外的运行时环境变量。
+
+## 10. 兼容性
+
+| 项 | 保证 |
+|---|---|
+| 现有命令名 | 不变 |
+| 现有退出码 | 不变 |
+| 现有 JSON 键 | 不变；只追加 |
+| `--policy-dir` 边界 | 不变：`gate`/`start`/`resume` 拒绝 |
+| 未配置 Profile | 解析结果等于当前 `v4.2-contract.toml` 绑定，`gate` 输出不变 |
+| 旧二进制 + `schema = 2` | 结构化拒绝，不静默忽略 |
+| 文本输出 | 沿用扁平分栏；不引入表格对齐 |
+
+## 11. 实现顺序与测试
+
+| 步 | 内容 | 必需测试 |
+|---|---|---|
+| 1 | 约束集嵌入与指纹 | 跨语言向量、修改即变更指纹 |
+| 2 | Profile 解析与 provenance | 未知字段、同层冲突、别名规范化 |
+| 3 | `config validate` / `config explain` | 全部错误码正负例 |
+| 4 | `profiles/roles/agents/models list` | 空目录、坏文件隔离、脱敏 |
+| 5 | `doctor --profile` | 现有 doctor 测试不回归 |
+| 6 | 授权命令拒绝覆盖 | `gate/start/resume` 三类覆盖拒绝 |
+| 7 | 授权记录与 Runtime 绑定 | 未绑定恒 `PROFILE_UNBOUND` |
+
+所有测试使用隔离 fixture（临时 HOME、临时 XDG、临时策略目录），不得读取生产配置。
+
+## 12. 非目标
+
+- 不提供 `config set` / 写配置命令；配置由用户编辑并纳入版本控制。
+- 不提供跨主机配置同步。
+- 不提供凭据、配额或预算管理命令。
+- 不提供 `--model-id` 原始模型覆盖；模型只能用 Registry key。
+- 不提供 shell 补全生成之外的隐式行为。

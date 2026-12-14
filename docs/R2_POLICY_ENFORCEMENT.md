@@ -1,6 +1,6 @@
 # R2 策略执行与派发门禁
 
-日期：2026-12-08。状态：`HOST_VALIDATED`（确定性门禁与契约），真实派发 `BLOCKED`。基线 R1 实现 `63335c1`，报告 `38d1de5`。
+日期：2026-12-08。状态：`HARDENED_CONTRACT_ONLY`（确定性门禁与契约），真实派发 `BLOCKED`。基线 R1 实现 `63335c1`，报告 `38d1de5`。§4.1 与 §6 为历史记录；当前硬化状态以 §3、§4.2 与 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md) 为准。
 
 ## 1. 目标与边界
 
@@ -38,7 +38,7 @@ agyflow contract --json
 
 ## 3. 门禁判定
 
-`gate` 按顺序检查：
+`gate` 检查以下项目（集合语义；`blockers` 数组顺序不承诺稳定，消费方应按稳定码集合处理）：
 
 1. 策略 `validation = PASS`、`version = 4.2`、指纹存在。
 2. Runtime 绑定为 `PASS`；binding 必须携带合法 release 和 audited revision。
@@ -122,6 +122,9 @@ blockers = RUNTIME_PROJECT_UNVERIFIED
 - revision 不匹配：`RUNTIME_SESSION_REVISION_MISMATCH`。
 - 执行层漂移：`RUNTIME_CONFORMANCE_DRIFT`。
 - 执行层指纹不匹配：`RUNTIME_CONFORMANCE_POLICY_MISMATCH`。
+- 执行层 root、release revision 或 audited revision 不一致：`RUNTIME_CONFORMANCE_ROOT_MISMATCH`、`RUNTIME_CONFORMANCE_REVISION_MISMATCH`、`RUNTIME_CONFORMANCE_AUDIT_REVISION_MISMATCH`；对应值缺失为 `_UNAVAILABLE`。
+- 执行层在 `CONFORMANT` 下携带 `issues`：`RUNTIME_CONFORMANCE_ISSUES_REPORTED`。
+- Runtime 兼容性或契约缺失：`RUNTIME_COMPATIBILITY_UNVERIFIED`、`RUNTIME_CONTRACT_UNIMPLEMENTED`。
 - 非法或非当前 revision：`REVISION_INVALID`、`REVISION_NOT_CURRENT`。
 - 未知角色：`ROLE_UNKNOWN`、`ROLE_NOT_AUTHORIZED`。
 
