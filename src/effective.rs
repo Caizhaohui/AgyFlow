@@ -128,7 +128,7 @@ pub(crate) fn resolve(
 ) -> EffectiveConfig {
     let mut violations = Vec::new();
     let mut provenance = BTreeMap::new();
-    let defaults = limits(profile.defaults, constraints);
+    let defaults = limits(&profile.defaults, constraints);
     for (field, declared) in [
         ("timeout_s", profile.defaults.timeout_s.is_some()),
         ("max_attempts", profile.defaults.max_attempts.is_some()),
@@ -248,7 +248,7 @@ pub(crate) fn resolve(
     }
 }
 
-fn limits(declared: ExecuteParams, constraints: &Constraints) -> Limits {
+fn limits(declared: &ExecuteParams, constraints: &Constraints) -> Limits {
     let [timeout_s, max_attempts, max_repair_rounds, concurrency] = constraints.limit_defaults();
     Limits {
         timeout_s: declared.timeout_s.unwrap_or(timeout_s),
