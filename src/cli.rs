@@ -308,7 +308,7 @@ struct RoleEntry {
     slot: &'static str,
     authorization: &'static str,
     max_fallbacks: usize,
-    required_effort: Option<&'static str>,
+    required_effort: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -786,7 +786,7 @@ fn roles_list(json: bool) -> Result<u8, Error> {
                     "KNOWN_NOT_AUTHORIZED"
                 },
                 max_fallbacks: constraints.fallback_count(slot).unwrap_or(0),
-                required_effort: constraints.role_effort(slot),
+                required_effort: constraints.role_effort(slot).map(str::to_owned),
             })
             .collect(),
     );
