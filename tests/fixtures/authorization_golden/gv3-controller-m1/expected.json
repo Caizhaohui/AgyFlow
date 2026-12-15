@@ -1,0 +1,17 @@
+{
+  "authorization": "NOT_AUTHORIZED",
+  "authorization_record": {
+    "expires_at": "2027-02-01T00:00:00Z",
+    "id": "auth-golden-gv3",
+    "roles": [
+      "R0_CONTROLLER"
+    ],
+    "sha256": "902340e5c6ed2403a1716d1158bee9aef921959680e44c681ad5fa29350ae87c"
+  },
+  "profile_fingerprint": "e026ec66c108e347cc9de1cd75a137d52079ed6ff1f3aa78e5e50ad6bec7a3e0",
+  "violation_codes": [
+    "CONTROLLER_EXCLUSIVITY_VIOLATION",
+    "PROFILE_NOT_AUTHORIZED"
+  ],
+  "worktree_id": "6d792f53f8ab695261bd93facefa116218165e6585a0cc20fe5ef658288f3608"
+}

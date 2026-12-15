@@ -1,0 +1,102 @@
+{
+  "baseline": {
+    "R0_CONTROLLER": {
+      "fallbacks": [],
+      "primary": "agy_gemini_hydrogen_medium"
+    },
+    "R2_ARCHITECT": {
+      "fallbacks": [],
+      "primary": "codex_gpt_6_2_astra"
+    },
+    "R3_PRIMARY_DEVELOPER": {
+      "fallbacks": [
+        "opencode_gemini_4_hydrogen",
+        "opencode_deepseek_flash"
+      ],
+      "primary": "opencode_glm_5_4"
+    },
+    "R4_SECONDARY_DEVELOPER": {
+      "fallbacks": [
+        "opencode_gemini_4_hydrogen",
+        "opencode_deepseek_flash"
+      ],
+      "primary": "opencode_glm_5_3_flash"
+    },
+    "R7_SCIENTIFIC_ANALYST": {
+      "fallbacks": [],
+      "primary": "agy_gemini_neon_high"
+    },
+    "R8_INDEPENDENT_REVIEWER": {
+      "fallbacks": [
+        "agy_gemini_neon_high"
+      ],
+      "primary": "codex_gpt_6_2_sol"
+    }
+  },
+  "constraints_fingerprint": "948fcf23937a1dfd0bc006e9c7d087076be06b38f4d8ffa572c6ce3976d5ea13",
+  "model_cli": {
+    "agy_gemini_hydrogen_medium": "agy",
+    "agy_gemini_neon_high": "agy",
+    "codex_developer_alt": "codex",
+    "codex_gpt_6_2_astra": "codex",
+    "codex_gpt_6_2_sol": "codex",
+    "opencode_controller_alt": "opencode",
+    "opencode_deepseek_flash": "opencode",
+    "opencode_gemini_4_hydrogen": "opencode",
+    "opencode_glm_5_3_flash": "opencode",
+    "opencode_glm_5_4": "opencode",
+    "opencode_glm_5_4_alt": "opencode"
+  },
+  "now": "2026-12-15T12:00:00Z",
+  "policy_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "profile_fingerprint": "79f698b51ae297c5ff5e801df6a4ac0f1c22c2f8f72f87e34ab9631e376df52e",
+  "project_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "roles": {
+    "R0_CONTROLLER": {
+      "agent": "agy",
+      "effort": "medium",
+      "fallbacks": [],
+      "model": "agy_gemini_hydrogen_medium"
+    },
+    "R2_ARCHITECT": {
+      "agent": "codex",
+      "effort": "high",
+      "fallbacks": [],
+      "model": "codex_gpt_6_2_astra"
+    },
+    "R3_PRIMARY_DEVELOPER": {
+      "agent": "opencode",
+      "effort": null,
+      "fallbacks": [
+        "opencode_gemini_4_hydrogen",
+        "opencode_deepseek_flash"
+      ],
+      "model": "opencode_glm_5_4_alt"
+    },
+    "R4_SECONDARY_DEVELOPER": {
+      "agent": "opencode",
+      "effort": null,
+      "fallbacks": [
+        "opencode_gemini_4_hydrogen",
+        "opencode_deepseek_flash"
+      ],
+      "model": "opencode_glm_5_4_alt"
+    },
+    "R7_SCIENTIFIC_ANALYST": {
+      "agent": "agy",
+      "effort": "high",
+      "fallbacks": [],
+      "model": "agy_gemini_neon_high"
+    },
+    "R8_INDEPENDENT_REVIEWER": {
+      "agent": "codex",
+      "effort": "high",
+      "fallbacks": [
+        "agy_gemini_neon_high"
+      ],
+      "model": "codex_gpt_6_2_sol"
+    }
+  },
+  "validation_codes": [],
+  "worktree_id": "6d792f53f8ab695261bd93facefa116218165e6585a0cc20fe5ef658288f3608"
+}

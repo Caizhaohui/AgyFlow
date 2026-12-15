@@ -1,0 +1,15 @@
+{
+  "authorization": "AUTHORIZED",
+  "authorization_record": {
+    "expires_at": "2027-02-01T00:00:00Z",
+    "id": "auth-golden-gv1",
+    "roles": [
+      "R3_PRIMARY_DEVELOPER",
+      "R4_SECONDARY_DEVELOPER"
+    ],
+    "sha256": "b37a1405000dad303ca17685a1356f074bb0d9b7ac089d9aad078a6299731f74"
+  },
+  "profile_fingerprint": "79f698b51ae297c5ff5e801df6a4ac0f1c22c2f8f72f87e34ab9631e376df52e",
+  "violation_codes": [],
+  "worktree_id": "6d792f53f8ab695261bd93facefa116218165e6585a0cc20fe5ef658288f3608"
+}

@@ -1,0 +1,14 @@
+schema = "agyflow.profile-authorization"
+version = 1
+id = "auth-golden-gv5b-a"
+issuer = "maintainer:golden"
+review_ref = "review-golden"
+issued_at = "2026-11-01T00:00:00Z"
+not_before = "2026-12-01T00:00:00Z"
+expires_at = "2027-02-01T00:00:00Z"
+project_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+profile_fingerprint = "79f698b51ae297c5ff5e801df6a4ac0f1c22c2f8f72f87e34ab9631e376df52e"
+policy_fingerprint = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+constraints_fingerprint = "948fcf23937a1dfd0bc006e9c7d087076be06b38f4d8ffa572c6ce3976d5ea13"
+roles = ["R3_PRIMARY_DEVELOPER"]
+reason = "golden fixture authorization"

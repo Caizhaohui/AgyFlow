@@ -1,0 +1,469 @@
+"""Cross-language golden vectors for authorization records (4A-4).
+
+This validator is intentionally independent from the Rust implementation: it
+reads the same TOML record fixtures and case/expected JSON files under
+tests/fixtures/authorization_golden and reimplements the record validation,
+priority ordering and final-binding predicate in Python.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import re
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent / "fixtures" / "authorization_golden"
+
+AUTHORIZED_SLOTS = [
+    "R0_CONTROLLER",
+    "R2_ARCHITECT",
+    "R3_PRIMARY_DEVELOPER",
+    "R4_SECONDARY_DEVELOPER",
+    "R7_SCIENTIFIC_ANALYST",
+    "R8_INDEPENDENT_REVIEWER",
+]
+KNOWN_SLOTS = [
+    "R0_CONTROLLER",
+    "R1_SENIOR_PLANNER",
+    "R2_ARCHITECT",
+    "R3_PRIMARY_DEVELOPER",
+    "R4_SECONDARY_DEVELOPER",
+    "R5_UTILITY_WORKER",
+    "R6_ADVANCED_DEVELOPER",
+    "R7_SCIENTIFIC_ANALYST",
+    "R8_INDEPENDENT_REVIEWER",
+    "R9_FINAL_AUDITOR",
+    "R10_VALIDATOR",
+]
+MANDATED_EFFORT = {
+    "R0_CONTROLLER": "medium",
+    "R2_ARCHITECT": "high",
+    "R7_SCIENTIFIC_ANALYST": "high",
+    "R8_INDEPENDENT_REVIEWER": "high",
+}
+RECORD_KEYS = {
+    "schema",
+    "version",
+    "id",
+    "issuer",
+    "review_ref",
+    "issued_at",
+    "not_before",
+    "expires_at",
+    "project_id",
+    "worktree_id",
+    "profile_fingerprint",
+    "policy_fingerprint",
+    "constraints_fingerprint",
+    "roles",
+    "reason",
+}
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{7,63}$")
+ISSUER_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}$")
+REVIEW_RE = re.compile(r"^[A-Za-z0-9._/-]{7,64}$")
+TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+PRIORITY = {
+    "AUTHORIZATION_RECORD_INVALID": 1,
+    "ROLE_NOT_AUTHORIZED": 1,
+    "ROLE_UNKNOWN": 1,
+    "AUTHORIZATION_RECORD_DUPLICATE": 2,
+    "AUTHORIZATION_RECORD_AMBIGUOUS": 3,
+    "AUTHORIZATION_RECORD_REVOKED": 4,
+    "AUTHORIZATION_RECORD_NOT_YET_VALID": 5,
+    "AUTHORIZATION_RECORD_EXPIRED": 6,
+    "AUTHORIZATION_RECORD_MISMATCH": 7,
+    "PROFILE_NOT_AUTHORIZED": 100,
+}
+
+
+def profile_fingerprint(text: str) -> str:
+    document = tomllib.loads(text)
+    document.pop("description", None)
+    canonical = json.dumps(
+        document,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    framed = (
+        b"agyflow/profile/v1\0"
+        + len(canonical).to_bytes(8, "big")
+        + canonical
+    )
+    return hashlib.sha256(framed).hexdigest()
+
+
+def worktree_id(root: bytes) -> str:
+    return hashlib.sha256(b"agy-collab/worktree/v1\0" + root).hexdigest()
+
+
+def parse_timestamp(value: object) -> int | None:
+    if not isinstance(value, str) or not TIMESTAMP_RE.match(value):
+        return None
+    try:
+        parsed = dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=dt.timezone.utc
+        )
+    except ValueError:
+        return None
+    return int(parsed.timestamp())
+
+
+def reason_ok(value: object) -> bool:
+    if not isinstance(value, str) or not (1 <= len(value) <= 500):
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return False
+    return True
+
+
+def parse_record(text: str, raw: bytes) -> tuple[dict | None, list[tuple[str, str, str]]]:
+    """Returns (record, violations) where violations are (code, record_id, slot)."""
+    try:
+        root = tomllib.loads(text)
+    except Exception:
+        return None, [("AUTHORIZATION_RECORD_INVALID", "", "")]
+    if not isinstance(root, dict):
+        return None, [("AUTHORIZATION_RECORD_INVALID", "", "")]
+    id_value = root.get("id")
+    id_hint = id_value if isinstance(id_value, str) and ID_RE.match(id_value) else ""
+    valid = True
+    if any(key not in RECORD_KEYS for key in root):
+        valid = False
+    if root.get("schema") != "agyflow.profile-authorization":
+        valid = False
+    if root.get("version") != 1:
+        valid = False
+    if not id_hint:
+        valid = False
+    if not isinstance(root.get("issuer"), str) or not ISSUER_RE.match(root["issuer"]):
+        valid = False
+    if not isinstance(root.get("review_ref"), str) or not REVIEW_RE.match(
+        root["review_ref"]
+    ):
+        valid = False
+    issued = parse_timestamp(root.get("issued_at"))
+    not_before = parse_timestamp(root.get("not_before"))
+    expires = parse_timestamp(root.get("expires_at"))
+    if (
+        issued is None
+        or not_before is None
+        or expires is None
+        or not (issued <= not_before < expires)
+        or expires > not_before + 90 * 86400
+    ):
+        valid = False
+    if not isinstance(root.get("project_id"), str) or not HEX64.match(
+        root["project_id"]
+    ):
+        valid = False
+    worktree = root.get("worktree_id")
+    if worktree is not None and (
+        not isinstance(worktree, str) or not HEX64.match(worktree)
+    ):
+        valid = False
+    for key in (
+        "profile_fingerprint",
+        "policy_fingerprint",
+        "constraints_fingerprint",
+    ):
+        if not isinstance(root.get(key), str) or not HEX64.match(root[key]):
+            valid = False
+    if not reason_ok(root.get("reason")):
+        valid = False
+    roles = root.get("roles")
+    parsed_roles: list[str] = []
+    companions: list[tuple[str, str, str]] = []
+    if not isinstance(roles, list) or not roles:
+        valid = False
+    else:
+        seen: set[str] = set()
+        for slot in roles:
+            if not isinstance(slot, str):
+                valid = False
+            elif slot in AUTHORIZED_SLOTS:
+                if slot in seen:
+                    valid = False
+                else:
+                    seen.add(slot)
+                    parsed_roles.append(slot)
+            elif slot in KNOWN_SLOTS:
+                valid = False
+                companions.append(("ROLE_NOT_AUTHORIZED", id_hint, slot))
+            else:
+                valid = False
+                companions.append(("ROLE_UNKNOWN", id_hint, "[REDACTED_ROLE]"))
+    if not valid or not id_hint:
+        return None, [("AUTHORIZATION_RECORD_INVALID", id_hint, "")] + companions
+    return (
+        {
+            "id": id_hint,
+            "not_before": not_before,
+            "expires_at": expires,
+            "expires_at_text": root["expires_at"],
+            "project_id": root["project_id"],
+            "worktree_id": worktree,
+            "profile_fingerprint": root["profile_fingerprint"],
+            "policy_fingerprint": root["policy_fingerprint"],
+            "constraints_fingerprint": root["constraints_fingerprint"],
+            "roles": parsed_roles,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        },
+        [],
+    )
+
+
+def parse_revocations(text: str) -> tuple[set[str], bool]:
+    try:
+        root = tomllib.loads(text)
+    except Exception:
+        return set(), False
+    if not isinstance(root, dict):
+        return set(), False
+    if any(key not in {"schema", "version", "revoked"} for key in root):
+        return set(), False
+    if root.get("schema") != "agyflow.authorization-revocations" or root.get(
+        "version"
+    ) != 1:
+        return set(), False
+    entries = root.get("revoked", [])
+    if not isinstance(entries, list):
+        return set(), False
+    ids: set[str] = set()
+    ok = True
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"id", "revoked_at", "reason"}:
+            ok = False
+            continue
+        if not isinstance(entry.get("id"), str) or not ID_RE.match(entry["id"]):
+            ok = False
+            continue
+        if parse_timestamp(entry.get("revoked_at")) is None or not reason_ok(
+            entry.get("reason")
+        ):
+            ok = False
+        if entry["id"] in ids:
+            ok = False
+        ids.add(entry["id"])
+    return ids, ok
+
+
+def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str, str, str]], bool]:
+    violations: list[tuple[str, str, str]] = []
+    records: list[dict] = []
+    revocations: set[str] = set()
+    set_ok = True
+    for path in sorted(directory.iterdir(), key=lambda p: p.name.encode()):
+        if not path.name.endswith(".toml"):
+            continue
+        if path.is_symlink() or not path.is_file():
+            set_ok = False
+            violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            continue
+        raw = path.read_bytes()
+        if len(raw) > 16 * 1024:
+            set_ok = False
+            violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            continue
+        if raw.startswith(b"\xef\xbb\xbf"):
+            set_ok = False
+            violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            continue
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            set_ok = False
+            violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            continue
+        if path.name == "revoked.toml":
+            ids, ok = parse_revocations(text)
+            if not ok:
+                set_ok = False
+                violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            revocations = ids
+            continue
+        record, found = parse_record(text, raw)
+        violations.extend(found)
+        if record is None:
+            set_ok = False
+        else:
+            records.append(record)
+    counts: dict[str, int] = {}
+    for record in records:
+        counts[record["id"]] = counts.get(record["id"], 0) + 1
+    unique_records = []
+    for record in records:
+        if counts[record["id"]] > 1:
+            set_ok = False
+            violations.append(("AUTHORIZATION_RECORD_DUPLICATE", record["id"], ""))
+        else:
+            unique_records.append(record)
+    return unique_records, revocations, violations, set_ok
+
+
+def evaluate(
+    case: dict,
+    records: list[dict],
+    revocations: set[str],
+    structural: list[tuple[str, str, str]],
+    set_ok: bool,
+) -> tuple[str, dict | None, list[str]]:
+    now = parse_timestamp(case["now"])
+    assert now is not None
+    violations: list[tuple[int, str, str, str]] = []
+
+    def add(code: str, record_id: str = "", slot: str = "") -> None:
+        violations.append((PRIORITY.get(code, 0), record_id, slot, code))
+
+    for code in case.get("validation_codes", []):
+        add(code)
+    for code, record_id, slot in structural:
+        add(code, record_id, slot)
+    active = []
+    for record in records:
+        if record["project_id"] != case["project_id"]:
+            continue
+        if record["id"] in revocations:
+            add("AUTHORIZATION_RECORD_REVOKED", record["id"])
+            continue
+        if now < record["not_before"] - 60:
+            add("AUTHORIZATION_RECORD_NOT_YET_VALID", record["id"])
+            continue
+        if now >= record["expires_at"] + 60:
+            add("AUTHORIZATION_RECORD_EXPIRED", record["id"])
+            continue
+        core = (
+            record["profile_fingerprint"] == case["profile_fingerprint"]
+            and record["policy_fingerprint"] == case["policy_fingerprint"]
+            and record["constraints_fingerprint"] == case["constraints_fingerprint"]
+        )
+        tree = record["worktree_id"] is None or record["worktree_id"] == case["worktree_id"]
+        if not (core and tree):
+            add("AUTHORIZATION_RECORD_MISMATCH", record["id"])
+            continue
+        active.append(record)
+    overlapping: set[str] = set()
+    for index, left in enumerate(active):
+        for right in active[index + 1 :]:
+            if set(left["roles"]) & set(right["roles"]):
+                overlapping.add(left["id"])
+                overlapping.add(right["id"])
+    deviating = {
+        slot
+        for slot in AUTHORIZED_SLOTS
+        if case["roles"][slot]["model"] != case["baseline"][slot]["primary"]
+    }
+    contributors = [
+        record for record in active if set(record["roles"]) & deviating
+    ]
+    ambiguous = set(overlapping)
+    if len(contributors) > 1:
+        ambiguous.update(record["id"] for record in contributors)
+    for record_id in sorted(ambiguous):
+        add("AUTHORIZATION_RECORD_AMBIGUOUS", record_id)
+    record_gate_ok = set_ok and not ambiguous
+    contributor = None
+    if record_gate_ok and len(contributors) == 1:
+        record = contributors[0]
+        contributor = {
+            "id": record["id"],
+            "sha256": record["sha256"],
+            "expires_at": record["expires_at_text"],
+            "roles": record["roles"],
+        }
+    all_slots_authorized = True
+    for slot in AUTHORIZED_SLOTS:
+        role = case["roles"][slot]
+        baseline = case["baseline"][slot]
+        binding_ok = (
+            role["fallbacks"] == baseline["fallbacks"]
+            and (
+                slot not in MANDATED_EFFORT
+                or role["effort"] == MANDATED_EFFORT[slot]
+            )
+            and case["model_cli"].get(role["model"]) == role["agent"]
+        )
+        covers = sum(1 for record in active if slot in record["roles"])
+        if not binding_ok or (
+            role["model"] != baseline["primary"] and covers != 1
+        ):
+            all_slots_authorized = False
+    validation_pass = not case.get("validation_codes", [])
+    authorized = validation_pass and record_gate_ok and all_slots_authorized
+    if not authorized:
+        add("PROFILE_NOT_AUTHORIZED")
+    violations.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    codes = [item[3] for item in violations]
+    return (
+        "AUTHORIZED" if authorized else "NOT_AUTHORIZED",
+        contributor,
+        codes,
+    )
+
+
+class AuthorizationGoldenTests(unittest.TestCase):
+    def test_golden_vectors_match_expected(self) -> None:
+        cases = [
+            "gv1-authorize-r3r4",
+            "gv2-expired",
+            "gv3-controller-m1",
+            "gv4-invalid-role",
+            "gv5a-overlap",
+            "gv5b-split",
+        ]
+        for name in cases:
+            with self.subTest(case=name):
+                directory = ROOT / name
+                case = json.loads((directory / "case.json").read_text())
+                expected = json.loads((directory / "expected.json").read_text())
+                profile_text = (directory / "profile.toml").read_text()
+                self.assertEqual(
+                    profile_fingerprint(profile_text),
+                    case["profile_fingerprint"],
+                )
+                self.assertEqual(
+                    profile_fingerprint(profile_text),
+                    expected["profile_fingerprint"],
+                )
+                self.assertEqual(
+                    worktree_id(b"/tmp/agyflow-golden-worktree"),
+                    case["worktree_id"],
+                )
+                self.assertEqual(case["worktree_id"], expected["worktree_id"])
+                records, revocations, structural, set_ok = load_records(
+                    directory / "records"
+                )
+                authorization, contributor, codes = evaluate(
+                    case, records, revocations, structural, set_ok
+                )
+                self.assertEqual(authorization, expected["authorization"])
+                self.assertEqual(contributor, expected["authorization_record"])
+                self.assertEqual(codes, expected["violation_codes"])
+
+    def test_gv6_runtime_v2_part_is_explicitly_blocked(self) -> None:
+        directory = ROOT / "gv6-toctou-runtime-v2"
+        initial = (directory / "records_initial/record.toml").read_bytes()
+        changed = (directory / "records_changed/record.toml").read_bytes()
+        self.assertNotEqual(initial, changed)
+        expected = json.loads((directory / "expected.json").read_text())
+        self.assertEqual(expected["status"], "BLOCKED")
+        self.assertEqual(
+            expected["runtime_v2"]["record_bytes_changed"]["reason"],
+            "EFFECTIVE_CONFIG_MISMATCH",
+        )
+        self.assertEqual(
+            expected["runtime_v2"]["baseline_overlap_or_duplicate_added"][
+                "reason"
+            ],
+            "ROUTE_UNAUTHORIZED",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

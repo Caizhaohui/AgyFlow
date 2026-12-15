@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::{
     agents::{self, Capability},
+    authorization,
     config::{self, Config},
     constraints, contract,
     effective::{self, Effective, EffectiveConfig, EffectiveOrigin, PolicyRef, Provenance},
@@ -270,6 +271,7 @@ impl Error {
             Self::Config(config::Error::NameInvalid) => Some("PROFILE_NAME_INVALID"),
             Self::Config(config::Error::Duplicate) => Some("CONFIG_SOURCE_CONFLICT"),
             Self::Config(config::Error::Schema) => Some("PROFILE_SCHEMA_INVALID"),
+            Self::Config(config::Error::AuthorizationDir) => Some("AUTHORIZATION_RECORD_INVALID"),
             Self::Config(config::Error::Path) => Some("PROFILE_CONFIG_INVALID"),
             Self::Config(config::Error::Home)
             | Self::Config(config::Error::Read)
@@ -317,6 +319,8 @@ struct ConfigReport {
     state: &'static str,
     validation: &'static str,
     authorization: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization_record: Option<authorization::RecordSummary>,
     binding: &'static str,
     stage: &'static str,
     dry_run: bool,
@@ -565,6 +569,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
             for blocker in authorization_profile_blockers(
                 &config,
                 &policy,
+                &project,
                 &selection,
                 profile.as_deref(),
                 overrides_present,
@@ -590,6 +595,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
             } => validate(
                 &config,
                 &policy,
+                &project,
                 &selection,
                 profile.as_deref(),
                 &role_model,
@@ -606,6 +612,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
             } => show(
                 &config,
                 &policy,
+                &project,
                 &selection,
                 profile.as_deref(),
                 &role_model,
@@ -623,6 +630,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
             } => explain(
                 &config,
                 &policy,
+                &project,
                 &selection,
                 profile.as_deref(),
                 &field,
@@ -634,7 +642,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         },
         Some(Command::Profiles {
             command: ListCommand::List { json },
-        }) => profiles_list(&config, &policy, &selection, json),
+        }) => profiles_list(&config, &policy, &project, &selection, json),
         Some(Command::Roles {
             command: ListCommand::List { json },
         }) => roles_list(json),
@@ -662,6 +670,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
                     let (report, _) = pipeline(
                         &config,
                         &policy,
+                        &project,
                         "doctor",
                         &selection,
                         Some(name),
@@ -717,6 +726,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
             let blockers = authorization_profile_blockers(
                 &config,
                 &policy,
+                &project,
                 &selection,
                 profile.as_deref(),
                 overrides_present,
@@ -733,6 +743,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
             let blockers = authorization_profile_blockers(
                 &config,
                 &policy,
+                &project,
                 &selection,
                 profile.as_deref(),
                 overrides_present,
@@ -750,6 +761,7 @@ type SelectionResult = Result<Selection, Vec<profile::Violation>>;
 fn authorization_profile_blockers(
     config: &Config,
     policy: &Policy,
+    project: &Project,
     selection: &SelectionResult,
     explicit: Option<&str>,
     overrides_present: bool,
@@ -787,6 +799,7 @@ fn authorization_profile_blockers(
         let (report, _) = pipeline(
             config,
             policy,
+            project,
             "authorization",
             selection,
             Some(&name),
@@ -818,6 +831,7 @@ fn empty_report(command: &'static str) -> ConfigReport {
         state: "PASS",
         validation: "PASS",
         authorization: "NOT_AUTHORIZED",
+        authorization_record: None,
         binding: "NOT_BOUND",
         stage: "STRUCTURE",
         dry_run: true,
@@ -900,6 +914,7 @@ fn load_selected_profile(
 fn pipeline(
     config: &Config,
     policy: &Policy,
+    project: &Project,
     command: &'static str,
     selection: &SelectionResult,
     explicit: Option<&str>,
@@ -1012,7 +1027,8 @@ fn pipeline(
     } else {
         EffectiveOrigin::CliOverride
     };
-    let Ok(resolved) = effective::resolve_with(
+    let authorization_context = authorization::Context::load(&config.authorizations, project);
+    let Ok(resolved) = effective::resolve_with_context(
         &parsed,
         registry,
         &constraints,
@@ -1020,6 +1036,7 @@ fn pipeline(
         origin,
         &applied.changed,
         &applied.original_declared,
+        Some(&authorization_context),
     ) else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "authorization");
         return (report, None);
@@ -1027,6 +1044,7 @@ fn pipeline(
     report.validation = "PASS";
     stage(&mut report, "AUTHORIZE", &["BIND"]);
     report.authorization = resolved.authorization;
+    report.authorization_record = resolved.authorization_record.clone();
     report.effective = Some(resolved.effective.clone());
     report.fingerprint = Some(resolved.fingerprint.clone());
     report.fingerprint_input = Some(resolved.fingerprint_input.clone());
@@ -1092,6 +1110,7 @@ fn diagnostic_overrides(
 fn validate(
     config: &Config,
     policy: &Policy,
+    project: &Project,
     selection: &SelectionResult,
     name: Option<&str>,
     models: &[String],
@@ -1107,6 +1126,7 @@ fn validate(
     let (report, _) = pipeline(
         config,
         policy,
+        project,
         "config.validate",
         selection,
         name,
@@ -1120,6 +1140,7 @@ fn validate(
 fn show(
     config: &Config,
     policy: &Policy,
+    project: &Project,
     selection: &SelectionResult,
     name: Option<&str>,
     models: &[String],
@@ -1132,8 +1153,15 @@ fn show(
             Ok(overrides) => overrides,
             Err(report) => return emit(&report, json, 2),
         };
-    let (mut report, resolved) =
-        pipeline(config, policy, "config.show", selection, name, &overrides);
+    let (mut report, resolved) = pipeline(
+        config,
+        policy,
+        project,
+        "config.show",
+        selection,
+        name,
+        &overrides,
+    );
     if !json {
         // The text view stays a binding summary; provenance detail is JSON-only.
         report.provenance = None;
@@ -1149,6 +1177,7 @@ fn show(
 fn explain(
     config: &Config,
     policy: &Policy,
+    project: &Project,
     selection: &SelectionResult,
     name: Option<&str>,
     field: &str,
@@ -1165,6 +1194,7 @@ fn explain(
     let (mut report, resolved) = pipeline(
         config,
         policy,
+        project,
         "config.explain",
         selection,
         name,
@@ -1229,12 +1259,14 @@ fn lookup_path<'a>(value: &'a serde_json::Value, field: &str) -> Option<&'a serd
 /// selection already loaded and pin-checked, so replacing or deleting the file
 /// after selection cannot split the row's fingerprint from the `PROJECT`
 /// source bytes.
+#[allow(clippy::too_many_arguments)]
 fn listed_profile_entry(
     config: &Config,
     selection: &SelectionResult,
     registry: Option<&registry::Registry>,
     constraints: Option<&constraints::Constraints>,
     policy_ref: Option<PolicyRef<'_>>,
+    authorization_context: &authorization::Context,
     name: String,
     path: String,
 ) -> ProfileEntry {
@@ -1258,7 +1290,13 @@ fn listed_profile_entry(
             if let (Some(registry), Some(constraints), Some(policy_ref)) =
                 (registry, constraints, policy_ref)
             {
-                match effective::resolve(&parsed, registry, constraints, policy_ref) {
+                match effective::resolve_authorized(
+                    &parsed,
+                    registry,
+                    constraints,
+                    policy_ref,
+                    authorization_context,
+                ) {
                     Ok(resolved) => {
                         entry.authorization = resolved.authorization;
                         entry.violations = resolved.violations;
@@ -1316,10 +1354,11 @@ fn listed_profile_entry(
 fn profiles_list(
     config: &Config,
     policy: &Policy,
+    project: &Project,
     selection: &SelectionResult,
     json: bool,
 ) -> Result<u8, Error> {
-    let (report, code) = profiles_report(config, policy, selection)?;
+    let (report, code) = profiles_report(config, policy, project, selection)?;
     emit(&report, json, code)
 }
 
@@ -1328,6 +1367,7 @@ fn profiles_list(
 fn profiles_report(
     config: &Config,
     policy: &Policy,
+    project: &Project,
     selection: &SelectionResult,
 ) -> Result<(ConfigReport, u8), Error> {
     let mut report = empty_report("profiles.list");
@@ -1379,6 +1419,7 @@ fn profiles_report(
         });
     }
     let policy_ref = PolicyRef::new(policy);
+    let authorization_context = authorization::Context::load(&config.authorizations, project);
     let mut profiles = Vec::new();
     // A selected Profile loaded before enumeration must still appear in the
     // enumerated set. If it was deleted in between, fail closed instead of
@@ -1397,6 +1438,7 @@ fn profiles_report(
             registry,
             constraints.as_ref(),
             policy_ref,
+            &authorization_context,
             name,
             path,
         ));
@@ -1700,10 +1742,15 @@ mod tests {
                 allowed: Vec::new(),
                 require_project_fingerprint: true,
             },
+            authorizations: config::AuthorizationSettings {
+                dir: temp.path().join("authorizations"),
+                xdg: None,
+            },
             global_source: None,
         };
         let project = Project {
             id: "a".repeat(64),
+            worktree_id: Project::derive_worktree_id(&project_root),
             root: project_root,
             git_common_dir: None,
             revision: None,
@@ -1743,6 +1790,10 @@ mod tests {
                 allowed: vec!["standard".to_owned()],
                 require_project_fingerprint: true,
             },
+            authorizations: config::AuthorizationSettings {
+                dir: temp.path().join("authorizations"),
+                xdg: None,
+            },
             global_source: None,
         };
         let (parsed, _) = profile::load_in(&config.profiles, "standard").expect("load");
@@ -1755,9 +1806,11 @@ mod tests {
             "schema = \"agyflow.project-profile\"\nversion = 1\nprofile = \"standard\"\nexpected_profile_fingerprint = \"{expected_fingerprint}\"\n"
         );
         fs::write(metadata_dir.join("profile.toml"), selection_text).expect("selection");
+        let project_root = fs::canonicalize(&project_root).expect("canonical project");
         let project = Project {
             id: "b".repeat(64),
-            root: fs::canonicalize(&project_root).expect("canonical project"),
+            worktree_id: Project::derive_worktree_id(&project_root),
+            root: project_root,
             git_common_dir: None,
             revision: None,
         };
@@ -1779,8 +1832,19 @@ mod tests {
         assert_eq!(reused.source_sha256, expected_sha);
 
         let policy = Policy::inspect(&config);
-        let (report, code) = profiles_report(&config, &policy, &Ok(selection.clone()))
-            .unwrap_or_else(|_| panic!("listing report must build"));
+        let (report, code) = profiles_report(
+            &config,
+            &policy,
+            &Project {
+                id: "project".to_owned(),
+                worktree_id: Project::derive_worktree_id(&config.policy_dir),
+                root: config.policy_dir.clone(),
+                git_common_dir: None,
+                revision: None,
+            },
+            &Ok(selection.clone()),
+        )
+        .unwrap_or_else(|_| panic!("listing report must build"));
         assert_eq!(code, 0);
         let listed = report
             .profiles
@@ -1812,8 +1876,19 @@ mod tests {
 
         // Deletion before enumeration must not produce a successful listing
         // with a PROJECT source and no selected row.
-        let (report, code) = profiles_report(&config, &policy, &Ok(selection))
-            .unwrap_or_else(|_| panic!("listing report must report disappearance"));
+        let (report, code) = profiles_report(
+            &config,
+            &policy,
+            &Project {
+                id: "project".to_owned(),
+                worktree_id: Project::derive_worktree_id(&config.policy_dir),
+                root: config.policy_dir.clone(),
+                git_common_dir: None,
+                revision: None,
+            },
+            &Ok(selection),
+        )
+        .unwrap_or_else(|_| panic!("listing report must report disappearance"));
         assert_eq!(code, 2);
         assert_eq!(report.state, "FAIL");
         assert_eq!(report.validation, "FAIL");
@@ -1846,7 +1921,18 @@ mod tests {
                 allowed: Vec::new(),
                 require_project_fingerprint: true,
             },
+            authorizations: config::AuthorizationSettings {
+                dir: temp.path().join("authorizations"),
+                xdg: None,
+            },
             global_source: None,
+        };
+        let project = Project {
+            id: "project".to_owned(),
+            worktree_id: Project::derive_worktree_id(&config.policy_dir),
+            root: config.policy_dir.clone(),
+            git_common_dir: None,
+            revision: None,
         };
         fs::create_dir_all(&config.policy_dir).expect("policy");
         let registry_doc = "schema: v4.model-registry\nversion: 2\nmodels: {}\n";
@@ -1862,6 +1948,7 @@ mod tests {
         let (report, _) = pipeline(
             &config,
             &policy,
+            &project,
             "config.validate",
             &selection,
             Some("standard"),
@@ -1870,8 +1957,8 @@ mod tests {
         assert!(report.violations.iter().any(|violation| {
             violation.code == "PROFILE_NOT_AUTHORIZED" && violation.path == "registry"
         }));
-        let (listing, _) =
-            profiles_report(&config, &policy, &selection).unwrap_or_else(|_| panic!("listing"));
+        let (listing, _) = profiles_report(&config, &policy, &project, &selection)
+            .unwrap_or_else(|_| panic!("listing"));
         let entry = listing
             .profiles
             .as_ref()
@@ -1893,6 +1980,7 @@ mod tests {
         let (report, _) = pipeline(
             &config,
             &policy,
+            &project,
             "config.validate",
             &selection,
             Some("standard"),
@@ -1903,8 +1991,8 @@ mod tests {
         }));
         assert_eq!(report.authorization, "NOT_AUTHORIZED");
         assert!(!report.violations.is_empty());
-        let (listing, _) =
-            profiles_report(&config, &policy, &selection).unwrap_or_else(|_| panic!("listing"));
+        let (listing, _) = profiles_report(&config, &policy, &project, &selection)
+            .unwrap_or_else(|_| panic!("listing"));
         let entry = listing
             .profiles
             .as_ref()

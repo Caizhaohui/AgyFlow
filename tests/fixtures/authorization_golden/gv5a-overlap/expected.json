@@ -1,0 +1,11 @@
+{
+  "authorization": "NOT_AUTHORIZED",
+  "authorization_record": null,
+  "profile_fingerprint": "79f698b51ae297c5ff5e801df6a4ac0f1c22c2f8f72f87e34ab9631e376df52e",
+  "violation_codes": [
+    "AUTHORIZATION_RECORD_AMBIGUOUS",
+    "AUTHORIZATION_RECORD_AMBIGUOUS",
+    "PROFILE_NOT_AUTHORIZED"
+  ],
+  "worktree_id": "6d792f53f8ab695261bd93facefa116218165e6585a0cc20fe5ef658288f3608"
+}

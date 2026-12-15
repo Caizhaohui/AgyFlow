@@ -1,4 +1,5 @@
 mod agents;
+mod authorization;
 mod cli;
 mod config;
 mod constraints;

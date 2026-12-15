@@ -26,6 +26,7 @@ pub enum Error {
 #[derive(Serialize)]
 pub struct Project {
     pub id: String,
+    pub worktree_id: String,
     pub root: PathBuf,
     pub git_common_dir: Option<PathBuf>,
     pub revision: Option<String>,
@@ -109,12 +110,23 @@ impl Project {
         digest.update(domain.as_bytes());
         digest.update(b"\0");
         digest.update(path.as_os_str().as_encoded_bytes());
+        let worktree_id = Self::derive_worktree_id(&root);
         Self {
             id: format!("{:x}", digest.finalize()),
+            worktree_id,
             root,
             git_common_dir,
             revision,
         }
+    }
+
+    /// Shared §4.2 worktree identity: lowercase hex SHA-256 of the domain
+    /// prefix followed by the raw bytes of the canonical worktree root.
+    pub(crate) fn derive_worktree_id(root: &Path) -> String {
+        let mut digest = Sha256::new();
+        digest.update(b"agy-collab/worktree/v1\0");
+        digest.update(root.as_os_str().as_encoded_bytes());
+        format!("{:x}", digest.finalize())
     }
 }
 

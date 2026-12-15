@@ -1,0 +1,66 @@
+schema = "agyflow.profile"
+version = 1
+name = "standard"
+description = "authorization golden fixture"
+
+[roles.R0_CONTROLLER]
+agent = "agy"
+provider = "antigravity"
+model = "agy_gemini_hydrogen_medium"
+effort = "medium"
+
+[roles.R2_ARCHITECT]
+agent = "codex"
+provider = "chatgpt-plus"
+model = "codex_gpt_6_2_astra"
+effort = "high"
+required_capabilities = ["model_call", "read_only", "effort_control"]
+
+[roles.R3_PRIMARY_DEVELOPER]
+agent = "opencode"
+provider = "zhipuai-coding-plan"
+model = "opencode_glm_5_4_alt"
+
+[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "google"
+model = "opencode_gemini_4_hydrogen"
+
+[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "deepseek"
+model = "opencode_deepseek_flash"
+
+[roles.R4_SECONDARY_DEVELOPER]
+agent = "opencode"
+provider = "zhipuai-coding-plan"
+model = "opencode_glm_5_4_alt"
+
+[[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "google"
+model = "opencode_gemini_4_hydrogen"
+
+[[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
+agent = "opencode"
+provider = "deepseek"
+model = "opencode_deepseek_flash"
+
+[roles.R7_SCIENTIFIC_ANALYST]
+agent = "agy"
+provider = "antigravity"
+model = "agy_gemini_neon_high"
+effort = "high"
+
+[roles.R8_INDEPENDENT_REVIEWER]
+agent = "codex"
+provider = "chatgpt-plus"
+model = "codex_gpt_6_2_sol"
+effort = "high"
+required_capabilities = ["model_call", "read_only", "effort_control"]
+
+[[roles.R8_INDEPENDENT_REVIEWER.fallbacks]]
+agent = "agy"
+provider = "antigravity"
+model = "agy_gemini_neon_high"
+effort = "high"

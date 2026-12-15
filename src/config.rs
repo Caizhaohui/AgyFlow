@@ -30,6 +30,8 @@ pub enum Error {
     Duplicate,
     #[error("global configuration has an invalid schema, value or path")]
     Schema,
+    #[error("authorization directory must be an absolute path without '.' or '..' components")]
+    AuthorizationDir,
     #[error("policy directory override must be an absolute, canonical directory")]
     PolicyDir,
 }
@@ -55,6 +57,13 @@ struct Profiles {
     require_project_fingerprint: Option<bool>,
 }
 
+/// `[authorizations]` from global schema 2 (Schema §2.2).
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Authorizations {
+    dir: Option<PathBuf>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Global {
@@ -65,6 +74,7 @@ struct Global {
     #[serde(default)]
     cli: Executables,
     profiles: Option<Profiles>,
+    authorizations: Option<Authorizations>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +98,18 @@ pub struct ProfileSettings {
     pub require_project_fingerprint: bool,
 }
 
+/// Resolved authorization-record directory. `dir` is absolute and must not
+/// contain `.`/`..` components; an absent directory means "no records".
+#[derive(Debug, Clone)]
+pub struct AuthorizationSettings {
+    pub dir: PathBuf,
+    /// `Some` for the default `$XDG_CONFIG_HOME/agyflow/authorizations`
+    /// location: the XDG root is canonicalised and `agyflow/` plus
+    /// `authorizations/` are opened with `O_NOFOLLOW`. `None` for an explicit
+    /// absolute `authorizations.dir`.
+    pub(crate) xdg: Option<PathBuf>,
+}
+
 pub struct Config {
     pub home: PathBuf,
     pub cli: Executables,
@@ -96,6 +118,7 @@ pub struct Config {
     pub runtime_dir: Option<PathBuf>,
     pub expected_policy_fingerprint: Option<String>,
     pub profiles: ProfileSettings,
+    pub authorizations: AuthorizationSettings,
     /// The global file that was actually read, with the SHA-256 of its raw
     /// bytes, for the `sources[]` audit trail.
     pub global_source: Option<(PathBuf, String)>,
@@ -119,6 +142,7 @@ impl Config {
             expected_policy_fingerprint,
             cli,
             profiles,
+            authorizations,
         } = global;
         let valid_paths = [
             &cli.agy,
@@ -142,9 +166,14 @@ impl Config {
         // A schema-1 document cannot carry `[profiles]`; the deserialiser
         // already rejected unknown sections, so the presence check is only
         // defence in depth.
-        let settings = match schema {
-            1 if profiles.is_none() => default_profiles(&xdg),
-            2 => profiles_settings(profiles, &xdg)?,
+        let (profiles, authorizations) = match schema {
+            1 if profiles.is_none() && authorizations.is_none() => {
+                (default_profiles(&xdg), default_authorizations(&xdg))
+            }
+            2 => (
+                profiles_settings(profiles, &xdg)?,
+                authorization_settings(authorizations, &xdg)?,
+            ),
             _ => return Err(Error::SchemaUnsupported),
         };
         let policy_dir = match policy_override {
@@ -170,7 +199,8 @@ impl Config {
             cli,
             runtime_dir,
             expected_policy_fingerprint,
-            profiles: settings,
+            profiles,
+            authorizations,
             global_source,
         })
     }
@@ -185,6 +215,40 @@ fn default_profiles(xdg: &Path) -> ProfileSettings {
         allowed: Vec::new(),
         require_project_fingerprint: true,
     }
+}
+
+fn default_authorizations(xdg: &Path) -> AuthorizationSettings {
+    AuthorizationSettings {
+        dir: xdg.join("agyflow/authorizations"),
+        xdg: Some(xdg.to_path_buf()),
+    }
+}
+
+/// Custom authorization directories are absolute and reject raw-byte `.`/`..`
+/// components before any filesystem I/O on that path (Schema §2.2 / §6.1).
+fn authorization_settings(
+    authorizations: Option<Authorizations>,
+    xdg: &Path,
+) -> Result<AuthorizationSettings, Error> {
+    let Some(Authorizations { dir: Some(dir) }) = authorizations else {
+        return Ok(default_authorizations(xdg));
+    };
+    if !dir.is_absolute() || !authorization_dir_raw_ok(&dir) {
+        return Err(Error::AuthorizationDir);
+    }
+    Ok(AuthorizationSettings { dir, xdg: None })
+}
+
+fn authorization_dir_raw_ok(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let raw = dir.as_os_str().as_bytes();
+    if raw.first() != Some(&b'/') {
+        return false;
+    }
+    raw.split(|byte| *byte == b'/')
+        .skip(1)
+        .filter(|segment| !segment.is_empty())
+        .all(|segment| segment != b"." && segment != b"..")
 }
 
 fn profiles_settings(profiles: Option<Profiles>, xdg: &Path) -> Result<ProfileSettings, Error> {
@@ -253,13 +317,14 @@ const SCHEMA_1_KEYS: [&str; 5] = [
     "expected_policy_fingerprint",
     "cli",
 ];
-const SCHEMA_2_KEYS: [&str; 6] = [
+const SCHEMA_2_KEYS: [&str; 7] = [
     "schema",
     "policy_dir",
     "runtime_dir",
     "expected_policy_fingerprint",
     "cli",
     "profiles",
+    "authorizations",
 ];
 const PROFILE_KEYS: [&str; 5] = [
     "dir",
@@ -268,6 +333,7 @@ const PROFILE_KEYS: [&str; 5] = [
     "allowed",
     "require_project_fingerprint",
 ];
+const AUTHORIZATION_KEYS: [&str; 1] = ["dir"];
 
 /// Parses a global document with schema-specific vocabulary: an unsupported
 /// schema, an unknown section or key, and a structural defect each get their
@@ -295,6 +361,13 @@ fn parse_global(data: &str) -> Result<Global, Error> {
         && profiles
             .keys()
             .any(|key| !PROFILE_KEYS.contains(&key.as_str()))
+    {
+        return Err(Error::UnknownField);
+    }
+    if let Some(authorizations) = root.get("authorizations").and_then(toml::Value::as_table)
+        && authorizations
+            .keys()
+            .any(|key| !AUTHORIZATION_KEYS.contains(&key.as_str()))
     {
         return Err(Error::UnknownField);
     }
@@ -380,6 +453,7 @@ fn default_global() -> (Global, GlobalSource) {
             expected_policy_fingerprint: None,
             cli: Executables::default(),
             profiles: None,
+            authorizations: None,
         },
         None,
     )

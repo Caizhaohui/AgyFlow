@@ -1,0 +1,11 @@
+{
+  "runtime_v2": {
+    "baseline_overlap_or_duplicate_added": {
+      "reason": "ROUTE_UNAUTHORIZED"
+    },
+    "record_bytes_changed": {
+      "reason": "EFFECTIVE_CONFIG_MISMATCH"
+    }
+  },
+  "status": "BLOCKED"
+}

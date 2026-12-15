@@ -1,8 +1,8 @@
 # AgyFlow Profile Schema 规格
 
-状态：`DESIGN_FROZEN_4A`（v1 草案冻结，未实现）。
+状态：`IMPLEMENTED_4A_3_4_4A_4`（v1 授权记录、信封与七个追加诊断码已实现并验证；Runtime 绑定与 Runtime v2 事务内复核仍未实现，生产授权记录未创建、授权入口未变更）。
 
-本规格定义三类配置文档的机器可读 Schema：全局配置扩展、Profile 文档、项目 Profile 选择。约束集与 Agent 注册表为内置只读数据，不属于用户可写 Schema，但在此列出结构以便审计。
+本规格定义全局配置扩展、Profile 文档、项目 Profile 选择、授权记录与撤销列表的机器可读 Schema。约束集与 Agent 注册表为内置只读数据，不属于用户可写 Schema，但在此列出结构以便审计。
 
 配套文档：[架构](AGYFLOW_ROLE_CONFIGURATION_ARCHITECTURE.md)、[CLI 覆盖契约](AGYFLOW_CLI_OVERRIDE_CONTRACT.md)、[Runtime 兼容性](AGYFLOW_RUNTIME_CONFIGURATION_COMPATIBILITY.md)、[验证矩阵](AGYFLOW_ROLE_ROUTING_VALIDATION_MATRIX.md)。
 
@@ -20,6 +20,8 @@
 | 约束集（内置） | `constraints/v4.2-constraints.toml` | `"agyflow.constraints"` | `1` | 否 | M1–M10 的机器可读形式 |
 | Agent 注册表（内置） | 编译期表 | `"agyflow.agents"` | `1` | 否 | Agent 标识、CLI、能力状态 |
 | 模型注册表（权威） | 活动策略 `MODEL_REGISTRY.yaml` | `v4.model-registry` | `2` | 否 | 模型、Provider、排除、授权范围 |
+| 授权记录 | 默认 `$XDG_CONFIG_HOME/agyflow/authorizations/<file>.toml` 或 `[authorizations] dir` 下 `*.toml`（不含 `revoked.toml`） | `"agyflow.profile-authorization"` | `1` | 用户（AgyFlow 只读校验） | 为指定项目/Profile/策略/约束集显式授权主模型偏离 |
+| 撤销列表 | 同授权目录 `revoked.toml` | `"agyflow.authorization-revocations"` | `1` | 用户（AgyFlow 只读校验） | 按 `id` 撤销现有记录 |
 
 ## 2. 全局配置
 
@@ -55,6 +57,10 @@ project_selection = "ALLOWLIST"
 allowed = ["standard", "scientific-hpc"]
 # 项目选择必须在 .agyflow/profile.toml 中固定指纹（v1 仅允许 true）
 require_project_fingerprint = true
+
+[authorizations]
+# 授权记录目录；省略时为 $XDG_CONFIG_HOME/agyflow/authorizations
+dir = "/absolute/path/to/authorizations"
 ```
 
 | 字段 | 类型 | 必需 | 默认 | 约束 |
@@ -65,6 +71,7 @@ require_project_fingerprint = true
 | `profiles.project_selection` | 字符串 | 否 | `DENY` | `DENY` \| `ALLOWLIST` |
 | `profiles.allowed` | 字符串数组 | 否 | `[]` | 合法 Profile 名；重复项即 `CONFIG_SOURCE_CONFLICT`；`ALLOWLIST` 时非空 |
 | `profiles.require_project_fingerprint` | 布尔 | 否 | `true` | 仅允许 `true`（v1） |
+| `authorizations.dir` | 字符串 | 否 | `$XDG_CONFIG_HOME/agyflow/authorizations` | schema 2 新增可选段；必须绝对路径，按原始路径字节在任何文件系统 I/O 前拒绝 `.`/`..` 分量；默认与自定义目录均按 §6.1 逐分量 `O_NOFOLLOW` 读取；目录不存在视为空记录集（已存在符号链接/错误类型分量失败关闭） |
 
 全局配置错误映射（实际实现，退出码均为 2，顶层结构化 `error_code`，不回显原始键/值）：
 
@@ -72,9 +79,10 @@ require_project_fingerprint = true
 |---|---|
 | `schema` 缺失、非整数类型（字符串/布尔/浮点/表等）、文件非 UTF-8 等结构/文档错误 | `PROFILE_SCHEMA_INVALID` |
 | `schema` 是整数但不是 `1`/`2`（含 `schema = 3`、负数如 `schema = -1`） | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` |
-| schema 1 出现 `[profiles]`；顶层、`[profiles]` 或 `[cli]` 出现未知键/段 | `PROFILE_UNKNOWN_FIELD` |
+| schema 1 出现 `[profiles]` 或 `[authorizations]`；顶层、`[profiles]`、`[authorizations]` 或 `[cli]` 出现未知键/段 | `PROFILE_UNKNOWN_FIELD` |
 | TOML 重复键；`profiles.allowed` 重复项 | `CONFIG_SOURCE_CONFLICT` |
 | 相对 `profiles.dir`、未知 `project_selection` 值、类型错误、路径/指纹格式非法 | `PROFILE_SCHEMA_INVALID` |
+| 相对 `authorizations.dir` 或原始路径字节含 `.`/`..` 分量（在打开该目录前拒绝，不视为无记录） | `AUTHORIZATION_RECORD_INVALID` |
 | `ALLOWLIST` 但 `allowed` 为空；`require_project_fingerprint = false` | `PROFILE_CONFIG_INVALID` |
 | `profiles.default` 或 `profiles.allowed` 名称不合法 | `PROFILE_NAME_INVALID` |
 | 配置路径含符号链接/中间分量被链接、非常规文件、不可读或超限等路径读取失败 | `PROFILE_CONFIG_INVALID`（全局根 `$XDG_CONFIG_HOME` 自身可以是符号链接，按其 canonicalize 结果作为受信根） |
@@ -295,6 +303,8 @@ Profile **不得**声明：货币预算、配额豁免、凭据、API key、Prov
 
 授权状态新增需要策略修订与独立复审；Profile 不能把 `KNOWN_NOT_AUTHORIZED` 变为可用。
 
+Registry 可额外声明 `enabled` 模型，但策略校验只在它们通过 ID 安全、Provider 排除与内置 Agent 校验，且 `authorization_scope` 非空并只含上述六个授权槽位与五个回退伪槽位时接受；附加模型不进入 `ROUTING.yaml` 基线，只能由有效授权记录逐槽位替换主模型等值，且仍须通过最终有效绑定上的 M1–M10（§7.2 / 授权记录规范 §6）。无 scope 的额外 `enabled` 模型仍使 `policy.validation = FAIL`。
+
 ### 3.8 Coding Agent 注册表（内置）
 
 | id | CLI | 能力（状态） |
@@ -426,6 +436,7 @@ bytes = read_file(file, limit = 64 KiB)
 - 工作树根本身可以是符号链接入口（例如用户给出的路径），因此先 `canonicalize`，再以 `NOFOLLOW` 打开其中的元数据目录。
 - 全局配置已实现同一规则：先 `canonicalize($XDG_CONFIG_HOME)` 作为根（根不存在时按默认无配置处理，根自身是符号链接时按其 canonicalize 结果**接受**），再以 `DIRECTORY|NOFOLLOW` 打开 `agyflow/`（不存在时按顺序回退到只读旧目录 `agy-collab/`），以 `NOFOLLOW|NONBLOCK|CLOEXEC` 打开 `config.toml`。其下分量（`agyflow/`、`agy-collab/`、`config.toml`）为符号链接、错误类型或不可读时返回 `PROFILE_CONFIG_INVALID`，不当作「无配置」。
 - Profile 目录：默认 `$XDG_CONFIG_HOME/agyflow/profiles` 与全局配置相同，先 canonicalize 受信 XDG 根，再以 `O_DIRECTORY|O_NOFOLLOW` 依次打开 `agyflow/`、`profiles/`，文件用 `O_NOFOLLOW|NONBLOCK|CLOEXEC` 打开；显式 `profiles.dir` 必须是绝对路径，先按原始路径字节在任何 I/O 前拒绝任何位置的 `.`/`..` 分量（`Path::components` 会静默丢弃中间/尾部 `.`，因此不得用它代替原始字节检查；缺失分量之后出现的 `..` 也必须在打开前判为路径错误），再从 `/` 逐分量 `O_DIRECTORY|O_NOFOLLOW` 走过并拒绝任何符号链接分量。目录不存在返回 `PROFILE_UNKNOWN`（Profile）或空列表（`profiles list`）；其它路径错误返回 `PROFILE_PATH_INVALID`。
+- 授权目录：默认 `$XDG_CONFIG_HOME/agyflow/authorizations` 先 canonicalize `$XDG_CONFIG_HOME`（根自身可为符号链接），再以 `O_DIRECTORY|O_NOFOLLOW` 打开 `agyflow/`、`authorizations/`；显式 `[authorizations] dir` 必须绝对且按原始字节拒绝 `.`/`..`，从 `/` 逐分量 `O_DIRECTORY|O_NOFOLLOW` 走过。目录内所有 `*.toml`（唯一例外固定名 `revoked.toml` 不当记录解析）用 dirfd 相对 `O_NOFOLLOW|NONBLOCK|CLOEXEC` 打开，常规文件、≤ 16 KiB、UTF-8、无 BOM；任一文件不可读、符号链接/FIFO/错误类型、超限、非 UTF-8、带 BOM 或结构非法均全局 `AUTHORIZATION_RECORD_INVALID`（不是空记录集）。目录不存在视为无记录（不产生违规）；已存在分量是符号链接或错误类型失败关闭 `AUTHORIZATION_RECORD_INVALID`；记录或配置目录落在当前项目工作树内同为 `AUTHORIZATION_RECORD_INVALID`。目录枚举 all-or-nothing，失败不解释为「没有记录」。
 - 目录读取与列表共用上述打开原语；`profiles list` 枚举失败不解释为「没有 Profile」，而是 `PROFILE_PATH_INVALID`、退出码 2。
 
 ### 6.2 未知字段的路径归一化
@@ -481,9 +492,9 @@ AUTHORIZED(profile) ⇔
     (d) roles[slot].agent == MODEL_REGISTRY[model].cli
 ```
 
-- 谓词是**唯一**授权判定；不存在「只比较模型就放行」的实现空间。
+- 谓词是**唯一**授权判定；不存在「只比较模型就放行」的实现空间。最终有效绑定上的完整授权谓词（`validation(E)` 全局门 = 文档/schema/Registry/约束集/E1–E5/M1–M10 全部在最终 `E.roles` 上通过；`record_gate` = 记录集结构合法、全目录 `id` 唯一、无重叠/多贡献歧义；`slot_authorized` = `binding_ok` 且主模型等值或恰被唯一生效记录覆盖）以 [授权记录规范 §6](AGYFLOW_AUTHORIZATION_RECORD_SPEC.md#6-判定谓词全局前置条件--逐槽位4a-4-冻结候选) 为准；记录只能替换逐槽位主模型等值，不得放宽本谓词其余项、M1–M10 或 Registry 授权，且记录集是全局前置条件（即使所有槽位等于基线也检查重复/歧义）。
 - `timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency` **不是**授权值：它们受 §3.3 上限钳制，参与 `effective_fingerprint`，但不参与 `AUTHORIZED` 判定。因此改小或改大这些参数既不能获得新路由，也不会把未授权路由「洗白」。
-- 谓词成立 → `AUTHORIZED`。谓词不成立且不存在有效的 Profile 授权记录 → `NOT_AUTHORIZED`。当前尚未实现授权记录（4A-4 规范待批准；方案 B 独立 `authorizations/*.toml`，七个诊断码待批准），因此在实现前任何偏离 `ROUTING.yaml` 的 Profile 都停在 `NOT_AUTHORIZED`。授权记录只能替换逐槽位主模型等值，且仍受本谓词其余项与 §3.5 约束；记录规范见 [授权记录规范](AGYFLOW_AUTHORIZATION_RECORD_SPEC.md)。
+- 谓词成立 → `AUTHORIZED`。谓词不成立 → `NOT_AUTHORIZED`；偏离槽位仅在存在有效且唯一的授权记录覆盖时可按记录授权，否则退回主模型必须等于 `ROUTING.primary` 的基线路径。方案 B 独立 `authorizations/*.toml`、撤销列表、生命周期与诊断优先级见 [授权记录规范](AGYFLOW_AUTHORIZATION_RECORD_SPEC.md)；七个追加码在 §8.1，记录信封 `authorization_record` 在 §7.3。
 - 谓词 ∧ §3.5 E1/E2/E3 成立的 Profile，在**授权相关字段**（`model`、`effort`、`fallbacks` key 序列、`agent`）上与未选择 Profile 时的内置默认绑定相同。执行参数（`timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency`）、`required_capabilities`、`binding_source` **不受**谓词约束，因此合法的收紧型 Profile 仍然 `AUTHORIZED`。这是**授权判定**的等价，不是 `gate` 输出的等价：此类 Profile 仍会因 Runtime 未绑定而追加 `PROFILE_UNBOUND`（[CLI §3.1](AGYFLOW_CLI_OVERRIDE_CONTRACT.md#31-gate--start--resume)）。
 
 ### 7.3 参与与不参与指纹的内容
@@ -493,13 +504,15 @@ AUTHORIZED(profile) ⇔
 | `schema`、`version`、`name` | `description` |
 | `defaults` 与全部角色绑定（含回退、capabilities）；`P` **按声明，不物化缺省**，`E` 物化（见下文） | `provenance` |
 | 策略版本与指纹、约束集版本与指纹 | 文件路径、时间戳 |
-| `authorization` | `dry_run`（安全闩锁，不是配置） |
+| `authorization` | `authorization_record`（唯一贡献记录的 `id`/`sha256`/`expires_at`/`roles`，仅信封字段） |
+| — | `dry_run`（安全闩锁，不是配置） |
 | `origin`（`FILE` \| `CLI_OVERRIDE`） | `sources[].sha256`（原始字节摘要，单独展示） |
 | — | `fingerprint`、`fingerprint_input`（自指字段，永不进入 `E`） |
 
 - `profile_fingerprint` 对规范化内容求值，因此键序不同、`description` 不同的等价 Profile 得到相同指纹；原始文件字节摘要另由 `sources[].sha256` 提供。
 - `origin` 参与 `E`，因此 CLI 覆盖结果与「数值相同的 Profile 文件」得到**不同**的 `effective_fingerprint`；覆盖永远不会产出与文件授权相同的绑定。
 - 单次读取：解析与指纹必须使用同一份字节。实现不得先读文件解析、再重新读文件求哈希。
+- 信封字段 `authorization_record`（与 `effective` 平级、不进入 `E`/指纹）只在存在唯一贡献记录时出现：`{id, sha256, expires_at, roles}`；`sha256` 是记录文件原始字节摘要，用于审计/TOCTOU 回显，不写回记录。无贡献记录时键缺失（不写 `null`）；记录 `id`/`sha256` 不进入 `E`，只有 `authorization` 判定进入 `E` 与 `effective_fingerprint`。
 
 `E` 的字段集固定为：`schema` = `"agyflow.effective-config"`、`version` = `1`、`profile`（`{name, fingerprint}`；未选择 Profile 时省略该键）、`policy`（`{version, fingerprint}`）、`constraints`（`{version, fingerprint}`）、`roles`（对象，键为六个槽位名）、`defaults`（`{timeout_s, max_attempts, max_repair_rounds, concurrency}`）、`authorization`（`AUTHORIZED` | `NOT_AUTHORIZED`）、`origin`（`FILE` | `CLI_OVERRIDE`）。每个 `roles[slot]` 含 `agent`、`provider`、`model`、`effort`（可空）、四个参数整数、`required_capabilities`、`fallbacks[]`、`binding_source`；每个回退含 `agent`、`provider`、`model`、`effort`（可空）、`required_capabilities`。
 
@@ -543,18 +556,27 @@ AUTHORIZED(profile) ⇔
 | `ESCALATION_FORBIDDEN` | Scientist 升级 | A |
 | `REVIEWER_NOT_INDEPENDENT` / `REVIEWER_FALLBACK_MUST_BE_NON_GPT` | 评审独立性 / 回退为 GPT 家族 | A |
 | `BUDGET_EXCEEDS_CEILING` / `CONCURRENCY_EXCEEDS_CEILING` / `TIMEOUT_OUT_OF_RANGE` | 参数越界 | A |
-| `PROFILE_NOT_AUTHORIZED` / `PROFILE_UNBOUND` | 无有效授权（4A-4 记录实现前恒无记录；记录实现的诊断码见授权记录规范）/ Runtime 未绑定有效配置 | A |
+| `PROFILE_NOT_AUTHORIZED` / `PROFILE_UNBOUND` | 无有效授权（未满足 §7.2/授权记录规范 §6 谓词；记录诊断明细按下一组码输出）/ Runtime 未绑定有效配置 | A |
 | `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | 授权命令收到模型/effort 覆盖 | A |
 | `PROFILE_OVERRIDE_NOT_ALLOWED` / `PROFILE_NOT_RESOLVED` | `--profile` 与解析不一致 / 无解析结果 | A |
 | `DRY_RUN_REQUIRED_FOR_OVERRIDE` | 诊断命令使用覆盖但未带 `--dry-run` | A |
 | `OVERRIDE_SYNTAX_INVALID` / `OVERRIDE_FIELD_NOT_ALLOWED` | 覆盖语法非法 / 覆盖 Agent、Provider 或原始模型 | A |
 | `FALLBACK_EXHAUSTED` | 全部回退候选在调度期不可用 | **R** |
+| `AUTHORIZATION_RECORD_INVALID` | 授权记录目录/文件/撤销列表结构、编码、大小、符号链接/错误类型、枚举或项目内路径错误；记录 `roles` 含已知未授权槽位（附 `ROLE_NOT_AUTHORIZED`）或未知槽位（附 `ROLE_UNKNOWN`） | A |
+| `AUTHORIZATION_RECORD_DUPLICATE` | 两个结构合法记录文件声明同一 `id`（全目录唯一性，全局前置条件；**优先级 2**） | A |
+| `AUTHORIZATION_RECORD_AMBIGUOUS` | 两条以上生效记录重叠覆盖同一槽位，或需两条以上生效记录共同覆盖偏离槽位（多记录授权；**优先级 3**） | A |
+| `AUTHORIZATION_RECORD_REVOKED` | 与当前 `project_id` 相同的现有记录被 `revoked.toml` 撤销（撤销优先于未生效/过期/不匹配；**优先级 4**） | A |
+| `AUTHORIZATION_RECORD_NOT_YET_VALID` | 与当前 `project_id` 相同的记录满足 `t < not_before − 60s`（**优先级 5**） | A |
+| `AUTHORIZATION_RECORD_EXPIRED` | 与当前 `project_id` 相同的记录满足 `t ≥ expires_at + 60s`（**优先级 6**） | A |
+| `AUTHORIZATION_RECORD_MISMATCH` | 与当前 `project_id` 相同的记录 `profile_fingerprint`/`policy_fingerprint`/`constraints_fingerprint`/`worktree_id` 不匹配（**优先级 7**） | A |
+
+授权记录诊断码规则（append-only 追加，一次性完整加入）：七码按固定优先级 `INVALID > DUPLICATE > AMBIGUOUS > REVOKED > NOT_YET_VALID > EXPIRED > MISMATCH`；目录/文件/记录结构非法先于全局 `id` 重复再先于全局重叠/多贡献歧义。结构合法且 `project_id` 不匹配当前项目的记录被忽略（不产生 `MISMATCH`、不参与覆盖/歧义），但结构非法与全目录 `id` 重复仍为全局失败。同一记录只登记一个主码（优先级最高者），违规输出按「优先级 → 记录 `id` → 槽位」稳定排序；`INVALID`/`DUPLICATE`/`AMBIGUOUS` 使整体 `NOT_AUTHORIZED`，`REVOKED`/`NOT_YET_VALID`/`EXPIRED`/`MISMATCH` 仅使该记录不贡献覆盖、槽位退回基线。七码是 AgyFlow 诊断词表，**不加入** Runtime 契约 v1 封闭 `error_codes`；门禁 `blockers[]` 折叠为既有 `PROFILE_NOT_AUTHORIZED`/`PROFILE_UNBOUND`，记录码不泄漏到 `gate`/`start`/`resume`/Runtime v1 输出。生命周期窗口为 `t ≥ not_before − 60s` 且 `t < expires_at + 60s`；到期自动失效、撤销不可复用、删除记录文件不产生 `REVOKED`（`revoked.toml` 中指向不存在记录的条目惰性保留）。
 
 码优先级（冻结）：`同一个违规`定义为**同一条规则被违反**；每条规则只产生**一个**码。约束有专用码时用专用码——`CONTROLLER_EXCLUSIVITY_VIOLATION`、`CONTROLLER_FALLBACK_FORBIDDEN`、`FALLBACK_CHAIN_TOO_LONG`、`FALLBACK_UNAUTHORIZED`、`PROVIDER_EXCLUDED`、`MODEL_*`、`EFFORT_*`、`CAPABILITY_*`、`TIMEOUT_OUT_OF_RANGE`、`BUDGET_EXCEEDS_CEILING`、`CONCURRENCY_EXCEEDS_CEILING`、`REVIEWER_*`、`ESCALATION_FORBIDDEN`。**同一事实命中多个专用码时取字段级最具体者**：模型属于被排除 Provider 时恒为 `PROVIDER_EXCLUDED`，不再追加 `MODEL_EXCLUDED`。v1 无模型级排除清单，`MODEL_EXCLUDED` 保留但当前不可达，排除一律经 `PROVIDER_EXCLUDED`。`POLICY_CONSTRAINT_CONFLICT` 只用于**尚无专用码**的强制约束冲突；不得用它覆盖专用码。
 
 ### 8.2 Runtime 契约 v2 新增码（4B）
 
-以下标识符只在 Runtime 契约 v2 生效后使用。当前契约 v1 的 `error_codes` 是封闭列表，v2 必须显式追加并同步 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md#71-契约-v2-计划追加未生效)。**Runtime reason code 无前缀；AgyFlow 门禁阻断码有 `RUNTIME_` 前缀**，两者不得混用。
+以下标识符只在 Runtime 契约 v2 生效后使用。当前契约 v1 的 `error_codes` 是封闭列表，七个 `AUTHORIZATION_RECORD_*` **不是** Runtime 码、不加入 v1 `error_codes`；Runtime v1 仍以 `RUNTIME_*` 阻断、`launch = BLOCKED`、`binding = NOT_BOUND`。v2 必须显式追加并同步 [Runtime 接口契约](R2_RUNTIME_INTERFACE_CONTRACT.md#71-契约-v2-计划追加未生效)；v2 事务内按授权记录规范 §9.1 对单一一致快照复核完整记录集与重算唯一贡献记录，失败只输出固定优先级的一个 reason（摘要/归一化指纹不一致 `EFFECTIVE_CONFIG_MISMATCH`；仅工作树不匹配候选或请求/绑定工作树不一致 `WORKTREE_CONFIG_MISMATCH`；其余记录集/绑定/路由失败 `ROUTE_UNAUTHORIZED`）。**Runtime reason code 无前缀；AgyFlow 门禁阻断码有 `RUNTIME_` 前缀**，两者不得混用。
 
 Runtime reason code（`conformance_report.reason_code`）：
 
@@ -595,9 +617,9 @@ AgyFlow 门禁阻断码（`gate.blockers[]`）：
 
 - Profile `version = 1` 为本规格。新增可选字段需要 `version` 升版；删除或收紧语义同样升版。
 - 未知 `version` → `PROFILE_SCHEMA_INVALID`，不得按最新版猜测解析。
-- 全局配置 `schema = 1` 永远按当前行为解析；`schema = 2` 才启用 `[profiles]`。
-- 当前二进制解析全局配置时先按 schema 选择已知键集：`schema` 不是 1/2 的整数返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`（退出码 2）；未知段/键返回 `PROFILE_UNKNOWN_FIELD`；重复 TOML 键与重复 `allowed` 返回 `CONFIG_SOURCE_CONFLICT`；类型/相对路径/缺 `schema`/非 UTF-8 等结构或文档错误返回 `PROFILE_SCHEMA_INVALID`（只有路径/符号链接/不可读/超限映射 `PROFILE_CONFIG_INVALID`）。这些分支均有 `tests/cli.rs::global_schema_two_is_structured_and_fail_closed` 与路径用例覆盖。
+- 全局配置 `schema = 1` 永远按当前行为解析；`schema = 2` 才启用 `[profiles]` 与 `[authorizations]`。
+- 当前二进制解析全局配置时先按 schema 选择已知键集：`schema` 不是 1/2 的整数返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`（退出码 2）；未知段/键返回 `PROFILE_UNKNOWN_FIELD`；重复 TOML 键与重复 `allowed` 返回 `CONFIG_SOURCE_CONFLICT`；类型/相对路径/缺 `schema`/非 UTF-8 等结构或文档错误返回 `PROFILE_SCHEMA_INVALID`（只有路径/符号链接/不可读/超限映射 `PROFILE_CONFIG_INVALID`）；`[authorizations] dir` 相对路径或原始字节含 `.`/`..` 返回 `AUTHORIZATION_RECORD_INVALID`（在打开授权目录前拒绝）。这些分支均有 `tests/cli.rs::global_schema_two_is_structured_and_fail_closed` 与路径用例覆盖。
 - 没有 `config.toml` 文件时使用内置默认设置（schema 1 等价）；已存在的文件省略 `schema` 不是默认 schema 1，而是 `PROFILE_SCHEMA_INVALID`。
-- 旧二进制（`5984036`）读取 `schema = 2` 时不认识 `[profiles]`，以退出码 2 返回通用 JSON 错误 `{"error":"global configuration has an invalid schema or path","state":"FAIL"}`（无 `error_code`），fail closed、不忽略新段继续；这是回滚兼容边界。
+- 旧二进制（`5984036`）读取 `schema = 2` 时不认识 `[profiles]`/`[authorizations]`，以退出码 2 返回通用 JSON 错误 `{"error":"global configuration has an invalid schema or path","state":"FAIL"}`（无 `error_code`），fail closed、不忽略新段继续；这是回滚兼容边界。
 - 回滚需要同时降级二进制与配置文件；只降级二进制的旧二进制会拒绝 `schema = 2`（fail closed）。操作步骤见 `docs/INSTALLATION_AND_ROLLBACK.md`。
 - 本文档冻结后，任何字段命名或错误码变更都需要一次独立复审并更新 [验证矩阵](AGYFLOW_ROLE_ROUTING_VALIDATION_MATRIX.md)。

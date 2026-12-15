@@ -3188,3 +3188,568 @@ fn doctor_with_healthy_probes_still_requires_profile_authorization()
     assert_eq!(value["authorization"], "NOT_AUTHORIZED");
     Ok(())
 }
+
+fn utc_now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| i64::try_from(duration.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = if month <= 2 { year + 1 } else { year };
+    (year, month, day)
+}
+
+fn rfc3339(seconds: i64) -> String {
+    let days = seconds.div_euclid(86_400);
+    let remainder = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = remainder / 3_600;
+    let minute = (remainder % 3_600) / 60;
+    let second = remainder % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cli_record(
+    id: &str,
+    project_id: &str,
+    worktree_id: &str,
+    profile_fp: &str,
+    policy_fp: &str,
+    constraints_fp: &str,
+    roles: &[&str],
+    expires_at: &str,
+) -> String {
+    let roles = roles
+        .iter()
+        .map(|role| format!("\"{role}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "schema = \"agyflow.profile-authorization\"\nversion = 1\nid = \"{id}\"\nissuer = \"maintainer:cli\"\nreview_ref = \"review-cli\"\nissued_at = \"{}\"\nnot_before = \"{}\"\nexpires_at = \"{expires_at}\"\nproject_id = \"{project_id}\"\nworktree_id = \"{worktree_id}\"\nprofile_fingerprint = \"{profile_fp}\"\npolicy_fingerprint = \"{policy_fp}\"\nconstraints_fingerprint = \"{constraints_fp}\"\nroles = [{roles}]\nreason = \"record for CLI integration test\"\n",
+        rfc3339(utc_now_seconds() - 7_200),
+        rfc3339(utc_now_seconds() - 3_600),
+    )
+}
+
+fn add_alt_developer_model(f: &Fixture) -> io::Result<()> {
+    let path = f.policies.join("MODEL_REGISTRY.yaml");
+    let source = fs::read_to_string(&path)?;
+    let model = "  opencode_glm_5_4_alt:\n    cli: opencode\n    provider: fixture\n    model_id: fixture/glm-alt\n    default_effort: none\n    supported_efforts: [none]\n    enabled: true\n    fallback_eligible: false\n    authorization_scope: [R3_PRIMARY_DEVELOPER, R4_SECONDARY_DEVELOPER]\n";
+    fs::write(
+        &path,
+        source.replace(
+            "excluded_providers:",
+            &format!("{model}excluded_providers:"),
+        ),
+    )
+}
+
+fn dev_valid_profile() -> String {
+    VALID_PROFILE
+        .replace(
+            "model = \"opencode_glm_5_4\"",
+            "model = \"opencode_glm_5_4_alt\"",
+        )
+        .replace(
+            "model = \"opencode_glm_5_3_flash\"",
+            "model = \"opencode_glm_5_4_alt\"",
+        )
+}
+
+#[test]
+fn authorization_records_authorize_through_envelope_and_keep_runtime_unbound()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    add_alt_developer_model(&f)?;
+    f.profile("standard", &dev_valid_profile())?;
+    f.global("schema = 2\n[profiles]\ndefault = \"standard\"\n")?;
+
+    let status: Value = serde_json::from_slice(&f.run(&["status", "--json"])?.stdout)?;
+    let project_id = status["project"]["id"]
+        .as_str()
+        .ok_or("project id")?
+        .to_owned();
+    let worktree_id = status["project"]["worktree_id"]
+        .as_str()
+        .ok_or("worktree id")?
+        .to_owned();
+
+    let before = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(before.status.code(), Some(2));
+    let before_value: Value = serde_json::from_slice(&before.stdout)?;
+    assert_eq!(before_value["authorization"], "NOT_AUTHORIZED");
+    assert!(before_value.get("authorization_record").is_none());
+    assert_eq!(before_value["binding"], "NOT_BOUND");
+    let profile_fp = before_value["profile"]["fingerprint"]
+        .as_str()
+        .ok_or("profile fingerprint")?
+        .to_owned();
+    let policy_fp = before_value["policy"]["fingerprint"]
+        .as_str()
+        .ok_or("policy fingerprint")?
+        .to_owned();
+    let constraints_fp = before_value["constraints"]["fingerprint"]
+        .as_str()
+        .ok_or("constraints fingerprint")?
+        .to_owned();
+
+    let auth_dir = f.xdg.join("agyflow/authorizations");
+    fs::create_dir_all(&auth_dir)?;
+    let record_path = auth_dir.join("record.toml");
+    let record_text = cli_record(
+        "auth-cli-golden",
+        &project_id,
+        &worktree_id,
+        &profile_fp,
+        &policy_fp,
+        &constraints_fp,
+        &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+        &rfc3339(utc_now_seconds() + 86_400),
+    );
+    fs::write(&record_path, &record_text)?;
+    let record_sha = format!("{:x}", Sha256::digest(record_text.as_bytes()));
+
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["authorization"], "AUTHORIZED");
+    assert_eq!(value["effective"]["authorization"], "AUTHORIZED");
+    assert_eq!(value["binding"], "NOT_BOUND");
+    assert_eq!(value["stage"], "AUTHORIZE");
+    assert_eq!(value["pending"], serde_json::json!(["BIND"]));
+    assert_eq!(value["authorization_record"]["id"], "auth-cli-golden");
+    assert_eq!(value["authorization_record"]["sha256"], record_sha);
+    assert_eq!(
+        value["authorization_record"]["roles"],
+        serde_json::json!(["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"])
+    );
+    assert_ne!(value["fingerprint"], before_value["fingerprint"]);
+    assert!(
+        !value["fingerprint_input"]
+            .as_str()
+            .is_some_and(|input| input.contains("auth-cli-golden"))
+    );
+    assert_eq!(
+        value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["model"],
+        "opencode_glm_5_4_alt"
+    );
+
+    // Show and explain carry the same envelope and verdict.
+    let shown: Value = serde_json::from_slice(
+        &f.run(&["config", "show", "--profile", "standard", "--json"])?
+            .stdout,
+    )?;
+    assert_eq!(shown["authorization"], "AUTHORIZED");
+    assert_eq!(shown["authorization_record"]["sha256"], record_sha);
+    let explained: Value = serde_json::from_slice(
+        &f.run(&[
+            "config",
+            "explain",
+            "--profile",
+            "standard",
+            "--field",
+            "roles.R3_PRIMARY_DEVELOPER.model",
+            "--json",
+        ])?
+        .stdout,
+    )?;
+    assert_eq!(explained["authorization"], "AUTHORIZED");
+    assert_eq!(explained["authorization_record"]["id"], "auth-cli-golden");
+
+    // Gate/start remain blocked by Runtime ownership and never leak record
+    // diagnostics; only the folded Profile blocker appears.
+    let gate: Value = serde_json::from_slice(&f.run(&["gate", "--json"])?.stdout)?;
+    assert_eq!(gate["decision"], "DENY");
+    let blockers: Vec<&str> = gate["blockers"]
+        .as_array()
+        .ok_or("blockers")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(blockers.contains(&"PROFILE_UNBOUND"), "{blockers:?}");
+    assert!(
+        blockers
+            .iter()
+            .all(|blocker| !blocker.starts_with("AUTHORIZATION_RECORD_"))
+    );
+    let start = f.run(&["start", "--dry-run"])?;
+    assert_eq!(start.status.code(), Some(2));
+    let start_text = String::from_utf8_lossy(&start.stdout);
+    assert!(start_text.contains("result = \"BLOCKED\""));
+    assert!(start_text.contains("PROFILE_UNBOUND"));
+    assert!(!start_text.contains("AUTHORIZATION_RECORD_"));
+
+    // Profiles list resolves with the record snapshot.
+    let listed: Value = serde_json::from_slice(&f.run(&["profiles", "list", "--json"])?.stdout)?;
+    let entry = listed["profiles"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["name"] == "standard"))
+        .ok_or("standard entry")?;
+    assert_eq!(entry["authorization"], "AUTHORIZED");
+
+    // A different record with the same judgment keeps the E fingerprint but
+    // changes the envelope digest.
+    let second_text = cli_record(
+        "auth-cli-second",
+        &project_id,
+        &worktree_id,
+        &profile_fp,
+        &policy_fp,
+        &constraints_fp,
+        &["R4_SECONDARY_DEVELOPER", "R3_PRIMARY_DEVELOPER"],
+        &rfc3339(utc_now_seconds() + 86_400),
+    );
+    fs::write(&record_path, &second_text)?;
+    let second: Value = serde_json::from_slice(
+        &f.run(&["config", "validate", "--profile", "standard", "--json"])?
+            .stdout,
+    )?;
+    assert_eq!(second["authorization"], "AUTHORIZED");
+    assert_eq!(second["fingerprint"], value["fingerprint"]);
+    assert_eq!(second["authorization_record"]["id"], "auth-cli-second");
+    assert_ne!(second["authorization_record"]["sha256"], record_sha);
+
+    // Identity Profile: active record does not contribute and no envelope is
+    // emitted; an active duplicate still fails the global gate.
+    fs::remove_file(&record_path)?;
+    f.profile("standard", VALID_PROFILE)?;
+    let baseline = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    let baseline_value: Value = serde_json::from_slice(&baseline.stdout)?;
+    let baseline_fp = baseline_value["profile"]["fingerprint"]
+        .as_str()
+        .ok_or("baseline fp")?
+        .to_owned();
+    let identity_text = cli_record(
+        "auth-cli-identity",
+        &project_id,
+        &worktree_id,
+        &baseline_fp,
+        &policy_fp,
+        &constraints_fp,
+        &["R3_PRIMARY_DEVELOPER"],
+        &rfc3339(utc_now_seconds() + 86_400),
+    );
+    fs::write(&record_path, &identity_text)?;
+    let identity = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(identity.status.code(), Some(0));
+    let identity_value: Value = serde_json::from_slice(&identity.stdout)?;
+    assert_eq!(identity_value["authorization"], "AUTHORIZED");
+    assert!(identity_value.get("authorization_record").is_none());
+    fs::write(auth_dir.join("duplicate.toml"), &identity_text)?;
+    let duplicate = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(duplicate.status.code(), Some(2));
+    let duplicate_value: Value = serde_json::from_slice(&duplicate.stdout)?;
+    assert_eq!(duplicate_value["authorization"], "NOT_AUTHORIZED");
+    assert!(duplicate_value.get("authorization_record").is_none());
+    assert!(
+        duplicate_value["violations"]
+            .as_array()
+            .is_some_and(|violations| {
+                violations
+                    .iter()
+                    .any(|item| item["code"] == "AUTHORIZATION_RECORD_DUPLICATE")
+            })
+    );
+    Ok(())
+}
+
+#[test]
+fn authorization_record_lifecycle_and_failures_are_reported_without_envelope()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    add_alt_developer_model(&f)?;
+    f.profile("standard", &dev_valid_profile())?;
+    f.global("schema = 2\n[profiles]\ndefault = \"standard\"\n")?;
+    let status: Value = serde_json::from_slice(&f.run(&["status", "--json"])?.stdout)?;
+    let project_id = status["project"]["id"]
+        .as_str()
+        .ok_or("project id")?
+        .to_owned();
+    let worktree_id = status["project"]["worktree_id"]
+        .as_str()
+        .ok_or("worktree id")?
+        .to_owned();
+    let first: Value = serde_json::from_slice(
+        &f.run(&["config", "validate", "--profile", "standard", "--json"])?
+            .stdout,
+    )?;
+    let profile_fp = first["profile"]["fingerprint"]
+        .as_str()
+        .ok_or("profile")?
+        .to_owned();
+    let policy_fp = first["policy"]["fingerprint"]
+        .as_str()
+        .ok_or("policy")?
+        .to_owned();
+    let constraints_fp = first["constraints"]["fingerprint"]
+        .as_str()
+        .ok_or("constraints")?
+        .to_owned();
+    let auth_dir = f.xdg.join("agyflow/authorizations");
+    fs::create_dir_all(&auth_dir)?;
+    let record_path = auth_dir.join("record.toml");
+
+    // Expired record: diagnostic + fallback to baseline, no envelope.
+    let expired_text = cli_record(
+        "auth-cli-expired",
+        &project_id,
+        &worktree_id,
+        &profile_fp,
+        &policy_fp,
+        &constraints_fp,
+        &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+        &rfc3339(utc_now_seconds() - 120),
+    );
+    // not_before is one hour in the past; ensure expires_at > not_before.
+    fs::write(&record_path, &expired_text)?;
+    let expired = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(expired.status.code(), Some(2));
+    let expired_value: Value = serde_json::from_slice(&expired.stdout)?;
+    assert_eq!(expired_value["authorization"], "NOT_AUTHORIZED");
+    assert!(expired_value.get("authorization_record").is_none());
+    assert!(
+        expired_value["violations"]
+            .as_array()
+            .is_some_and(|violations| {
+                violations
+                    .iter()
+                    .any(|item| item["code"] == "AUTHORIZATION_RECORD_EXPIRED")
+            })
+    );
+
+    // Revoked record wins over expiry and points at the existing record.
+    fs::write(
+        auth_dir.join("revoked.toml"),
+        "schema = \"agyflow.authorization-revocations\"\nversion = 1\n[[revoked]]\nid = \"auth-cli-expired\"\nrevoked_at = \"2026-01-01T00:00:00Z\"\nreason = \"revoked by test\"\n",
+    )?;
+    let revoked = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    let revoked_value: Value = serde_json::from_slice(&revoked.stdout)?;
+    assert_eq!(revoked_value["authorization"], "NOT_AUTHORIZED");
+    assert!(
+        revoked_value["violations"]
+            .as_array()
+            .is_some_and(|violations| {
+                violations
+                    .iter()
+                    .any(|item| item["code"] == "AUTHORIZATION_RECORD_REVOKED")
+            })
+    );
+    assert!(
+        revoked_value["violations"]
+            .as_array()
+            .is_some_and(|violations| {
+                violations
+                    .iter()
+                    .all(|item| item["code"] != "AUTHORIZATION_RECORD_EXPIRED")
+            })
+    );
+
+    // Removing the record does not produce REVOKED; the tombstone stays inert.
+    fs::remove_file(&record_path)?;
+    let absent = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    let absent_value: Value = serde_json::from_slice(&absent.stdout)?;
+    assert_eq!(absent_value["authorization"], "NOT_AUTHORIZED");
+    assert!(
+        absent_value["violations"]
+            .as_array()
+            .is_some_and(|violations| {
+                violations.iter().all(|item| {
+                    !item["code"]
+                        .as_str()
+                        .is_some_and(|code| code.starts_with("AUTHORIZATION_RECORD_"))
+                })
+            })
+    );
+    fs::remove_file(auth_dir.join("revoked.toml"))?;
+
+    // Invalid role code and closed vocabulary; no raw unknown slot echo.
+    let invalid_role = cli_record(
+        "auth-cli-r9",
+        &project_id,
+        &worktree_id,
+        &profile_fp,
+        &policy_fp,
+        &constraints_fp,
+        &["R9_FINAL_AUDITOR"],
+        &rfc3339(utc_now_seconds() + 86_400),
+    );
+    fs::write(&record_path, &invalid_role)?;
+    let invalid = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(invalid.status.code(), Some(2));
+    let invalid_value: Value = serde_json::from_slice(&invalid.stdout)?;
+    assert!(
+        invalid_value["violations"]
+            .as_array()
+            .is_some_and(|violations| {
+                let codes: Vec<&str> = violations
+                    .iter()
+                    .filter_map(|item| item["code"].as_str())
+                    .collect();
+                codes.contains(&"AUTHORIZATION_RECORD_INVALID")
+                    && codes.contains(&"ROLE_NOT_AUTHORIZED")
+                    && codes.contains(&"PROFILE_NOT_AUTHORIZED")
+            })
+    );
+    assert!(invalid_value.get("authorization_record").is_none());
+
+    // Unknown key is rejected without echoing the key name.
+    fs::write(
+        &record_path,
+        format!("secret_unknown_field = \"leak\"\n{invalid_role}"),
+    )?;
+    let unknown = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(unknown.status.code(), Some(2));
+    let unknown_body = String::from_utf8_lossy(&unknown.stdout);
+    assert!(unknown_body.contains("AUTHORIZATION_RECORD_INVALID"));
+    assert!(!unknown_body.contains("secret_unknown_field"));
+    Ok(())
+}
+
+#[test]
+fn authorization_directory_configuration_and_path_rules_are_fail_closed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+
+    // schema 1 cannot carry [authorizations].
+    f.global("schema = 1\n[authorizations]\ndir = \"/tmp\"\n")?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["error_code"], "PROFILE_UNKNOWN_FIELD");
+
+    // Unknown key in [authorizations] is an unknown field.
+    f.global("schema = 2\n[authorizations]\nbad = \"/tmp\"\n")?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["error_code"], "PROFILE_UNKNOWN_FIELD");
+
+    // Relative and dot-component directories reject before any I/O.
+    for raw in ["relative/authorizations", "/tmp/./auth", "/tmp/../auth"] {
+        f.global(&format!("schema = 2\n[authorizations]\ndir = \"{raw}\"\n"))?;
+        let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+        assert_eq!(output.status.code(), Some(2), "{raw}");
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["error_code"], "AUTHORIZATION_RECORD_INVALID", "{raw}");
+    }
+
+    // Custom directory is read; a bad record fails closed globally, even for
+    // an otherwise authorized baseline Profile.
+    let custom = f.temp.path().join("custom-authorizations");
+    fs::create_dir_all(&custom)?;
+    fs::write(custom.join("note.txt"), "ignored")?;
+    f.global(&format!(
+        "schema = 2\n[authorizations]\ndir = {}\n",
+        quoted_path(&custom)?
+    ))?;
+    let clean = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(clean.status.code(), Some(0));
+    let clean_value: Value = serde_json::from_slice(&clean.stdout)?;
+    assert_eq!(clean_value["authorization"], "AUTHORIZED");
+    assert!(clean_value.get("authorization_record").is_none());
+
+    fs::write(custom.join("bad.toml"), "schema = \"wrong\"\n")?;
+    let bad = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(bad.status.code(), Some(2));
+    let bad_value: Value = serde_json::from_slice(&bad.stdout)?;
+    assert_eq!(bad_value["authorization"], "NOT_AUTHORIZED");
+    assert!(
+        bad_value["violations"]
+            .as_array()
+            .is_some_and(|violations| {
+                violations
+                    .iter()
+                    .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+            })
+    );
+    assert!(bad_value.get("authorization_record").is_none());
+    fs::remove_file(custom.join("bad.toml"))?;
+
+    // Symlinked leaf and intermediate components fail closed.
+    let linked = f.temp.path().join("linked-authorizations");
+    symlink(&custom, &linked)?;
+    f.global(&format!(
+        "schema = 2\n[authorizations]\ndir = {}\n",
+        quoted_path(&linked)?
+    ))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+    }));
+
+    let linked_parent = f.temp.path().join("linked-auth-parent");
+    symlink(f.temp.path(), &linked_parent)?;
+    f.global(&format!(
+        "schema = 2\n[authorizations]\ndir = {}\n",
+        quoted_path(&linked_parent.join("custom-authorizations"))?
+    ))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+    }));
+
+    // A configured authorization directory inside the project worktree is
+    // rejected: the project cannot authorize itself.
+    let inside = f.project.join("authorizations");
+    fs::create_dir_all(&inside)?;
+    f.global(&format!(
+        "schema = 2\n[authorizations]\ndir = {}\n",
+        quoted_path(&inside)?
+    ))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+    }));
+
+    // A symlinked record file in the default directory fails closed.
+    f.global("schema = 2\n")?;
+    let default_auth = f.xdg.join("agyflow/authorizations");
+    fs::create_dir_all(&default_auth)?;
+    let real_record = f.temp.path().join("real-record.toml");
+    fs::write(&real_record, "schema = \"wrong\"\n")?;
+    symlink(&real_record, default_auth.join("link.toml"))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+    }));
+    Ok(())
+}

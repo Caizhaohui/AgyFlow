@@ -447,6 +447,7 @@ mod tests {
     fn project() -> Project {
         Project {
             id: "project".to_owned(),
+            worktree_id: "0".repeat(64),
             root: PathBuf::from("/tmp/project"),
             git_common_dir: None,
             revision: Some("a".repeat(40)),

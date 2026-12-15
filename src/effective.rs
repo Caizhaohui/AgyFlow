@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     agents::{self, Capability},
+    authorization::{Context, RecordSnapshot, RecordSummary},
     constraints::Constraints,
     policy::{Baseline, Policy},
     profile::{self, Binding, ExecuteParams, Profile, Violation},
@@ -173,6 +174,9 @@ pub(crate) struct EffectiveConfig {
     pub(crate) fingerprint_input: String,
     pub(crate) fingerprint: String,
     pub(crate) authorization: &'static str,
+    /// Unique contributing authorization record, if any. It is an envelope
+    /// field and never enters `E` or its fingerprint.
+    pub(crate) authorization_record: Option<RecordSummary>,
     pub(crate) violations: Vec<Violation>,
     pub(crate) provenance: BTreeMap<String, Provenance>,
 }
@@ -182,6 +186,7 @@ pub(crate) struct EffectiveConfig {
 /// embedded contract, so a caller cannot pair a validated `PolicyRef` with a
 /// baseline that disagrees with it; an unparsable contract yields an empty map
 /// and therefore `NOT_AUTHORIZED`.
+#[cfg(test)]
 pub(crate) fn resolve(
     profile: &Profile,
     registry: &Registry,
@@ -199,9 +204,30 @@ pub(crate) fn resolve(
     )
 }
 
+/// Record-aware resolver for callers without CLI overrides (`profiles list`).
+pub(crate) fn resolve_authorized(
+    profile: &Profile,
+    registry: &Registry,
+    constraints: &Constraints,
+    policy: PolicyRef<'_>,
+    context: &Context,
+) -> Result<EffectiveConfig, SerialisationError> {
+    resolve_with_context(
+        profile,
+        registry,
+        constraints,
+        policy,
+        EffectiveOrigin::File,
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        Some(context),
+    )
+}
+
 /// `resolve` with an explicit origin and the set of overridden field paths.
 /// The file entry point above keeps the origin `FILE` and no overrides, so the
 /// headless resolver has exactly one implementation.
+#[cfg(test)]
 pub(crate) fn resolve_with(
     profile: &Profile,
     registry: &Registry,
@@ -210,6 +236,32 @@ pub(crate) fn resolve_with(
     origin: EffectiveOrigin,
     overridden: &BTreeSet<String>,
     original_declared: &BTreeMap<String, bool>,
+) -> Result<EffectiveConfig, SerialisationError> {
+    resolve_with_context(
+        profile,
+        registry,
+        constraints,
+        policy,
+        origin,
+        overridden,
+        original_declared,
+        None,
+    )
+}
+
+/// Resolver entry point used by the CLI. `context` carries the single
+/// authorization-record snapshot read for this command (or `None` for the
+/// record-free unit-test entry points).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_with_context(
+    profile: &Profile,
+    registry: &Registry,
+    constraints: &Constraints,
+    policy: PolicyRef<'_>,
+    origin: EffectiveOrigin,
+    overridden: &BTreeSet<String>,
+    original_declared: &BTreeMap<String, bool>,
+    context: Option<&Context>,
 ) -> Result<EffectiveConfig, SerialisationError> {
     let baseline = crate::policy::baseline().unwrap_or_default();
     let mut violations = Vec::new();
@@ -311,22 +363,161 @@ pub(crate) fn resolve_with(
         roles.insert(slot.to_string(), role);
     }
 
-    // The predicate is necessary; a clean binding is also required. Treating
-    // any violation as `NOT_AUTHORIZED` can only under-claim, never widen the
-    // authorized set.
-    let authorized =
-        violations.is_empty() && policy_permits(profile, registry, constraints, &baseline);
+    // Final effective-binding M1/M3/M7 checks. Records only replace the
+    // per-slot primary-model equality and never relax these constraints.
+    if let Some(controller) = roles.get("R0_CONTROLLER") {
+        if controller.agent != constraints.controller_agent() {
+            violations.push(violation(
+                "CONTROLLER_EXCLUSIVITY_VIOLATION",
+                "roles.R0_CONTROLLER.agent".to_string(),
+            ));
+        }
+        if !controller.fallbacks.is_empty() {
+            violations.push(violation(
+                "CONTROLLER_FALLBACK_FORBIDDEN",
+                "roles.R0_CONTROLLER.fallbacks".to_string(),
+            ));
+        }
+    }
+    if let Some(reviewer) = roles.get("R8_INDEPENDENT_REVIEWER") {
+        let shares_agent = ["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"]
+            .iter()
+            .filter_map(|slot| roles.get(*slot))
+            .any(|developer| developer.agent == reviewer.agent);
+        if shares_agent {
+            violations.push(violation(
+                "REVIEWER_NOT_INDEPENDENT",
+                "roles.R8_INDEPENDENT_REVIEWER.agent".to_string(),
+            ));
+        }
+    }
+    if let Some(scientist) = roles.get("R7_SCIENTIFIC_ANALYST")
+        && !scientist.fallbacks.is_empty()
+    {
+        violations.push(violation(
+            "ESCALATION_FORBIDDEN",
+            "roles.R7_SCIENTIFIC_ANALYST.fallbacks".to_string(),
+        ));
+    }
+    // M8 execution-parameter ceilings on the final effective roles.
+    let [
+        [timeout_low, timeout_high],
+        [attempts_low, attempts_high],
+        [rounds_low, rounds_high],
+        [concurrency_low, concurrency_high],
+    ] = constraints.limit_bounds();
+    for (slot, role) in &roles {
+        for (value, low, high, field, code) in [
+            (
+                role.timeout_s,
+                timeout_low,
+                timeout_high,
+                "timeout_s",
+                "TIMEOUT_OUT_OF_RANGE",
+            ),
+            (
+                role.max_attempts,
+                attempts_low,
+                attempts_high,
+                "max_attempts",
+                "BUDGET_EXCEEDS_CEILING",
+            ),
+            (
+                role.max_repair_rounds,
+                rounds_low,
+                rounds_high,
+                "max_repair_rounds",
+                "BUDGET_EXCEEDS_CEILING",
+            ),
+            (
+                role.concurrency,
+                concurrency_low,
+                concurrency_high,
+                "concurrency",
+                "CONCURRENCY_EXCEEDS_CEILING",
+            ),
+        ] {
+            if value < low || value > high {
+                violations.push(violation(code, format!("roles.{slot}.{field}")));
+            }
+        }
+    }
+    let validation_pass = violations.is_empty();
+    let profile_fingerprint = profile::fingerprint(profile);
+    let mut deviating_slots = BTreeSet::new();
+    for slot in profile::AUTHORIZED_SLOTS {
+        if let Some(role) = roles.get(slot)
+            && baseline
+                .get(slot)
+                .map(|base| role.model != base.primary)
+                .unwrap_or(true)
+        {
+            deviating_slots.insert(slot.to_string());
+        }
+    }
+    let record_snapshot = RecordSnapshot::empty();
+    let evaluation = match context {
+        Some(context) => context.snapshot.evaluate(
+            &profile_fingerprint,
+            policy.fingerprint,
+            crate::constraints::fingerprint(),
+            &context.project_id,
+            &context.worktree_id,
+            context.now,
+            &deviating_slots,
+        ),
+        None => record_snapshot.evaluate(
+            &profile_fingerprint,
+            policy.fingerprint,
+            crate::constraints::fingerprint(),
+            "",
+            "",
+            0,
+            &deviating_slots,
+        ),
+    };
+    let crate::authorization::RecordEvaluation {
+        violations: record_violations,
+        record_gate_ok,
+        active,
+        contributor,
+    } = evaluation;
+    let all_slots_authorized = profile::AUTHORIZED_SLOTS.iter().all(|slot| {
+        let Some(role) = roles.get(*slot) else {
+            return false;
+        };
+        let Some(base) = baseline.get(*slot) else {
+            return false;
+        };
+        let fallbacks_match = role
+            .fallbacks
+            .iter()
+            .map(|fallback| fallback.model.as_str())
+            .eq(base.fallbacks.iter().map(String::as_str));
+        let effort_match = constraints
+            .role_effort(slot)
+            .is_none_or(|effort| role.effort.as_deref() == Some(effort));
+        let agent_match = registry
+            .model(&role.model)
+            .is_some_and(|model| model.cli == role.agent);
+        let binding_ok = fallbacks_match && effort_match && agent_match;
+        let cover_count = active
+            .iter()
+            .filter(|record| record.roles.iter().any(|covered| covered == slot))
+            .count();
+        binding_ok && (role.model == base.primary || cover_count == 1)
+    });
+    let authorized = validation_pass && record_gate_ok && all_slots_authorized;
+    violations.extend(record_violations);
     let authorization = if authorized {
         "AUTHORIZED"
     } else {
-        "NOT_AUTHORIZED"
-    };
-    if !authorized {
         violations.push(violation(
             "PROFILE_NOT_AUTHORIZED",
             "authorization".to_string(),
         ));
-    }
+        "NOT_AUTHORIZED"
+    };
     sort_violations(&mut violations);
 
     let effective = Effective {
@@ -334,7 +525,7 @@ pub(crate) fn resolve_with(
         version: EFFECTIVE_VERSION,
         profile: Some(ProfileRef {
             name: profile.name.clone(),
-            fingerprint: profile::fingerprint(profile),
+            fingerprint: profile_fingerprint,
         }),
         policy: Versioned {
             version: policy.version.to_string(),
@@ -356,6 +547,7 @@ pub(crate) fn resolve_with(
         fingerprint_input,
         fingerprint,
         authorization,
+        authorization_record: contributor,
         violations,
         provenance,
     })
@@ -646,8 +838,7 @@ fn fallback_scope(slot: &str, index: usize) -> Option<&'static str> {
     }
 }
 
-/// Schema §7.2, exactly as frozen: model, fallback key sequence, mandated
-/// effort and Agent/Registry CLI equality for every authorized slot.
+#[cfg(test)]
 fn policy_permits(
     profile: &Profile,
     registry: &Registry,
@@ -719,10 +910,27 @@ fn violation(code: &'static str, path: String) -> Violation {
 /// `MODEL_UNKNOWN` sorts with the other model codes while its capability or
 /// chain findings sort with their families. Schema §6 places effort and the
 /// capability floor (step 8) before the fallback chain (step 9), so capability
-/// ranks ahead of fallback here.
-fn stage_rank(code: &str) -> u8 {
-    match code {
-        "ROLE_UNKNOWN" | "ROLE_NOT_AUTHORIZED" | "ROLE_BINDING_MISSING" => 0,
+/// ranks ahead of fallback here. Authorization-record diagnostics use the §11
+/// priority order after the binding/constraint stages, with
+/// `PROFILE_NOT_AUTHORIZED` last.
+fn stage_rank(violation: &Violation) -> u8 {
+    if violation.path.starts_with("authorization_record") {
+        return match violation.code {
+            "AUTHORIZATION_RECORD_INVALID" | "ROLE_NOT_AUTHORIZED" | "ROLE_UNKNOWN" => 20,
+            "AUTHORIZATION_RECORD_DUPLICATE" => 21,
+            "AUTHORIZATION_RECORD_AMBIGUOUS" => 22,
+            "AUTHORIZATION_RECORD_REVOKED" => 23,
+            "AUTHORIZATION_RECORD_NOT_YET_VALID" => 24,
+            "AUTHORIZATION_RECORD_EXPIRED" => 25,
+            "AUTHORIZATION_RECORD_MISMATCH" => 26,
+            _ => 27,
+        };
+    }
+    match violation.code {
+        "ROLE_UNKNOWN"
+        | "ROLE_NOT_AUTHORIZED"
+        | "ROLE_BINDING_MISSING"
+        | "CONTROLLER_EXCLUSIVITY_VIOLATION" => 0,
         "MODEL_UNKNOWN"
         | "AGENT_UNREGISTERED"
         | "AGENT_CLI_MISMATCH"
@@ -737,9 +945,27 @@ fn stage_rank(code: &str) -> u8 {
         "FALLBACK_CHAIN_TOO_LONG"
         | "FALLBACK_UNAUTHORIZED"
         | "FALLBACK_DUPLICATE"
-        | "REVIEWER_FALLBACK_MUST_BE_NON_GPT" => 4,
+        | "REVIEWER_FALLBACK_MUST_BE_NON_GPT"
+        | "REVIEWER_NOT_INDEPENDENT"
+        | "CONTROLLER_FALLBACK_FORBIDDEN"
+        | "ESCALATION_FORBIDDEN" => 4,
         "TIMEOUT_OUT_OF_RANGE" | "BUDGET_EXCEEDS_CEILING" | "CONCURRENCY_EXCEEDS_CEILING" => 5,
+        "PROFILE_NOT_AUTHORIZED" => 30,
         _ => 6,
+    }
+}
+
+fn record_key(path: &str) -> Option<(&str, &str)> {
+    if path == "authorization_record" {
+        return Some(("", ""));
+    }
+    if path == "authorization_record.revoked" {
+        return Some(("revoked", ""));
+    }
+    let rest = path.strip_prefix("authorization_record.")?;
+    match rest.split_once(".roles.") {
+        Some((id, slot)) => Some((id, slot)),
+        None => Some((rest, "")),
     }
 }
 
@@ -751,9 +977,16 @@ fn sort_violations(violations: &mut [Violation]) {
                 .position(|slot| path.starts_with(&format!("roles.{slot}")))
                 .unwrap_or(profile::AUTHORIZED_SLOTS.len())
         };
-        stage_rank(a.code)
-            .cmp(&stage_rank(b.code))
-            .then_with(|| slot_rank(&a.path).cmp(&slot_rank(&b.path)))
+        stage_rank(a)
+            .cmp(&stage_rank(b))
+            .then_with(|| match (record_key(&a.path), record_key(&b.path)) {
+                (Some((left_id, left_slot)), Some((right_id, right_slot))) => left_id
+                    .cmp(right_id)
+                    .then_with(|| left_slot.cmp(right_slot)),
+                _ => slot_rank(&a.path)
+                    .cmp(&slot_rank(&b.path))
+                    .then_with(|| a.path.cmp(&b.path)),
+            })
             .then_with(|| a.path.cmp(&b.path))
             .then_with(|| a.code.cmp(b.code))
     });
@@ -862,6 +1095,33 @@ models:
     enabled: true
     fallback_eligible: false
     authorization_scope: [R8_INDEPENDENT_REVIEWER]
+  opencode_glm_5_4_alt:
+    cli: opencode
+    provider: zhipuai-coding-plan
+    model_id: glm-5.4-alt
+    default_effort: medium
+    supported_efforts: [low, medium, high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R3_PRIMARY_DEVELOPER, R4_SECONDARY_DEVELOPER]
+  opencode_controller_alt:
+    cli: opencode
+    provider: zhipuai-coding-plan
+    model_id: glm-5.4-controller
+    default_effort: medium
+    supported_efforts: [low, medium, high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R0_CONTROLLER]
+  codex_developer_alt:
+    cli: codex
+    provider: chatgpt-plus
+    model_id: gpt-6.2-dev
+    default_effort: high
+    supported_efforts: [low, medium, high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R3_PRIMARY_DEVELOPER]
 excluded_providers:
   - provider: "cursor/*"
 "#;
@@ -1415,6 +1675,17 @@ effort = "high"
     }
 
     #[test]
+    fn an_empty_record_snapshot_is_clean() {
+        let snapshot = RecordSnapshot::empty();
+        let evaluation =
+            snapshot.evaluate("a", "b", "c", "project", "worktree", 0, &BTreeSet::new());
+        assert!(evaluation.record_gate_ok);
+        assert!(evaluation.active.is_empty());
+        assert!(evaluation.contributor.is_none());
+        assert!(evaluation.violations.is_empty());
+    }
+
+    #[test]
     fn fallback_scope_is_a_pseudo_slot_assertion() {
         let registry = registry::parse(&REGISTRY.replace(
             "authorization_scope: [R7_SCIENTIFIC_ANALYST, R8_INDEPENDENT_REVIEWER_FALLBACK]",
@@ -1509,5 +1780,729 @@ effort = "high"
             original.effective.profile.as_ref().map(|p| &p.fingerprint),
             other.effective.profile.as_ref().map(|p| &p.fingerprint)
         );
+    }
+    const GOLDEN_NOW: &str = "2026-12-15T12:00:00Z";
+    const GOLDEN_NOT_BEFORE: &str = "2026-12-01T00:00:00Z";
+    const GOLDEN_EXPIRES: &str = "2027-02-01T00:00:00Z";
+
+    fn dev_profile() -> String {
+        PROFILE
+            .replace(
+                "model = \"opencode_glm_5_4\"",
+                "model = \"opencode_glm_5_4_alt\"",
+            )
+            .replace(
+                "model = \"opencode_glm_5_3_flash\"",
+                "model = \"opencode_glm_5_4_alt\"",
+            )
+    }
+
+    fn controller_profile() -> String {
+        PROFILE.replace(
+            "[roles.R0_CONTROLLER]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_gemini_hydrogen_medium\"\neffort = \"medium\"",
+            "[roles.R0_CONTROLLER]\nagent = \"opencode\"\nprovider = \"zhipuai-coding-plan\"\nmodel = \"opencode_controller_alt\"\neffort = \"medium\"",
+        )
+    }
+
+    fn codex_developer_profile() -> String {
+        PROFILE.replace(
+            "[roles.R3_PRIMARY_DEVELOPER]\nagent = \"opencode\"\nprovider = \"zhipuai-coding-plan\"\nmodel = \"opencode_glm_5_4\"",
+            "[roles.R3_PRIMARY_DEVELOPER]\nagent = \"codex\"\nprovider = \"chatgpt-plus\"\nmodel = \"codex_developer_alt\"",
+        )
+    }
+
+    fn test_project(temp: &std::path::Path) -> crate::project::Project {
+        use std::fs;
+        let root = temp.join("project");
+        fs::create_dir_all(&root).expect("project dir");
+        let root = fs::canonicalize(&root).expect("canonical project");
+        crate::project::Project {
+            id: "a".repeat(64),
+            worktree_id: crate::project::Project::derive_worktree_id(&root),
+            root,
+            git_common_dir: None,
+            revision: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_test_record(
+        dir: &std::path::Path,
+        name: &str,
+        id: &str,
+        profile_fp: &str,
+        project_id: &str,
+        worktree_id: Option<&str>,
+        roles: &[&str],
+        not_before: &str,
+        expires_at: &str,
+        extra: &str,
+    ) {
+        use std::fs;
+        let worktree = worktree_id
+            .map(|value| format!("worktree_id = \"{value}\"\n"))
+            .unwrap_or_default();
+        let roles = roles
+            .iter()
+            .map(|role| format!("\"{role}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = format!(
+            "schema = \"agyflow.profile-authorization\"\nversion = 1\nid = \"{id}\"\nissuer = \"maintainer:test\"\nreview_ref = \"review-123\"\nissued_at = \"2026-11-01T00:00:00Z\"\nnot_before = \"{not_before}\"\nexpires_at = \"{expires_at}\"\nproject_id = \"{project_id}\"\n{worktree}profile_fingerprint = \"{profile_fp}\"\npolicy_fingerprint = \"{}\"\nconstraints_fingerprint = \"{}\"\nroles = [{roles}]\nreason = \"golden fixture reason\"\n{extra}",
+            "a".repeat(64),
+            constraints::fingerprint()
+        );
+        fs::write(dir.join(name), text).expect("write record");
+    }
+
+    fn resolve_recorded(
+        doc: &str,
+        registry: &Registry,
+        project: &crate::project::Project,
+        records: &std::path::Path,
+    ) -> EffectiveConfig {
+        let parsed = profile(doc);
+        let constraints = constraints();
+        let policy = validated_policy(&"a".repeat(64));
+        let snapshot = RecordSnapshot::load(
+            &crate::config::AuthorizationSettings {
+                dir: records.to_path_buf(),
+                xdg: None,
+            },
+            project,
+        );
+        let context = Context {
+            snapshot,
+            project_id: project.id.clone(),
+            worktree_id: project.worktree_id.clone(),
+            now: crate::authorization::parse_timestamp(GOLDEN_NOW).expect("now"),
+        };
+        resolve_with_context(
+            &parsed,
+            registry,
+            &constraints,
+            validate(&policy),
+            EffectiveOrigin::File,
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            Some(&context),
+        )
+        .expect("effective configuration must serialise")
+    }
+
+    #[test]
+    fn matched_record_replaces_only_primary_model_equality() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let project = test_project(temp.path());
+        let records = temp.path().join("records");
+        fs::create_dir_all(&records).expect("records");
+        let registry = registry();
+        let doc = dev_profile();
+        let parsed = profile(&doc);
+        let profile_fp = profile::fingerprint(&parsed);
+
+        let without = resolve_profile(&doc, &registry);
+        assert_eq!(without.authorization, "NOT_AUTHORIZED");
+        assert_eq!(codes(&without), vec!["PROFILE_NOT_AUTHORIZED"]);
+        assert!(without.authorization_record.is_none());
+
+        write_test_record(
+            &records,
+            "one.toml",
+            "auth-golden-one",
+            &profile_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let with = resolve_recorded(&doc, &registry, &project, &records);
+        assert_eq!(with.authorization, "AUTHORIZED", "{:?}", with.violations);
+        assert!(with.violations.is_empty(), "{:?}", with.violations);
+        assert_ne!(with.fingerprint, without.fingerprint);
+        let record = with.authorization_record.clone().expect("envelope");
+        assert_eq!(record.id, "auth-golden-one");
+        assert_eq!(
+            record.roles,
+            ["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"]
+        );
+        // The record identity/digest is outside E; authorization inside E is
+        // what changes the fingerprint.
+        assert!(!with.fingerprint_input.contains("auth-golden-one"));
+        assert!(!with.fingerprint_input.contains("authorization_record"));
+        assert!(
+            with.fingerprint_input
+                .contains("\"authorization\":\"AUTHORIZED\"")
+        );
+
+        // A different record with the same judgment yields the same E
+        // fingerprint but a different envelope digest.
+        fs::remove_file(records.join("one.toml")).expect("remove");
+        write_test_record(
+            &records,
+            "two.toml",
+            "auth-golden-two",
+            &profile_fp,
+            &project.id,
+            None,
+            &["R4_SECONDARY_DEVELOPER", "R3_PRIMARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "\n",
+        );
+        let second = resolve_recorded(&doc, &registry, &project, &records);
+        assert_eq!(second.authorization, "AUTHORIZED");
+        assert_eq!(second.fingerprint, with.fingerprint);
+        let second_record = second.authorization_record.expect("second envelope");
+        assert_eq!(second_record.id, "auth-golden-two");
+        assert_ne!(second_record.sha256, record.sha256);
+
+        // An identity Profile has no contributing record and no envelope, even
+        // when an active record exists.
+        fs::remove_file(records.join("two.toml")).expect("remove");
+        let identity = profile(PROFILE);
+        let identity_fp = profile::fingerprint(&identity);
+        write_test_record(
+            &records,
+            "identity.toml",
+            "auth-golden-identity",
+            &identity_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let identity_result = resolve_recorded(PROFILE, &registry, &project, &records);
+        assert_eq!(identity_result.authorization, "AUTHORIZED");
+        assert!(identity_result.authorization_record.is_none());
+    }
+
+    #[test]
+    fn records_cannot_relax_final_binding_m1_to_m6_validation() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let project = test_project(temp.path());
+        let records = temp.path().join("records");
+        fs::create_dir_all(&records).expect("records");
+
+        // M1: record covers R0 but Controller exclusivity still fails.
+        let registry = registry();
+        let controller = controller_profile();
+        let controller_fp = profile::fingerprint(&profile(&controller));
+        write_test_record(
+            &records,
+            "controller.toml",
+            "auth-m1-controller",
+            &controller_fp,
+            &project.id,
+            None,
+            &["R0_CONTROLLER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let result = resolve_recorded(&controller, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        let found = codes(&result);
+        assert!(
+            found.contains(&"CONTROLLER_EXCLUSIVITY_VIOLATION"),
+            "{found:?}"
+        );
+        assert!(found.contains(&"PROFILE_NOT_AUTHORIZED"), "{found:?}");
+        fs::remove_file(records.join("controller.toml")).expect("remove");
+
+        // M3: final R8 and R3 both use codex.
+        let codex_dev = codex_developer_profile();
+        let codex_fp = profile::fingerprint(&profile(&codex_dev));
+        write_test_record(
+            &records,
+            "codex-dev.toml",
+            "auth-m3-codex",
+            &codex_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let result = resolve_recorded(&codex_dev, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"REVIEWER_NOT_INDEPENDENT"));
+        fs::remove_file(records.join("codex-dev.toml")).expect("remove");
+
+        // M2/M4/M5/M6 on the recorded dev profile.
+        let dev = dev_profile();
+        let dev_fp = profile::fingerprint(&profile(&dev));
+        write_test_record(
+            &records,
+            "dev.toml",
+            "auth-m2to6-dev",
+            &dev_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let m2 = dev.replace(
+            "model = \"codex_gpt_6_2_astra\"\neffort = \"high\"",
+            "model = \"codex_gpt_6_2_astra\"\neffort = \"low\"",
+        );
+        let m2_fp = profile::fingerprint(&profile(&m2));
+        fs::write(
+            records.join("dev.toml"),
+            fs::read_to_string(records.join("dev.toml"))
+                .expect("read")
+                .replace(&dev_fp, &m2_fp),
+        )
+        .expect("rewrite");
+        let result = resolve_recorded(&m2, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"EFFORT_CONSTRAINT_CONFLICT"));
+
+        let m4 = dev
+            .replace(
+                "[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"opencode_gemini_4_hydrogen\"\n\n[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"deepseek\"\nmodel = \"opencode_deepseek_flash\"",
+                "[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"deepseek\"\nmodel = \"opencode_deepseek_flash\"\n\n[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"opencode_gemini_4_hydrogen\"",
+            );
+        let m4_fp = profile::fingerprint(&profile(&m4));
+        fs::write(
+            records.join("dev.toml"),
+            fs::read_to_string(records.join("dev.toml"))
+                .expect("read")
+                .replace(&m2_fp, &m4_fp),
+        )
+        .expect("rewrite");
+        let result = resolve_recorded(&m4, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"FALLBACK_UNAUTHORIZED"));
+
+        let scoped = registry::parse(&REGISTRY.replace(
+            "authorization_scope: [R3_PRIMARY_DEVELOPER, R4_SECONDARY_DEVELOPER]",
+            "authorization_scope: [R4_SECONDARY_DEVELOPER]",
+        ))
+        .expect("scoped registry");
+        fs::write(
+            records.join("dev.toml"),
+            fs::read_to_string(records.join("dev.toml"))
+                .expect("read")
+                .replace(&m4_fp, &dev_fp),
+        )
+        .expect("rewrite");
+        let result = resolve_recorded(&dev, &scoped, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"MODEL_NOT_AUTHORIZED_FOR_ROLE"));
+
+        let excluded = registry::parse(
+            &REGISTRY.replace("- provider: \"cursor/*\"", "- provider: \"opencode\""),
+        )
+        .expect("excluded registry");
+        let result = resolve_recorded(&dev, &excluded, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"PROVIDER_EXCLUDED"));
+    }
+
+    #[test]
+    fn lifecycle_ambiguity_and_duplicate_records_are_global_gates() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let project = test_project(temp.path());
+        let records = temp.path().join("records");
+        fs::create_dir_all(&records).expect("records");
+        let registry = registry();
+        let dev = dev_profile();
+        let dev_fp = profile::fingerprint(&profile(&dev));
+
+        write_test_record(
+            &records,
+            "expired.toml",
+            "auth-expired-dev",
+            &dev_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            "2026-12-05T00:00:00Z",
+            "",
+        );
+        let result = resolve_recorded(&dev, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"AUTHORIZATION_RECORD_EXPIRED"));
+        assert!(codes(&result).contains(&"PROFILE_NOT_AUTHORIZED"));
+        assert!(result.authorization_record.is_none());
+
+        // Duplicate id fails the global gate even for an identity Profile.
+        fs::remove_file(records.join("expired.toml")).expect("remove");
+        write_test_record(
+            &records,
+            "dup-a.toml",
+            "auth-dup-record",
+            &dev_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        fs::write(
+            records.join("dup-b.toml"),
+            fs::read_to_string(records.join("dup-a.toml")).expect("read"),
+        )
+        .expect("copy");
+        let identity_fp = profile::fingerprint(&profile(PROFILE));
+        let baseline_result = {
+            // Duplicate record has the wrong profile fingerprint for the
+            // baseline Profile, but DUPLICATE is still global.
+            resolve_recorded(PROFILE, &registry, &project, &records)
+        };
+        assert_eq!(baseline_result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&baseline_result).contains(&"AUTHORIZATION_RECORD_DUPLICATE"));
+        assert!(baseline_result.authorization_record.is_none());
+        let _ = identity_fp;
+
+        // Overlapping active records: AMBIGUOUS even when they cover slots
+        // beyond the deviating set.
+        fs::remove_file(records.join("dup-a.toml")).expect("remove");
+        fs::remove_file(records.join("dup-b.toml")).expect("remove");
+        write_test_record(
+            &records,
+            "overlap-a.toml",
+            "auth-overlap-a",
+            &dev_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        write_test_record(
+            &records,
+            "overlap-b.toml",
+            "auth-overlap-b",
+            &dev_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let overlap = resolve_recorded(&dev, &registry, &project, &records);
+        assert_eq!(overlap.authorization, "NOT_AUTHORIZED");
+        assert_eq!(
+            codes(&overlap)
+                .iter()
+                .filter(|code| **code == "AUTHORIZATION_RECORD_AMBIGUOUS")
+                .count(),
+            2
+        );
+        assert!(overlap.authorization_record.is_none());
+
+        // Non-overlapping records covering R3 and R4 separately require two
+        // contributors, which is also globally ambiguous.
+        fs::remove_file(records.join("overlap-b.toml")).expect("remove");
+        fs::write(
+            records.join("overlap-a.toml"),
+            fs::read_to_string(records.join("overlap-a.toml"))
+                .expect("read")
+                .replace("auth-overlap-a", "auth-split-a")
+                .replace(
+                    "\"R3_PRIMARY_DEVELOPER\", \"R4_SECONDARY_DEVELOPER\"",
+                    "\"R3_PRIMARY_DEVELOPER\"",
+                ),
+        )
+        .expect("rewrite");
+        write_test_record(
+            &records,
+            "split-b.toml",
+            "auth-split-b",
+            &dev_fp,
+            &project.id,
+            None,
+            &["R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let split = resolve_recorded(&dev, &registry, &project, &records);
+        assert_eq!(split.authorization, "NOT_AUTHORIZED");
+        assert_eq!(
+            codes(&split)
+                .iter()
+                .filter(|code| **code == "AUTHORIZATION_RECORD_AMBIGUOUS")
+                .count(),
+            2
+        );
+        assert!(split.authorization_record.is_none());
+    }
+
+    #[test]
+    fn authorization_golden_vectors_match_expectations() {
+        use std::{fs, path::PathBuf};
+        let root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/authorization_golden");
+        let registry = registry();
+        let constraints = constraints();
+        let cases = [
+            "gv1-authorize-r3r4",
+            "gv2-expired",
+            "gv3-controller-m1",
+            "gv4-invalid-role",
+            "gv5a-overlap",
+            "gv5b-split",
+        ];
+        for case_name in cases {
+            let dir = root.join(case_name);
+            let case: serde_json::Value =
+                serde_json::from_slice(&fs::read(dir.join("case.json")).expect("case.json"))
+                    .expect("case json");
+            let expected: serde_json::Value = serde_json::from_slice(
+                &fs::read(dir.join("expected.json")).expect("expected.json"),
+            )
+            .expect("expected json");
+            let profile_text = fs::read_to_string(dir.join("profile.toml")).expect("profile");
+            let parsed = profile(&profile_text);
+            let profile_fp = profile::fingerprint(&parsed);
+            assert_eq!(
+                profile_fp,
+                case["profile_fingerprint"]
+                    .as_str()
+                    .expect("profile fingerprint"),
+                "{case_name}"
+            );
+            assert_eq!(
+                profile_fp,
+                expected["profile_fingerprint"]
+                    .as_str()
+                    .expect("expected fingerprint"),
+                "{case_name}"
+            );
+            let policy_fp = case["policy_fingerprint"]
+                .as_str()
+                .expect("policy fingerprint");
+            let policy = validated_policy(policy_fp);
+            assert_eq!(
+                constraints::fingerprint(),
+                case["constraints_fingerprint"]
+                    .as_str()
+                    .expect("constraints fingerprint")
+            );
+            let project_id = case["project_id"].as_str().expect("project id").to_owned();
+            let root_path = PathBuf::from("/tmp/agyflow-golden-worktree");
+            let worktree_id = crate::project::Project::derive_worktree_id(&root_path);
+            assert_eq!(
+                worktree_id,
+                case["worktree_id"].as_str().expect("worktree id"),
+                "{case_name}"
+            );
+            assert_eq!(
+                worktree_id,
+                expected["worktree_id"].as_str().expect("expected worktree"),
+                "{case_name}"
+            );
+            let project = crate::project::Project {
+                id: project_id,
+                worktree_id,
+                root: root_path,
+                git_common_dir: None,
+                revision: None,
+            };
+            let snapshot = RecordSnapshot::load(
+                &crate::config::AuthorizationSettings {
+                    dir: dir.join("records"),
+                    xdg: None,
+                },
+                &project,
+            );
+            let context = Context {
+                snapshot,
+                project_id: project.id.clone(),
+                worktree_id: project.worktree_id.clone(),
+                now: crate::authorization::parse_timestamp(case["now"].as_str().expect("now"))
+                    .expect("timestamp"),
+            };
+            let resolved = resolve_with_context(
+                &parsed,
+                &registry,
+                &constraints,
+                validate(&policy),
+                EffectiveOrigin::File,
+                &BTreeSet::new(),
+                &BTreeMap::new(),
+                Some(&context),
+            )
+            .expect("resolve");
+            assert_eq!(
+                resolved.authorization,
+                expected["authorization"].as_str().expect("auth"),
+                "{case_name}: {:?}",
+                resolved.violations
+            );
+            assert_eq!(resolved.effective.authorization, resolved.authorization);
+            let expected_record = &expected["authorization_record"];
+            match &resolved.authorization_record {
+                None => assert!(expected_record.is_null(), "{case_name}"),
+                Some(record) => {
+                    assert!(!expected_record.is_null(), "{case_name}");
+                    assert_eq!(
+                        record.id,
+                        expected_record["id"].as_str().expect("record id"),
+                        "{case_name}"
+                    );
+                    assert_eq!(
+                        record.sha256,
+                        expected_record["sha256"].as_str().expect("record sha"),
+                        "{case_name}"
+                    );
+                    assert_eq!(
+                        record.expires_at,
+                        expected_record["expires_at"].as_str().expect("expires"),
+                        "{case_name}"
+                    );
+                    let roles: Vec<&str> = expected_record["roles"]
+                        .as_array()
+                        .expect("roles")
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .collect();
+                    assert_eq!(record.roles, roles, "{case_name}");
+                }
+            }
+            let codes: Vec<&str> = resolved.violations.iter().map(|item| item.code).collect();
+            let expected_codes: Vec<&str> = expected["violation_codes"]
+                .as_array()
+                .expect("violation codes")
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            assert_eq!(codes, expected_codes, "{case_name}");
+            // The Python validator consumes these context fields; verify they
+            // describe the Rust resolver's final effective binding.
+            let baseline = crate::policy::baseline().expect("baseline");
+            for slot in profile::AUTHORIZED_SLOTS {
+                let base = &baseline[slot];
+                assert_eq!(
+                    base.primary,
+                    case["baseline"][slot]["primary"].as_str().expect("primary"),
+                    "{case_name}"
+                );
+                let expected_fallbacks: Vec<&str> = case["baseline"][slot]["fallbacks"]
+                    .as_array()
+                    .expect("fallbacks")
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect();
+                assert_eq!(base.fallbacks, expected_fallbacks, "{case_name}");
+                let role = &resolved.effective.roles[slot];
+                assert_eq!(
+                    role.model,
+                    case["roles"][slot]["model"].as_str().expect("model"),
+                    "{case_name}"
+                );
+                assert_eq!(
+                    role.agent,
+                    case["roles"][slot]["agent"].as_str().expect("agent"),
+                    "{case_name}"
+                );
+                assert_eq!(
+                    role.effort.as_deref(),
+                    case["roles"][slot]["effort"].as_str(),
+                    "{case_name}"
+                );
+                let fallbacks: Vec<&str> = role
+                    .fallbacks
+                    .iter()
+                    .map(|fallback| fallback.model.as_str())
+                    .collect();
+                let expected_role_fallbacks: Vec<&str> = case["roles"][slot]["fallbacks"]
+                    .as_array()
+                    .expect("role fallbacks")
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect();
+                assert_eq!(fallbacks, expected_role_fallbacks, "{case_name}");
+            }
+            if let Some(validation_codes) = case["validation_codes"].as_array()
+                && !validation_codes.is_empty()
+            {
+                assert_eq!(resolved.authorization, "NOT_AUTHORIZED", "{case_name}");
+                for code in validation_codes {
+                    let code = code.as_str().expect("validation code");
+                    assert!(codes.contains(&code), "{case_name}: {code}");
+                }
+            }
+        }
+
+        // GV6's Runtime v2 part is explicitly BLOCKED; the AgyFlow-side
+        // TOCTOU fixture proves the recorded digest changes with bytes.
+        let gv6 = root.join("gv6-toctou-runtime-v2");
+        let initial = fs::read(gv6.join("records_initial/record.toml")).expect("initial");
+        let changed = fs::read(gv6.join("records_changed/record.toml")).expect("changed");
+        assert_ne!(initial, changed);
+        let blocked: serde_json::Value =
+            serde_json::from_slice(&fs::read(gv6.join("expected.json")).expect("gv6"))
+                .expect("gv6 json");
+        assert_eq!(blocked["status"], "BLOCKED");
+        assert_eq!(
+            blocked["runtime_v2"]["record_bytes_changed"]["reason"],
+            "EFFECTIVE_CONFIG_MISMATCH"
+        );
+        assert_eq!(
+            blocked["runtime_v2"]["baseline_overlap_or_duplicate_added"]["reason"],
+            "ROUTE_UNAUTHORIZED"
+        );
+    }
+    #[test]
+    fn overlapping_active_records_fail_even_for_identity_profiles() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let project = test_project(temp.path());
+        let records = temp.path().join("records");
+        fs::create_dir_all(&records).expect("records");
+        let registry = registry();
+        let baseline_fp = profile::fingerprint(&profile(PROFILE));
+        write_test_record(
+            &records,
+            "a.toml",
+            "auth-identity-overlap-a",
+            &baseline_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        write_test_record(
+            &records,
+            "b.toml",
+            "auth-identity-overlap-b",
+            &baseline_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let result = resolve_recorded(PROFILE, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert_eq!(
+            codes(&result)
+                .iter()
+                .filter(|code| **code == "AUTHORIZATION_RECORD_AMBIGUOUS")
+                .count(),
+            2
+        );
+        assert!(result.authorization_record.is_none());
     }
 }

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    agents,
     config::{Config, read_text},
     constraints::{self, Constraints},
     registry::{self, Registry, is_authorized_for, safe_model_id},
@@ -380,12 +381,29 @@ impl Contract {
             .all(|(role, required)| role_is_scoped(registry, role, required));
         let authorized_keys = self.authorized_registry_keys();
         let every_enabled_model_is_authorized = registry.models.iter().all(|(key, model)| {
-            !model.enabled
-                || (authorized_keys.contains(key.as_str())
-                    && safe_model_id(&model.model_id)
-                    && !registry.is_excluded(model)
-                    && (model.model_id != "deepseek/deepseek-flash"
-                        || matches!(key.as_str(), "opencode_deepseek_flash")))
+            if !model.enabled {
+                return true;
+            }
+            let common = safe_model_id(&model.model_id)
+                && !registry.is_excluded(model)
+                && (model.model_id != "deepseek/deepseek-flash"
+                    || matches!(key.as_str(), "opencode_deepseek_flash"));
+            if authorized_keys.contains(key.as_str()) {
+                return common;
+            }
+            // A Registry may declare additional enabled models that the
+            // routing contract does not name. They remain fail-closed unless
+            // the Registry itself explicitly scopes them to known role or
+            // fallback pseudo-slots and they satisfy the same safety checks;
+            // authorization records can then only replace primary-model
+            // equality with such a Registry-authorized key (never relax M1-M10).
+            common
+                && agents::lookup(&model.cli).is_some()
+                && !model.authorization_scope.is_empty()
+                && model
+                    .authorization_scope
+                    .iter()
+                    .all(|scope| known_authorization_scope(scope))
         });
         let no_unauthorized_deepseek_is_enabled = registry.models.values().all(|model| {
             !model.enabled
@@ -543,6 +561,23 @@ impl Contract {
 
 fn exclusion_source_is_usable(registry: &Registry, constraints: &Constraints) -> bool {
     !constraints.exclusions_must_be_non_empty() || !registry.excluded_providers_are_empty()
+}
+
+fn known_authorization_scope(scope: &str) -> bool {
+    matches!(
+        scope,
+        "R0_CONTROLLER"
+            | "R2_ARCHITECT"
+            | "R3_PRIMARY_DEVELOPER"
+            | "R4_SECONDARY_DEVELOPER"
+            | "R7_SCIENTIFIC_ANALYST"
+            | "R8_INDEPENDENT_REVIEWER"
+            | "R3_QUOTA_FALLBACK"
+            | "R3_SECONDARY_QUOTA_FALLBACK"
+            | "R4_QUOTA_FALLBACK"
+            | "R4_SECONDARY_QUOTA_FALLBACK"
+            | "R8_INDEPENDENT_REVIEWER_FALLBACK"
+    )
 }
 
 fn role_is_scoped(registry: &Registry, role: &Role, scopes: &[&str]) -> bool {

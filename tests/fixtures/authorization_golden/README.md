@@ -1,0 +1,18 @@
+# Authorization-record golden vectors (AUTH-GV-1…6)
+
+Shared by the Rust resolver tests (`src/effective.rs::authorization_golden_vectors_match_expectations`)
+and the independent Python validator (`tests/test_authorization_golden.py`).
+
+| Directory | Vector | Expectation |
+|---|---|---|
+| `gv1-authorize-r3r4` | AUTH-GV-1 | `AUTHORIZED`, unique `authorization_record` for R3/R4 |
+| `gv2-expired` | AUTH-GV-2 | `NOT_AUTHORIZED`, `AUTHORIZATION_RECORD_EXPIRED`, baseline fallback |
+| `gv3-controller-m1` | AUTH-GV-3 | record covers R0, R0 agent is `opencode`; M1 `CONTROLLER_EXCLUSIVITY_VIOLATION` wins as validation global gate |
+| `gv4-invalid-role` | AUTH-GV-4 | `AUTHORIZATION_RECORD_INVALID` + `ROLE_NOT_AUTHORIZED`, no envelope |
+| `gv5a-overlap` | AUTH-GV-5 | two active overlapping records → `AUTHORIZATION_RECORD_AMBIGUOUS`, no envelope |
+| `gv5b-split` | AUTH-GV-5 | two non-overlapping active records jointly covering R3/R4 → `AUTHORIZATION_RECORD_AMBIGUOUS`, no envelope |
+| `gv6-toctou-runtime-v2` | AUTH-GV-6 | AgyFlow raw-byte digest fixture; Runtime v2 unique-reason mapping is `BLOCKED` on contract v2 |
+
+Each active case has a TOML `profile.toml`, a `records/` directory, `case.json`
+with the fixed clock/project/final-binding context, and `expected.json`.
+`worktree_id` is derived as §4.2 `sha256("agy-collab/worktree/v1\0" || "/tmp/agyflow-golden-worktree")`.
