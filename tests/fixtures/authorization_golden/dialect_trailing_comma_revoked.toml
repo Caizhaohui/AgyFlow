@@ -1,0 +1,6 @@
+schema = "agyflow.authorization-revocations"
+version = 1
+
+revoked = [
+  { id = "auth-golden-gv1", revoked_at = "2026-12-10T00:00:00Z", reason = "golden fixture", },
+]

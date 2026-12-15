@@ -107,7 +107,7 @@ Profile 名称解析优先级（4A-3.4 起）：
 
 沿用现有约定：`policy` 在 `validation != PASS` 或 `runtime.binding != PASS` 时返回 2。新命令不引入第三个退出码，避免调用方需要新增分支。
 
-`config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。4A-4 起偏离 `ROUTING.yaml` 的主模型可由唯一有效且匹配的授权记录覆盖（`validation = PASS`、`authorization = AUTHORIZED`、`binding = NOT_BOUND`）；`config validate` 退出码只由 `validation` 与 `authorization` 决定（`PASS` + `AUTHORIZED` 返回 0，与 `binding = NOT_BOUND` 无关；Runtime 未绑定只影响派发门禁的 `PROFILE_UNBOUND`/`gate DENY`）；等于 `ROUTING.yaml` 基线的 Profile 无需任何记录即 `AUTHORIZED`/退出 0（记录集中可存在非阻断生命周期诊断）；偏离基线的槽位需要唯一有效记录覆盖，否则或任意 Schema §6 第 1–10 步约束违反返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0（选择/枚举级失败另见 §8.1）。
+`config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。4A-4 起偏离 `ROUTING.yaml` 的主模型可由唯一有效且匹配的授权记录覆盖（`validation = PASS`、`authorization = AUTHORIZED`、`binding = NOT_BOUND`）；`config validate` 退出码只由 `validation` 与 `authorization` 决定（`PASS` + `AUTHORIZED` 返回 0，与 `binding = NOT_BOUND` 无关；Runtime 未绑定只影响派发门禁的 `PROFILE_UNBOUND`/`gate DENY`）；等于 `ROUTING.yaml` 基线的 Profile 在记录集全局前置条件成立（目录/文件结构合法、无重复 `id`、无重叠生效记录或多贡献歧义）时无需贡献记录即 `AUTHORIZED`/退出 0（记录集中可存在 `REVOKED`/`EXPIRED`/`MISMATCH` 等非阻断生命周期诊断）；记录集结构非法、重复 `id` 或全局歧义在基线 Profile 上同样使 `authorization = NOT_AUTHORIZED`/退出 2。偏离基线的槽位需要唯一有效记录覆盖，否则或任意 Schema §6 第 1–10 步约束违反返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0（选择/枚举级失败另见 §8.1）。
 
 4A-3.1 的 `STRUCTURE` 阶段尚未求值授权与绑定：此时 `0` 仅表示「Profile 文档结构通过」，`authorization = NOT_AUTHORIZED`、`binding = NOT_BOUND`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`。未提供 `--profile` 时命令**不读取任何 Profile 文件**（全局配置与项目元数据仍照常加载），返回 `PROFILE_NOT_RESOLVED` 与退出码 2，绝不返回 `0`；全局配置本身不可读或版本不符时更早失败关闭。
 
@@ -199,7 +199,7 @@ Profile 名称解析优先级（4A-3.4 起）：
 ]}
 ```
 
-任一 Profile 解析失败或最终有效绑定校验（Schema §6 第 1–10 步）失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2/记录谓词的真实结果，不是占位值。4A-3.4 起 `selected` 来自项目选择或全局默认的解析结果，`allowed_for_project` 来自 `[profiles]` 允许列表；两者都是结构视图，不产生绑定，因此列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接、项目选择文件存在缺陷（未初始化/不允许/指纹不匹配/格式非法等），或配置的全局默认/项目选择指向未在枚举集中出现的 Profile 等选择/枚举级失败（2）；单个可枚举 Profile 的解析/绑定/授权失败只在该行输出 `validation = FAIL`/`violations`，不改变列表命令退出码 0。
+`validation` 与 `authorization` 是两个独立字段：`validation` 只表示 Profile 文档解析与 Schema §6 第 1–10 步最终有效绑定校验是否通过；`authorization` 表示 Schema §7.2 授权谓词与记录集谓词的真实结果，不是占位值。任一 Profile 解析失败或第 1–10 步失败不使整个命令失败；该条目 `validation = "FAIL"`、`authorization = "NOT_AUTHORIZED"` 并带 `violations`。可解析且第 1–10 步通过的条目逐条交给 resolver：若仅授权谓词或记录集（结构非法、重复、重叠/歧义、缺少覆盖、生命周期不匹配等）失败，该行仍为 `validation = "PASS"`、`authorization = "NOT_AUTHORIZED"` 并带对应 `violations`；例如合法基线 Profile 遇到畸形记录集时输出 `validation = "PASS"`、`authorization = "NOT_AUTHORIZED"`。4A-3.4 起 `selected` 来自项目选择或全局默认的解析结果，`allowed_for_project` 来自 `[profiles]` 允许列表；两者都是结构视图，不产生绑定，因此列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接、项目选择文件存在缺陷（未初始化/不允许/指纹不匹配/格式非法等），或配置的全局默认/项目选择指向未在枚举集中出现的 Profile 等选择/枚举级失败（2）；单个可枚举 Profile 的解析/绑定失败只在该行输出 `validation = FAIL`，授权/记录集失败只在该行输出 `authorization = NOT_AUTHORIZED`（`validation` 仍可为 `PASS`），两者均带该行 `violations` 且不改变列表命令退出码 0。
 
 ### 8.2 `roles list`
 

@@ -609,32 +609,33 @@ fn decode_text(bytes: &[u8]) -> Option<&str> {
 }
 
 /// Shared TOML 1.0 dialect guard: reject TOML 1.1-only string escapes
-/// (`\xHH`, `\e`) inside basic strings so Rust and the Python tomllib oracle
-/// accept the same record language.
+/// (`\xHH`, `\e`) and TOML 1.1 multiline/trailing-comma inline tables so
+/// Rust and the Python tomllib oracle accept the same document language.
 fn toml_dialect_supported(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut index = 0;
+    let mut braces = 0usize;
     while index < bytes.len() {
         match bytes[index] {
             b'#' => {
-                index += 1;
                 while index < bytes.len() && bytes[index] != b'\n' {
                     index += 1;
                 }
             }
             b'"' => {
-                let triple = bytes.get(index) == Some(&b'"')
-                    && bytes.get(index + 1) == Some(&b'"')
-                    && bytes.get(index + 2) == Some(&b'"');
+                let triple =
+                    bytes.get(index + 1) == Some(&b'"') && bytes.get(index + 2) == Some(&b'"');
                 if triple {
                     index += 3;
                     while index < bytes.len() {
                         if bytes[index] == b'\\' {
                             index += 1;
-                            if index < bytes.len() && matches!(bytes[index], b'x' | b'e') {
-                                return false;
+                            if index < bytes.len() {
+                                if matches!(bytes[index], b'x' | b'e') {
+                                    return false;
+                                }
+                                index += 1;
                             }
-                            index += usize::from(index < bytes.len());
                         } else if bytes[index] == b'"' {
                             let run = bytes[index..]
                                 .iter()
@@ -653,10 +654,12 @@ fn toml_dialect_supported(text: &str) -> bool {
                     while index < bytes.len() && bytes[index] != b'"' && bytes[index] != b'\n' {
                         if bytes[index] == b'\\' {
                             index += 1;
-                            if index < bytes.len() && matches!(bytes[index], b'x' | b'e') {
-                                return false;
+                            if index < bytes.len() {
+                                if matches!(bytes[index], b'x' | b'e') {
+                                    return false;
+                                }
+                                index += 1;
                             }
-                            index += usize::from(index < bytes.len());
                         } else {
                             index += 1;
                         }
@@ -667,9 +670,8 @@ fn toml_dialect_supported(text: &str) -> bool {
                 }
             }
             b'\'' => {
-                let triple = bytes.get(index) == Some(&b'\'')
-                    && bytes.get(index + 1) == Some(&b'\'')
-                    && bytes.get(index + 2) == Some(&b'\'');
+                let triple =
+                    bytes.get(index + 1) == Some(&b'\'') && bytes.get(index + 2) == Some(&b'\'');
                 if triple {
                     index += 3;
                     while index < bytes.len() {
@@ -695,6 +697,25 @@ fn toml_dialect_supported(text: &str) -> bool {
                         index += 1;
                     }
                 }
+            }
+            b'{' => {
+                braces += 1;
+                index += 1;
+            }
+            b'}' => {
+                braces = braces.saturating_sub(1);
+                index += 1;
+            }
+            b'\n' | b'\r' if braces > 0 => return false,
+            b',' if braces > 0 => {
+                let mut next = index + 1;
+                while next < bytes.len() && matches!(bytes[next], b' ' | b'\t') {
+                    next += 1;
+                }
+                if bytes.get(next) == Some(&b'}') {
+                    return false;
+                }
+                index += 1;
             }
             _ => index += 1,
         }
@@ -727,7 +748,7 @@ fn parse_record(text: &str, raw: &[u8]) -> (Option<Record>, Vec<Violation>) {
     let id_hint = root
         .get("id")
         .and_then(toml::Value::as_str)
-        .filter(|value| id_pattern_ok(value))
+        .filter(|value| id_value_ok(value))
         .map(str::to_owned);
     let base = record_base(id_hint.as_deref());
     let mut valid = true;
@@ -742,7 +763,7 @@ fn parse_record(text: &str, raw: &[u8]) -> (Option<Record>, Vec<Violation>) {
     let id = root
         .get("id")
         .and_then(toml::Value::as_str)
-        .filter(|value| id_pattern_ok(value))
+        .filter(|value| id_value_ok(value))
         .map(str::to_owned);
     let issuer_ok = root
         .get("issuer")
@@ -938,7 +959,7 @@ fn parse_revocations(text: &str) -> Result<BTreeSet<String>, Vec<Violation>> {
                 let Some(id) = table
                     .get("id")
                     .and_then(toml::Value::as_str)
-                    .filter(|value| id_pattern_ok(value))
+                    .filter(|value| id_value_ok(value))
                     .map(str::to_owned)
                 else {
                     ok = false;
@@ -1076,68 +1097,43 @@ fn reason_ok(value: &str) -> bool {
         }
     }
     for token in value.split(|character: char| {
-        character.is_whitespace()
-            || matches!(
-                character,
-                ',' | ';'
-                    | '('
-                    | ')'
-                    | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '<'
-                    | '>'
-                    | '"'
-                    | '\''
-                    | '='
-                    | ':'
-                    | '/'
-                    | '\\'
-                    | '?'
-                    | '&'
-                    | '#'
-                    | '|'
-                    | '!'
-                    | '@'
-                    | '$'
-                    | '%'
-                    | '^'
-                    | '*'
-                    | '+'
-                    | '~'
-                    | '`'
-            )
+        !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
     }) {
-        let lower = token.to_ascii_lowercase();
-        if lower.is_empty() {
-            continue;
-        }
-        if [
-            "sk-",
-            "sk_",
-            "ghp_",
-            "gho_",
-            "ghu_",
-            "ghs_",
-            "ghr_",
-            "github_pat_",
-            "aiza",
-            "ya29.",
-            "xoxb-",
-            "xoxp-",
-            "xoxa-",
-            "xoxr-",
-            "akia",
-            "bearer",
-        ]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-        {
+        if credential_token_like(token) {
             return false;
         }
     }
     true
+}
+
+const CREDENTIAL_PREFIXES: [&str; 16] = [
+    "sk-",
+    "sk_",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "aiza",
+    "ya29.",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "akia",
+    "bearer",
+];
+
+fn credential_token_like(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    CREDENTIAL_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
+fn id_value_ok(value: &str) -> bool {
+    id_pattern_ok(value) && !credential_token_like(value)
 }
 
 /// Strict RFC3339 UTC second precision `YYYY-MM-DDTHH:MM:SSZ` to Unix seconds.
@@ -1323,6 +1319,84 @@ mod tests {
     }
 
     #[test]
+    fn credential_shaped_ids_are_rejected_and_redacted() {
+        let base = record_text(
+            "auth-valid-record",
+            PROJECT_ID,
+            None,
+            &["R3_PRIMARY_DEVELOPER"],
+            NOT_BEFORE,
+            EXPIRES,
+            "",
+        );
+        let text = base.replace("id = \"auth-valid-record\"", "id = \"sk-live-record-id\"");
+        assert_ne!(text, base);
+        let (record, violations) = parse_record(&text, text.as_bytes());
+        assert!(record.is_none());
+        assert_eq!(violations[0].code, AUTHORIZATION_RECORD_INVALID);
+        assert!(
+            violations
+                .iter()
+                .all(|item| !item.path.contains("sk-live-record-id")),
+            "{violations:?}"
+        );
+        assert_eq!(violations[0].path, "authorization_record.[REDACTED_ID]");
+    }
+
+    #[test]
+    fn unicode_punctuation_does_not_hide_credential_tokens() {
+        for value in [
+            "see \u{ff08}sk-live-secret\u{ff09}",
+            "see \u{3010}github_pat_11ABCDEF0123456789\u{3011}",
+            "see \u{00ab}Bearer token\u{00bb}",
+        ] {
+            assert!(!reason_ok(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn dialect_rejects_multiline_and_trailing_comma_inline_tables() {
+        for name in [
+            "dialect_multiline_inline_revoked.toml",
+            "dialect_trailing_comma_revoked.toml",
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/authorization_golden")
+                .join(name);
+            let text = fs::read_to_string(path).expect("dialect revoked fixture");
+            let result = parse_revocations(&text);
+            assert!(result.is_err(), "{name}");
+            let valid = "schema = \"agyflow.authorization-revocations\"\nversion = 1\n\n[[revoked]]\nid = \"auth-golden-gv1\"\nrevoked_at = \"2026-12-10T00:00:00Z\"\nreason = \"golden fixture\"\n";
+            assert!(parse_revocations(valid).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn multiple_unknown_roles_emit_one_companion() {
+        let base = record_text(
+            "auth-valid-record",
+            PROJECT_ID,
+            None,
+            &["R3_PRIMARY_DEVELOPER"],
+            NOT_BEFORE,
+            EXPIRES,
+            "",
+        );
+        let text = base.replace(
+            "roles = [\"R3_PRIMARY_DEVELOPER\"]",
+            "roles = [\"R3_PRIMARY_DEVELOPER\", \"unknown-one\", \"unknown-two\"]",
+        );
+        assert_ne!(text, base);
+        let (record, violations) = parse_record(&text, text.as_bytes());
+        assert!(record.is_none());
+        let unknown: Vec<_> = violations
+            .iter()
+            .filter(|item| item.code == "ROLE_UNKNOWN")
+            .collect();
+        assert_eq!(unknown.len(), 1, "{violations:?}");
+    }
+
+    #[test]
     fn credential_free_audit_url_userinfo_is_accepted() {
         assert!(reason_ok(
             "audit https://example.com:443?email=user@example.com"
@@ -1439,6 +1513,13 @@ mod tests {
             (
                 "reason_credential_github_fine_grained",
                 base.replace("golden fixture reason", "github_pat_11ABCDEF0123456789"),
+            ),
+            (
+                "reason_credential_fullwidth_parens",
+                base.replace(
+                    "golden fixture reason",
+                    "see \u{ff08}sk-live-secret\u{ff09}",
+                ),
             ),
             (
                 "reason_credential_assignment",

@@ -76,7 +76,7 @@ reason = "本项目需使用已授权的 GLM 主路由，保持评审独立性�
 |---|---|---|---|
 | `schema` | 是 | 恒为 `agyflow.profile-authorization` | `AUTHORIZATION_RECORD_INVALID` |
 | `version` | 是 | 恒为 `1`（未知版本不忽略） | `AUTHORIZATION_RECORD_INVALID` |
-| `id` | 是 | `[a-z0-9][a-z0-9-]{7,63}`；全目录唯一，撤销后不可复用 | 语法 → `AUTHORIZATION_RECORD_INVALID`；重复 → `AUTHORIZATION_RECORD_DUPLICATE` |
+| `id` | 是 | `[a-z0-9][a-z0-9-]{7,63}`；不得呈凭据形态（复用 §4.1 令牌前缀检测）；全目录唯一，撤销后不可复用；非法或凭据形态 `id` 的诊断路径一律 `authorization_record.[REDACTED_ID]` | 语法 → `AUTHORIZATION_RECORD_INVALID`；重复 → `AUTHORIZATION_RECORD_DUPLICATE` |
 | `issuer` | 是 | 1–128 字符，`[A-Za-z0-9._:@-]`；仅审计标签 | `AUTHORIZATION_RECORD_INVALID` |
 | `review_ref` | 是 | 7–64 位十六进制或 `[A-Za-z0-9._/-]{7,64}` | `AUTHORIZATION_RECORD_INVALID` |
 | `issued_at` | 是 | RFC3339 UTC、秒精度、`Z` 结尾 | `AUTHORIZATION_RECORD_INVALID` |

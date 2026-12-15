@@ -19,3 +19,7 @@ with the fixed clock/project/final-binding context, and `expected.json`.
 
 `dialect_short_hex_escape.toml` is the shared TOML 1.0 dialect fixture: both the Rust
 and Python parsers must reject its `\xHH` short hexadecimal escape.
+
+`dialect_multiline_inline_revoked.toml` and `dialect_trailing_comma_revoked.toml`
+cover the remaining TOML 1.1-only inline-table forms: both validators must
+reject multiline inline tables and trailing commas inside an inline table.

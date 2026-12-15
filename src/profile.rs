@@ -536,11 +536,21 @@ fn fallbacks(
                 &format!("{base}.fallbacks"),
             ));
         }
+        let capability_start = sink.len();
         let capabilities = capabilities(
             table.get("required_capabilities"),
             &format!("{base}.fallbacks"),
             sink,
         );
+        if sink
+            .get(capability_start..)
+            .is_some_and(|items| items.iter().any(|item| item.code == "CAPABILITY_MISSING"))
+        {
+            sink.push(violation(
+                "FALLBACK_UNAUTHORIZED",
+                &format!("{base}.fallbacks.required_capabilities"),
+            ));
+        }
         parsed.push(Fallback {
             agent,
             provider,
@@ -1132,6 +1142,14 @@ required_capabilities = ["model_call", "read_only"]
             ))
             .contains(&"CAPABILITY_MISSING")
         );
+        let fallback_capability = DOC.replace(
+            "[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"opencode_gemini_4_hydrogen\"\nrequired_capabilities = [\"model_call\", \"worktree_write\"]",
+            "[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"opencode_gemini_4_hydrogen\"\nrequired_capabilities = []",
+        );
+        assert_ne!(fallback_capability, DOC);
+        let found = codes(&fallback_capability);
+        assert!(found.contains(&"CAPABILITY_MISSING"), "{found:?}");
+        assert!(found.contains(&"FALLBACK_UNAUTHORIZED"), "{found:?}");
     }
 
     #[test]

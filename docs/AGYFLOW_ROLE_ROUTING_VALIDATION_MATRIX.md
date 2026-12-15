@@ -93,7 +93,7 @@
 | CFG-FB-02 | 第 1 回退必须是 `opencode_gemini_4_hydrogen`（`google` / opencode） | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2） |
 | CFG-FB-03 | 第 2 回退必须是 `opencode_deepseek_flash` | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2） |
 | CFG-FB-04 | 回退候选必须 `fallback_eligible` | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2） |
-| CFG-FB-05 | 回退候选能力下限必须满足 | `CAPABILITY_UNVERIFIED` / `CAPABILITY_MISSING` 且 `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-4） |
+| CFG-FB-10 | 回退候选能力下限必须满足 | `CAPABILITY_UNVERIFIED` / `CAPABILITY_MISSING` 且 `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-4） |
 | CFG-FB-05 | 回退候选必须经过与主绑定相同的 `check_model`（Agent/Provider/启用/排除/标识符/scope） | 专用码（如 `MODEL_ID_UNSAFE`、`MODEL_DISABLED`、`AGENT_UNREGISTERED`） | A | IMPLEMENTED（4A-3.2） |
 | CFG-FB-06 | Reviewer 回退 Agent 必须非 `codex`；模型家族分离在无 `family` 字段前为 `UNVERIFIED` | `REVIEWER_FALLBACK_MUST_BE_NON_GPT` | A+R | IMPLEMENTED（4A-3.2） |
 | CFG-FB-07 | 回退顺序即优先级，不允许重复、占位或与主绑定相同 | `FALLBACK_DUPLICATE` | A | IMPLEMENTED（4A-3.2） |
@@ -230,6 +230,7 @@
 | CFG-FB-07 | `profile_fallbacks::duplicate_or_placeholder_is_rejected` | `profile::tests::fallback_counts_and_uniqueness_are_structural` |
 | CFG-FB-08 | `gate::fallback_exhaustion_is_runtime_enforced`（mock） | —（待实现） |
 | CFG-FB-09 | `profile_fallbacks::pseudo_slot_mapping_is_required` | `effective::tests::fallback_scope_is_a_pseudo_slot_assertion` |
+| CFG-FB-10 | `profile_fallbacks::fallback_capability_floor_is_enforced` | `profile::tests::capabilities_must_be_known_and_non_empty`、`effective::tests::fallback_capability_gaps_also_report_fallback_unauthorized` |
 | CFG-CAP-01 | `profile_effort::capability_name_must_be_known` | `profile::tests::capabilities_must_be_known_and_non_empty` |
 | CFG-CAP-02 | `profile_effort::capability_floor_must_be_verified` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |
 | CFG-CAP-03 | `profile_effort::declared_capability_is_insufficient` | `effective::tests::capability_gaps_are_reported_per_slot`、`effective::tests::a_declared_agent_cannot_satisfy_effort_control` |

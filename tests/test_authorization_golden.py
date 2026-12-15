@@ -171,41 +171,42 @@ def reason_ok(value: object) -> bool:
     ):
         if assignment in compact:
             return False
-    delimiters = set(" \t\r\n,;()[]{}<>\"'=:/\\?&#|!@$%^*+~`")
-    token = []
-    tokens = []
-    for ch in value:
-        if ch.isspace() or ch in delimiters:
-            if token:
-                tokens.append("".join(token).lower())
-                token = []
-        else:
-            token.append(ch)
-    if token:
-        tokens.append("".join(token).lower())
-    for item in tokens:
-        if item.startswith(
-            (
-                "sk-",
-                "sk_",
-                "ghp_",
-                "gho_",
-                "ghu_",
-                "ghs_",
-                "ghr_",
-                "github_pat_",
-                "aiza",
-                "ya29.",
-                "xoxb-",
-                "xoxp-",
-                "xoxa-",
-                "xoxr-",
-                "akia",
-                "bearer",
-            )
-        ):
+    for item in re.findall(r"[A-Za-z0-9_.-]+", value):
+        if credential_token_like(item):
             return False
     return True
+
+
+CREDENTIAL_PREFIXES = (
+    "sk-",
+    "sk_",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "aiza",
+    "ya29.",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "akia",
+    "bearer",
+)
+
+
+def credential_token_like(token: str) -> bool:
+    return token.lower().startswith(CREDENTIAL_PREFIXES)
+
+
+def id_ok(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(ID_RE.match(value))
+        and not credential_token_like(value)
+    )
 
 
 def parse_record(text: str, raw: bytes) -> tuple[dict | None, list[tuple[str, str, str]]]:
@@ -217,7 +218,7 @@ def parse_record(text: str, raw: bytes) -> tuple[dict | None, list[tuple[str, st
     if not isinstance(root, dict):
         return None, [("AUTHORIZATION_RECORD_INVALID", "", "")]
     id_value = root.get("id")
-    id_hint = id_value if isinstance(id_value, str) and ID_RE.match(id_value) else ""
+    id_hint = id_value if id_ok(id_value) else ""
     valid = True
     if any(key not in RECORD_KEYS for key in root):
         valid = False
@@ -280,10 +281,14 @@ def parse_record(text: str, raw: bytes) -> tuple[dict | None, list[tuple[str, st
                     parsed_roles.append(slot)
             elif slot in KNOWN_SLOTS:
                 valid = False
-                companions.append(("ROLE_NOT_AUTHORIZED", id_hint, slot))
+                companion = ("ROLE_NOT_AUTHORIZED", id_hint, slot)
+                if companion not in companions:
+                    companions.append(companion)
             else:
                 valid = False
-                companions.append(("ROLE_UNKNOWN", id_hint, "[REDACTED_ROLE]"))
+                companion = ("ROLE_UNKNOWN", id_hint, "[REDACTED_ROLE]")
+                if companion not in companions:
+                    companions.append(companion)
     if not valid or not id_hint:
         return None, [("AUTHORIZATION_RECORD_INVALID", id_hint, "")] + companions
     return (
@@ -328,7 +333,7 @@ def parse_revocations(text: str) -> tuple[set[str], bool]:
         if not isinstance(entry, dict) or set(entry) != {"id", "revoked_at", "reason"}:
             ok = False
             continue
-        if not isinstance(entry.get("id"), str) or not ID_RE.match(entry["id"]):
+        if not id_ok(entry.get("id")):
             ok = False
             continue
         if parse_timestamp(entry.get("revoked_at")) is None or not reason_ok(
@@ -641,6 +646,23 @@ class AuthorizationGoldenTests(unittest.TestCase):
         self.assertIsNone(record)
         self.assertEqual(violations[0][0], "AUTHORIZATION_RECORD_INVALID")
 
+    def test_shared_toml_dialect_rejects_inline_table_extensions(self) -> None:
+        for name in (
+            "dialect_multiline_inline_revoked.toml",
+            "dialect_trailing_comma_revoked.toml",
+        ):
+            text = (ROOT / name).read_text()
+            ids, ok = parse_revocations(text)
+            self.assertFalse(ok, name)
+            self.assertEqual(ids, set(), name)
+            valid = (
+                'schema = "agyflow.authorization-revocations"\nversion = 1\n\n'
+                '[[revoked]]\nid = "auth-golden-gv1"\n'
+                'revoked_at = "2026-12-10T00:00:00Z"\nreason = "golden fixture"\n'
+            )
+            _ids, valid_ok = parse_revocations(valid)
+            self.assertTrue(valid_ok, name)
+
     def test_strict_toml_integer_and_regex_anchors(self) -> None:
         for version in ("true", "1.0"):
             text = (
@@ -667,6 +689,35 @@ class AuthorizationGoldenTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(ids, set())
 
+    def test_credential_shaped_ids_are_rejected_and_redacted(self) -> None:
+        base = (ROOT / "gv1-authorize-r3r4" / "records" / "record.toml").read_text()
+        text = base.replace('id = "auth-golden-gv1"', 'id = "sk-live-record-id"')
+        self.assertNotEqual(text, base)
+        record, violations = parse_record(text, text.encode())
+        self.assertIsNone(record)
+        self.assertEqual(violations[0], ("AUTHORIZATION_RECORD_INVALID", "", ""))
+        self.assertTrue(all("sk-live-record-id" not in part for item in violations for part in item))
+        revocations = (
+            'schema = "agyflow.authorization-revocations"\nversion = 1\n'
+            '[[revoked]]\nid = "sk-live-record-id"\n'
+            'revoked_at = "2026-12-10T00:00:00Z"\nreason = "golden fixture"\n'
+        )
+        ids, ok = parse_revocations(revocations)
+        self.assertFalse(ok)
+        self.assertEqual(ids, set())
+
+    def test_multiple_unknown_roles_emit_one_companion(self) -> None:
+        base = (ROOT / "gv1-authorize-r3r4" / "records" / "record.toml").read_text()
+        text = base.replace(
+            'roles = ["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"]',
+            'roles = ["R3_PRIMARY_DEVELOPER", "unknown-one", "unknown-two"]',
+        )
+        self.assertNotEqual(text, base)
+        record, violations = parse_record(text, text.encode())
+        self.assertIsNone(record)
+        unknown = [item for item in violations if item[0] == "ROLE_UNKNOWN"]
+        self.assertEqual(len(unknown), 1, violations)
+
     def test_reason_rejects_credentials_and_unicode_line_separators(self) -> None:
         self.assertTrue(reason_ok("golden fixture authorization"))
         self.assertTrue(reason_ok("本项目需使用已授权的 GLM 主路由"))
@@ -678,6 +729,9 @@ class AuthorizationGoldenTests(unittest.TestCase):
             "line\u2029break",
             "sk-live-secret",
             "github_pat_11ABCDEF0123456789",
+            "see \uff08sk-live-secret\uff09",
+            "see \u3010github_pat_11ABCDEF0123456789\u3011",
+            "see \u00abBearer token\u00bb",
             "password = secret",
             "password: fixture-value",
             '{"password":"fixture-value"}',
