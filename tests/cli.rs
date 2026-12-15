@@ -3083,13 +3083,30 @@ fn predecessor_gate_stdout_is_byte_compatible() -> Result<(), Box<dyn std::error
     digest.update(b"\0");
     digest.update(common.as_os_str().as_bytes());
     let project_id = format!("{:x}", digest.finalize());
+    // The policy fingerprint covers RUNTIME_BINDING.yaml, which embeds the
+    // fixture-owned deployed_runtime_path; compute it independently here so
+    // the fixture isolates the temp path while every other byte stays fixed.
+    let mut policy_digest = Sha256::new();
+    policy_digest.update(b"agy-collab/policy/v1\0");
+    for name in [
+        "POLICY_V4.md",
+        "ROUTING.yaml",
+        "MODEL_REGISTRY.yaml",
+        "RUNTIME_BINDING.yaml",
+    ] {
+        let doc = fs::read(f.policies.join(name))?;
+        policy_digest.update((doc.len() as u64).to_be_bytes());
+        policy_digest.update(&doc);
+    }
+    let policy_fingerprint = format!("{:x}", policy_digest.finalize());
 
     let output = f.run(&["gate", "--json"])?;
     assert_eq!(output.status.code(), Some(2));
     let expected = include_str!("fixtures/predecessor_gate_5984036.json.tmpl")
         .replace("{{PROJECT_ROOT}}", &root.to_string_lossy())
         .replace("{{PROJECT_ID}}", &project_id)
-        .replace("{{REVISION}}", &revision);
+        .replace("{{REVISION}}", &revision)
+        .replace("{{POLICY_FINGERPRINT}}", &policy_fingerprint);
     assert_eq!(
         String::from_utf8(output.stdout)?,
         expected,
