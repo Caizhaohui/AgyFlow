@@ -634,17 +634,28 @@ pub fn run(args: Args) -> Result<u8, Error> {
                         Some(name),
                         &Overrides::default(),
                     );
+                    // A Profile that could not be resolved has no diagnostic
+                    // fingerprint to offer; claiming `DIAGNOSTIC_ONLY` without
+                    // one would overstate what was verified.
                     (
-                        Some("DIAGNOSTIC_ONLY"),
+                        Some(if report.fingerprint.is_some() {
+                            "DIAGNOSTIC_ONLY"
+                        } else {
+                            "UNRESOLVED"
+                        }),
                         report.fingerprint,
                         Some(report.authorization),
                     )
                 }
                 None => (None, None, None),
             };
+            // Asking for a Profile makes its authorization part of the
+            // diagnostic, so an unauthorized Profile is a failing doctor run
+            // even when the CLI probes are healthy.
             let fail = policy.validation() != "PASS"
                 || policy.runtime.binding != "PASS"
-                || cli.iter().any(|probe| probe.state == "FAIL");
+                || cli.iter().any(|probe| probe.state == "FAIL")
+                || authorization == Some("NOT_AUTHORIZED");
             emit(
                 &Doctor {
                     status,

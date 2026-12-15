@@ -2633,6 +2633,16 @@ fn doctor_reports_a_profile_as_diagnostic_only() -> Result<(), Box<dyn std::erro
         Some(64)
     );
     assert_eq!(value["launch"], "BLOCKED");
+
+    // A Profile that cannot be resolved is reported as unresolved and makes
+    // the diagnostic fail, instead of borrowing the authorized shape.
+    let output = f.run(&["doctor", "--json", "--profile", "missing"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["profile_binding"], "UNRESOLVED");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert!(value.get("effective_fingerprint").is_none());
+    assert_eq!(value["launch"], "BLOCKED");
     Ok(())
 }
 
