@@ -369,7 +369,7 @@ Runtime 契约 v2 必须在派发决策的同一事务内执行以下复核，�
 **Runtime 兼容与映射（已核对，尚未实施）**：
 
 - 七个 `AUTHORIZATION_RECORD_*` 是 **AgyFlow 诊断词表**，不是 Runtime 错误码；向 Runtime 契约 v1 的封闭 `error_codes` **不添加**这些码。批准后它们只追加到 Schema §8.1 AgyFlow 词表。
-- AgyFlow 门禁词表仍封闭：被记录拒绝的槽位在 `gate.blockers[]` 中恒折叠为既有 `PROFILE_NOT_AUTHORIZED`；授权通过但 Runtime 未绑定时为 `PROFILE_UNBOUND`；明细只在 `config validate` / `config authorize show` 的 `violations[]` 中出现。
+- AgyFlow 门禁词表仍封闭：被记录拒绝的槽位在 `gate.blockers[]` 中恒折叠为既有 `PROFILE_NOT_AUTHORIZED`；授权通过但 Runtime 未绑定时为 `PROFILE_UNBOUND`；明细在 `config validate` / `config show` / `config explain` 的 `violations[]` 与 `profiles list` 行的 `violations[]` 中出现（`config authorize show` 仍属后续批次）。
 - 契约 v1 不消费 `authorization_record` 回显；Runtime 侧仍以 `RUNTIME_*` 阻断、`launch = BLOCKED`、`binding = NOT_BOUND` 表示。只有在批准的契约 v2 中，Runtime 事务内完整复核失败才按 §9.1 的唯一优先级映射到**恰好一个**既有 v2 reason：摘要/有效指纹不一致 → `EFFECTIVE_CONFIG_MISMATCH`；仅 worktree 绑定不一致 → `WORKTREE_CONFIG_MISMATCH`；其余全部记录集/路由失败 → `ROUTE_UNAUTHORIZED`。同一失败不得同时映射两个 reason，测试需逐用例断言唯一期望码。对应 AgyFlow 门禁前缀仍为 `RUNTIME_*`，两者不得混用。Runtime v1 的兼容验证结论是：在 v2 生效前，记录码不会泄漏进门禁词表，Runtime 仍拒绝派发。
 
 ## 12. 跨语言黄金向量（实现要求）

@@ -698,6 +698,27 @@ fn toml_dialect_supported(text: &str) -> bool {
                     }
                 }
             }
+            b'0'..=b'9' => {
+                if index + 5 <= bytes.len()
+                    && bytes[index + 1].is_ascii_digit()
+                    && bytes[index + 2] == b':'
+                    && bytes[index + 3].is_ascii_digit()
+                    && bytes[index + 4].is_ascii_digit()
+                {
+                    let preceded_by_boundary = index == 0 || {
+                        let previous = bytes[index - 1];
+                        !previous.is_ascii_digit()
+                            && previous != b':'
+                            && previous != b'+'
+                            && previous != b'-'
+                    };
+                    let has_seconds = bytes.get(index + 5) == Some(&b':');
+                    if preceded_by_boundary && !has_seconds {
+                        return false;
+                    }
+                }
+                index += 1;
+            }
             b'{' => {
                 braces += 1;
                 index += 1;
@@ -1127,9 +1148,15 @@ const CREDENTIAL_PREFIXES: [&str; 16] = [
 
 fn credential_token_like(token: &str) -> bool {
     let lower = token.to_ascii_lowercase();
-    CREDENTIAL_PREFIXES
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
+    CREDENTIAL_PREFIXES.iter().any(|prefix| {
+        lower.match_indices(prefix).any(|(index, _)| {
+            index == 0
+                || lower
+                    .get(..index)
+                    .and_then(|head| head.chars().next_back())
+                    .is_none_or(|character| !character.is_ascii_alphanumeric())
+        })
+    })
 }
 
 fn id_value_ok(value: &str) -> bool {
@@ -1349,6 +1376,8 @@ mod tests {
             "see \u{ff08}sk-live-secret\u{ff09}",
             "see \u{3010}github_pat_11ABCDEF0123456789\u{3011}",
             "see \u{00ab}Bearer token\u{00bb}",
+            "see ...github_pat_SYNTHETICMARKER",
+            "see ...sk-live-secret",
         ] {
             assert!(!reason_ok(value), "{value}");
         }
@@ -1369,6 +1398,17 @@ mod tests {
             let valid = "schema = \"agyflow.authorization-revocations\"\nversion = 1\n\n[[revoked]]\nid = \"auth-golden-gv1\"\nrevoked_at = \"2026-12-10T00:00:00Z\"\nreason = \"golden fixture\"\n";
             assert!(parse_revocations(valid).is_ok(), "{name}");
         }
+    }
+
+    #[test]
+    fn dialect_rejects_seconds_free_time_before_field_diagnostics() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/authorization_golden/dialect_seconds_free_time.toml");
+        let text = fs::read_to_string(path).expect("seconds-free time fixture");
+        let (record, violations) = parse_record(&text, text.as_bytes());
+        assert!(record.is_none());
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert_eq!(violations[0].code, AUTHORIZATION_RECORD_INVALID);
     }
 
     #[test]
@@ -1520,6 +1560,10 @@ mod tests {
                     "golden fixture reason",
                     "see \u{ff08}sk-live-secret\u{ff09}",
                 ),
+            ),
+            (
+                "reason_credential_leading_periods",
+                base.replace("golden fixture reason", "see ...github_pat_SYNTHETICMARKER"),
             ),
             (
                 "reason_credential_assignment",

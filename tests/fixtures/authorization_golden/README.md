@@ -23,3 +23,7 @@ and Python parsers must reject its `\xHH` short hexadecimal escape.
 `dialect_multiline_inline_revoked.toml` and `dialect_trailing_comma_revoked.toml`
 cover the remaining TOML 1.1-only inline-table forms: both validators must
 reject multiline inline tables and trailing commas inside an inline table.
+
+`dialect_seconds_free_time.toml` checks TOML 1.0 time syntax: both validators
+must reject the seconds-free `12:34` value at parse time before emitting any
+field or role companion diagnostics.

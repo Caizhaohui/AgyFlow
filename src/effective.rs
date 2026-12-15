@@ -799,33 +799,47 @@ fn check_model<'a>(
 ) -> Option<&'a Model> {
     let Some(model) = registry.model(key) else {
         violations.push(violation("MODEL_UNKNOWN", format!("{path}.model")));
+        if fallback {
+            violations.push(violation("FALLBACK_UNAUTHORIZED", format!("{path}.model")));
+        }
         return None;
     };
+    let mut candidate_ok = true;
     if agents::lookup(agent).is_none() {
+        candidate_ok = false;
         violations.push(violation("AGENT_UNREGISTERED", format!("{path}.agent")));
     }
     if model.cli != agent {
+        candidate_ok = false;
         violations.push(violation("AGENT_CLI_MISMATCH", format!("{path}.agent")));
     }
     if model.provider.as_deref() != Some(provider) {
+        candidate_ok = false;
         violations.push(violation("PROVIDER_MISMATCH", format!("{path}.provider")));
     }
     if !model.enabled {
+        candidate_ok = false;
         violations.push(violation("MODEL_DISABLED", format!("{path}.model")));
     }
     if registry.is_excluded(model) {
+        candidate_ok = false;
         violations.push(violation("PROVIDER_EXCLUDED", format!("{path}.model")));
     }
     if !registry::safe_model_id(&model.model_id) {
+        candidate_ok = false;
         violations.push(violation("MODEL_ID_UNSAFE", format!("{path}.model")));
     }
     if !registry::is_authorized_for(model, scope) {
+        candidate_ok = false;
         violations.push(violation(
             "MODEL_NOT_AUTHORIZED_FOR_ROLE",
             format!("{path}.model"),
         ));
     }
-    if fallback && !model.fallback_eligible {
+    if !model.fallback_eligible {
+        candidate_ok = false;
+    }
+    if fallback && !candidate_ok {
         violations.push(violation("FALLBACK_UNAUTHORIZED", format!("{path}.model")));
     }
     Some(model)
@@ -1470,6 +1484,7 @@ effort = "high"
             vec![
                 "AGENT_CLI_MISMATCH",
                 "REVIEWER_FALLBACK_MUST_BE_NON_GPT",
+                "FALLBACK_UNAUTHORIZED",
                 "PROFILE_NOT_AUTHORIZED"
             ]
         );
@@ -1711,6 +1726,17 @@ effort = "high"
         .expect("registry");
         let config = resolve_profile(PROFILE, &registry);
         assert!(codes(&config).contains(&"FALLBACK_UNAUTHORIZED"));
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+
+        let disabled = registry::parse(&REGISTRY.replace(
+            "model_id: gemini-4-hydrogen\n    default_effort: medium\n    supported_efforts: [low, medium, high]\n    enabled: true\n    fallback_eligible: true",
+            "model_id: gemini-4-hydrogen\n    default_effort: medium\n    supported_efforts: [low, medium, high]\n    enabled: false\n    fallback_eligible: true",
+        ))
+        .expect("disabled fallback registry");
+        let config = resolve_profile(PROFILE, &disabled);
+        let found = codes(&config);
+        assert!(found.contains(&"MODEL_DISABLED"), "{found:?}");
+        assert!(found.contains(&"FALLBACK_UNAUTHORIZED"), "{found:?}");
         assert_eq!(config.authorization, "NOT_AUTHORIZED");
     }
 

@@ -12,6 +12,7 @@ import datetime as dt
 import hashlib
 import json
 import re
+import tempfile
 import tomllib
 import unicodedata
 import unittest
@@ -198,7 +199,16 @@ CREDENTIAL_PREFIXES = (
 
 
 def credential_token_like(token: str) -> bool:
-    return token.lower().startswith(CREDENTIAL_PREFIXES)
+    lower = token.lower()
+    for prefix in CREDENTIAL_PREFIXES:
+        start = lower.find(prefix)
+        while start != -1:
+            if start == 0 or not (
+                lower[start - 1].isascii() and lower[start - 1].isalnum()
+            ):
+                return True
+            start = lower.find(prefix, start + 1)
+    return False
 
 
 def id_ok(value: object) -> bool:
@@ -351,39 +361,44 @@ def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str,
     records: list[dict] = []
     revocations: set[str] = set()
     set_ok = True
+
+    def add_violation(item: tuple[str, str, str]) -> None:
+        if item not in violations:
+            violations.append(item)
     for path in sorted(directory.iterdir(), key=lambda p: p.name.encode()):
         if not path.name.endswith(".toml"):
             continue
         if path.is_symlink() or not path.is_file():
             set_ok = False
-            violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            add_violation(("AUTHORIZATION_RECORD_INVALID", "", ""))
             continue
         raw = path.read_bytes()
         if len(raw) > 16 * 1024:
             set_ok = False
-            violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            add_violation(("AUTHORIZATION_RECORD_INVALID", "", ""))
             continue
         if raw.startswith(b"\xef\xbb\xbf"):
             set_ok = False
-            violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            add_violation(("AUTHORIZATION_RECORD_INVALID", "", ""))
             continue
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             set_ok = False
-            violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+            add_violation(("AUTHORIZATION_RECORD_INVALID", "", ""))
             continue
         if path.name == "revoked.toml":
             ids, ok = parse_revocations(text)
             if not ok:
                 set_ok = False
-                violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
+                add_violation(("AUTHORIZATION_RECORD_INVALID", "", ""))
                 revocations = set()
             else:
                 revocations = ids
             continue
         record, found = parse_record(text, raw)
-        violations.extend(found)
+        for item in found:
+            add_violation(item)
         if record is None:
             set_ok = False
         else:
@@ -394,7 +409,7 @@ def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str,
     for record_id in sorted(counts):
         if counts[record_id] > 1:
             set_ok = False
-            violations.append(("AUTHORIZATION_RECORD_DUPLICATE", record_id, ""))
+            add_violation(("AUTHORIZATION_RECORD_DUPLICATE", record_id, ""))
     unique_records = [
         record for record in records if counts[record["id"]] == 1
     ]
@@ -646,6 +661,23 @@ class AuthorizationGoldenTests(unittest.TestCase):
         self.assertIsNone(record)
         self.assertEqual(violations[0][0], "AUTHORIZATION_RECORD_INVALID")
 
+    def test_shared_toml_dialect_rejects_seconds_free_times(self) -> None:
+        text = (ROOT / "dialect_seconds_free_time.toml").read_text()
+        record, violations = parse_record(text, text.encode())
+        self.assertIsNone(record)
+        self.assertEqual(violations, [("AUTHORIZATION_RECORD_INVALID", "", "")])
+
+    def test_malformed_file_diagnostics_are_coalesced(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+            directory = Path(tmp)
+            (directory / "a.toml").write_text("not = [valid\n")
+            (directory / "b.toml").write_text("also = [invalid\n")
+            _records, _revocations, structural, set_ok = load_records(directory)
+            self.assertFalse(set_ok)
+            self.assertEqual(
+                structural, [("AUTHORIZATION_RECORD_INVALID", "", "")]
+            )
+
     def test_shared_toml_dialect_rejects_inline_table_extensions(self) -> None:
         for name in (
             "dialect_multiline_inline_revoked.toml",
@@ -732,6 +764,8 @@ class AuthorizationGoldenTests(unittest.TestCase):
             "see \uff08sk-live-secret\uff09",
             "see \u3010github_pat_11ABCDEF0123456789\u3011",
             "see \u00abBearer token\u00bb",
+            "see ...github_pat_SYNTHETICMARKER",
+            "see ...sk-live-secret",
             "password = secret",
             "password: fixture-value",
             '{"password":"fixture-value"}',

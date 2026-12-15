@@ -416,7 +416,7 @@ forbid_additional = true
 11. 授权：按 §7.2 谓词判定。
 12. 生成规范化 Effective Configuration 与指纹。
 
-第 1–10 步任一失败 → `validation = FAIL`，命令退出码 2；第 11 步授权谓词/记录集失败（第 1–10 步通过时）→ `validation = PASS`、`authorization = NOT_AUTHORIZED`，仍退出 2。`config validate/show/explain` 与 `profiles list` 行的 `validation` 字段反映同一 Schema §6 步骤 1–10 结果（`validation(E)` 含最终有效绑定的 E1–E5/M1–M10；记录集/授权判定为独立 `authorization` 结果）。
+第 1–10 步任一失败 → `validation = FAIL`，`config validate/show/explain` 退出码 2；第 11 步授权谓词/记录集失败（第 1–10 步通过时）→ `validation = PASS`、`authorization = NOT_AUTHORIZED`，`config validate/show/explain` 退出码 2，但 `profiles list` 逐条输出该行并退出 0。`config validate/show/explain` 与 `profiles list` 行的 `validation` 字段反映同一 Schema §6 步骤 1–10 结果（`validation(E)` 含最终有效绑定的 E1–E5/M1–M10；记录集/授权判定为独立 `authorization` 结果）。
 
 ### 6.1 路径读取原语（冻结）
 
