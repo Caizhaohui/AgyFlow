@@ -3251,6 +3251,13 @@ fn cli_record(
     )
 }
 
+fn worktree_id_for_root(root: &Path) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"agy-collab/worktree/v1\0");
+    digest.update(root.as_os_str().as_bytes());
+    format!("{:x}", digest.finalize())
+}
+
 fn add_alt_developer_model(f: &Fixture) -> io::Result<()> {
     let path = f.policies.join("MODEL_REGISTRY.yaml");
     let source = fs::read_to_string(&path)?;
@@ -3289,10 +3296,9 @@ fn authorization_records_authorize_through_envelope_and_keep_runtime_unbound()
         .as_str()
         .ok_or("project id")?
         .to_owned();
-    let worktree_id = status["project"]["worktree_id"]
-        .as_str()
-        .ok_or("worktree id")?
-        .to_owned();
+    let worktree_id = worktree_id_for_root(Path::new(
+        status["project"]["root"].as_str().ok_or("project root")?,
+    ));
 
     let before = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
     assert_eq!(before.status.code(), Some(2));
@@ -3490,10 +3496,9 @@ fn authorization_record_lifecycle_and_failures_are_reported_without_envelope()
         .as_str()
         .ok_or("project id")?
         .to_owned();
-    let worktree_id = status["project"]["worktree_id"]
-        .as_str()
-        .ok_or("worktree id")?
-        .to_owned();
+    let worktree_id = worktree_id_for_root(Path::new(
+        status["project"]["root"].as_str().ok_or("project root")?,
+    ));
     let first: Value = serde_json::from_slice(
         &f.run(&["config", "validate", "--profile", "standard", "--json"])?
             .stdout,

@@ -26,6 +26,10 @@ pub enum Error {
 #[derive(Serialize)]
 pub struct Project {
     pub id: String,
+    /// Internal §4.2 worktree identity; not part of the serialized project
+    /// envelope so existing `status`/`doctor`/`start`/`resume` output stays
+    /// byte-compatible when no Profile is selected.
+    #[serde(skip)]
     pub worktree_id: String,
     pub root: PathBuf,
     pub git_common_dir: Option<PathBuf>,
