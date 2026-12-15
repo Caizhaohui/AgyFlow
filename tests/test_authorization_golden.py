@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import tempfile
 import tomllib
@@ -196,6 +197,7 @@ CREDENTIAL_PREFIXES = (
     "xoxr-",
     "akia",
     "bearer",
+    "basic",
 )
 
 
@@ -220,13 +222,29 @@ def id_ok(value: object) -> bool:
     )
 
 
+INT64_MIN = -(1 << 63)
+INT64_MAX = (1 << 63) - 1
+
+
+def toml_values_supported(value: object) -> bool:
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return INT64_MIN <= value <= INT64_MAX
+    if isinstance(value, list):
+        return all(toml_values_supported(item) for item in value)
+    if isinstance(value, dict):
+        return all(toml_values_supported(item) for item in value.values())
+    return True
+
+
 def parse_record(text: str, raw: bytes) -> tuple[dict | None, list[tuple[str, str, str]]]:
     """Returns (record, violations) where violations are (code, record_id, slot)."""
     try:
         root = tomllib.loads(text)
     except Exception:
         return None, [("AUTHORIZATION_RECORD_INVALID", "[REDACTED_ID]", "")]
-    if not isinstance(root, dict):
+    if not isinstance(root, dict) or not toml_values_supported(root):
         return None, [("AUTHORIZATION_RECORD_INVALID", "[REDACTED_ID]", "")]
     id_value = root.get("id")
     id_hint = id_value if id_ok(id_value) else ""
@@ -326,7 +344,7 @@ def parse_revocations(text: str) -> tuple[set[str], bool]:
         root = tomllib.loads(text)
     except Exception:
         return set(), False
-    if not isinstance(root, dict):
+    if not isinstance(root, dict) or not toml_values_supported(root):
         return set(), False
     if any(key not in {"schema", "version", "revoked"} for key in root):
         return set(), False
@@ -367,10 +385,17 @@ def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str,
     def add_violation(item: tuple[str, str, str]) -> None:
         if item not in violations:
             violations.append(item)
-    for path in sorted(directory.iterdir(), key=lambda p: p.name.encode()):
-        if not path.name.endswith(".toml"):
+    try:
+        entries = list(directory.iterdir())
+    except FileNotFoundError:
+        return records, revocations, violations, set_ok
+    except OSError:
+        return [], set(), [("AUTHORIZATION_RECORD_INVALID", "", "")], False
+    for path in sorted(entries, key=lambda p: os.fsencode(p.name)):
+        name_bytes = os.fsencode(path.name)
+        if not name_bytes.endswith(b".toml"):
             continue
-        is_revoked = path.name == "revoked.toml"
+        is_revoked = name_bytes == b"revoked.toml"
         error_id = "revoked" if is_revoked else ""
         if path.is_symlink() or not path.is_file():
             set_ok = False
@@ -682,6 +707,15 @@ class AuthorizationGoldenTests(unittest.TestCase):
             tomllib.loads("x = { a = [\n  1,\n  2,\n] }\n"),
             {"x": {"a": [1, 2]}},
         )
+        for name in ("dialect_year_zero_date.toml", "dialect_big_integer.toml"):
+            text = (ROOT / name).read_text()
+            record, violations = parse_record(text, text.encode())
+            self.assertIsNone(record, name)
+            self.assertEqual(
+                violations,
+                [("AUTHORIZATION_RECORD_INVALID", "[REDACTED_ID]", "")],
+                name,
+            )
 
     def test_malformed_file_diagnostics_are_coalesced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -720,6 +754,30 @@ class AuthorizationGoldenTests(unittest.TestCase):
                     ("AUTHORIZATION_RECORD_INVALID", "", ""),
                     ("AUTHORIZATION_RECORD_INVALID", "[REDACTED_ID]", ""),
                 ],
+            )
+
+    def test_loader_handles_bad_directory_and_raw_filenames(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            not_dir = directory / "not-a-dir"
+            not_dir.write_text("file")
+            _records, _revocations, structural, set_ok = load_records(not_dir / "child")
+            self.assertFalse(set_ok)
+            self.assertEqual(
+                structural, [("AUTHORIZATION_RECORD_INVALID", "", "")]
+            )
+            raw_dir = os.fsencode(directory)
+            ignored = os.path.join(raw_dir, b"\xff.txt")
+            fd = os.open(ignored, os.O_CREAT | os.O_WRONLY, 0o600)
+            os.close(fd)
+            invalid = os.path.join(raw_dir, b"\xff.toml")
+            fd = os.open(invalid, os.O_CREAT | os.O_WRONLY, 0o600)
+            os.write(fd, b"not = [valid\n")
+            os.close(fd)
+            _records, _revocations, structural, set_ok = load_records(directory)
+            self.assertFalse(set_ok)
+            self.assertEqual(
+                structural, [("AUTHORIZATION_RECORD_INVALID", "[REDACTED_ID]", "")]
             )
 
     def test_shared_toml_dialect_rejects_inline_table_extensions(self) -> None:
@@ -813,6 +871,7 @@ class AuthorizationGoldenTests(unittest.TestCase):
             "see ...github_pat_SYNTHETICMARKER",
             "see ...sk-live-secret",
             "Authorization = Basic Zm9vOmJhcg==",
+            "Basic Zm9vOmJhcg==",
             "password = secret",
             "password: fixture-value",
             '{"password":"fixture-value"}',

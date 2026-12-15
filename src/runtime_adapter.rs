@@ -8,6 +8,7 @@ use crate::project::Project;
 pub struct ProjectStatus {
     pub state: &'static str,
     pub project_id: Option<String>,
+    #[serde(serialize_with = "crate::project::serialize_optional_path")]
     pub root: Option<PathBuf>,
     pub observed_revision: Option<String>,
     pub tasks_total: u64,
@@ -19,6 +20,7 @@ pub struct ProjectStatus {
 pub struct OwnershipStatus {
     pub state: &'static str,
     pub project_id: Option<String>,
+    #[serde(serialize_with = "crate::project::serialize_optional_path")]
     pub worktree: Option<PathBuf>,
     pub controller_cli: Option<String>,
     pub session_ref: Option<String>,
@@ -34,6 +36,7 @@ pub struct OwnershipStatus {
 pub struct SessionStatus {
     pub state: &'static str,
     pub project_id: Option<String>,
+    #[serde(serialize_with = "crate::project::serialize_optional_path")]
     pub worktree: Option<PathBuf>,
     pub session_ref: Option<String>,
     pub lease_id: Option<String>,
@@ -46,6 +49,7 @@ pub struct SessionStatus {
 pub struct ConformanceStatus {
     pub state: &'static str,
     pub project_id: Option<String>,
+    #[serde(serialize_with = "crate::project::serialize_optional_path")]
     pub deployed_runtime_path: Option<PathBuf>,
     pub runtime_revision: Option<String>,
     pub audited_code_revision: Option<String>,

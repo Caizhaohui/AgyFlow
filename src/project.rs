@@ -5,7 +5,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, thiserror::Error)]
@@ -32,9 +32,33 @@ pub struct Project {
     /// byte-compatible when no Profile is selected.
     #[serde(skip)]
     pub worktree_id: String,
+    #[serde(serialize_with = "serialize_path")]
     pub root: PathBuf,
+    #[serde(serialize_with = "serialize_optional_path")]
     pub git_common_dir: Option<PathBuf>,
     pub revision: Option<String>,
+}
+
+/// JSON cannot carry arbitrary filesystem bytes; render a lossy label while
+/// the raw bytes still feed `worktree_id` and all path comparisons.
+pub(crate) fn serialize_path<S>(path: &Path, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(&path.to_string_lossy())
+}
+
+pub(crate) fn serialize_optional_path<S>(
+    path: &Option<PathBuf>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match path {
+        Some(path) => serializer.serialize_some(&path.to_string_lossy()),
+        None => serializer.serialize_none(),
+    }
 }
 
 impl Project {

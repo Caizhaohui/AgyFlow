@@ -3,7 +3,7 @@
 use std::{
     env, fs, io,
     os::unix::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::{MetadataExt, PermissionsExt, symlink},
     },
     path::{Path, PathBuf},
@@ -2893,6 +2893,82 @@ fn dangling_default_xdg_root_is_not_treated_as_missing() -> Result<(), Box<dyn s
         }),
         "dangling XDG root must fold the malformed record directory into the gate: {value}"
     );
+    Ok(())
+}
+
+#[test]
+fn gate_serializes_a_non_utf8_worktree_root() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let raw = std::ffi::OsString::from_vec(b"worktree-\xff".to_vec());
+    let root = f.temp.path().join(raw);
+    fs::create_dir_all(&root)?;
+    let output = f.cli(&root, &["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["decision"], "DENY");
+    assert!(value["project"]["root"].is_string());
+    Ok(())
+}
+
+#[test]
+fn policy_failure_preserves_record_diagnostics_and_list_rows()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    let auth_dir = f.xdg.join("agyflow/authorizations");
+    fs::create_dir_all(&auth_dir)?;
+    fs::write(auth_dir.join("bad.toml"), "schema = \"wrong\"\n")?;
+    f.global(&format!(
+        "schema = 2\nexpected_policy_fingerprint = \"{}\"\n",
+        "0".repeat(64)
+    ))?;
+    let has_both = |value: &Value| -> bool {
+        value["violations"].as_array().is_some_and(|violations| {
+            violations
+                .iter()
+                .any(|item| item["code"] == "PROFILE_NOT_AUTHORIZED")
+                && violations
+                    .iter()
+                    .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+        })
+    };
+    for args in [
+        &["config", "validate", "--profile", "standard", "--json"][..],
+        &["config", "show", "--profile", "standard", "--json"][..],
+        &[
+            "config",
+            "explain",
+            "--profile",
+            "standard",
+            "--field",
+            "roles.R3_PRIMARY_DEVELOPER.model",
+            "--json",
+        ][..],
+    ] {
+        let output = f.run(args)?;
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["validation"], "FAIL", "{args:?}: {value}");
+        assert_eq!(
+            value["authorization"], "NOT_AUTHORIZED",
+            "{args:?}: {value}"
+        );
+        assert!(has_both(&value), "{args:?}: {value}");
+    }
+    let listed = f.run(&["profiles", "list", "--json"])?;
+    assert_eq!(listed.status.code(), Some(0));
+    let listed_value: Value = serde_json::from_slice(&listed.stdout)?;
+    let row = listed_value["profiles"]
+        .as_array()
+        .and_then(|profiles| {
+            profiles
+                .iter()
+                .find(|profile| profile["name"] == "standard")
+        })
+        .ok_or("standard profile row")?;
+    assert_eq!(row["validation"], "FAIL");
+    assert_eq!(row["authorization"], "NOT_AUTHORIZED");
+    assert!(has_both(row), "{row}");
     Ok(())
 }
 

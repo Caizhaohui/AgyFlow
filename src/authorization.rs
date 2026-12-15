@@ -223,6 +223,10 @@ impl RecordSnapshot {
         !self.set_ok
     }
 
+    pub(crate) fn structural_violations(&self) -> &[Violation] {
+        &self.structural_violations
+    }
+
     pub(crate) fn load(settings: &AuthorizationSettings, project: &Project) -> Self {
         // Project.root is already the canonical worktree root from
         // Project::discover; do not re-resolve it here or the containment check
@@ -758,6 +762,19 @@ fn toml_dialect_supported(text: &str) -> bool {
     true
 }
 
+fn toml_values_supported(table: &toml::Table) -> bool {
+    table.values().all(toml_value_supported)
+}
+
+fn toml_value_supported(value: &toml::Value) -> bool {
+    match value {
+        toml::Value::Datetime(datetime) => datetime.date.is_none_or(|date| date.year != 0),
+        toml::Value::Array(items) => items.iter().all(toml_value_supported),
+        toml::Value::Table(table) => table.values().all(toml_value_supported),
+        _ => true,
+    }
+}
+
 fn parse_record(text: &str, raw: &[u8]) -> (Option<Record>, Vec<Violation>) {
     if !toml_dialect_supported(text) {
         return (
@@ -769,8 +786,8 @@ fn parse_record(text: &str, raw: &[u8]) -> (Option<Record>, Vec<Violation>) {
         );
     }
     let root: toml::Table = match toml::from_str(text) {
-        Ok(root) => root,
-        Err(_) => {
+        Ok(root) if toml_values_supported(&root) => root,
+        _ => {
             return (
                 None,
                 vec![violation(
@@ -959,8 +976,8 @@ fn parse_revocations(text: &str) -> Result<BTreeSet<String>, Vec<Violation>> {
         return Err(vec![violation(AUTHORIZATION_RECORD_INVALID, path)]);
     }
     let root: toml::Table = match toml::from_str(text) {
-        Ok(root) => root,
-        Err(_) => return Err(vec![violation(AUTHORIZATION_RECORD_INVALID, path)]),
+        Ok(root) if toml_values_supported(&root) => root,
+        _ => return Err(vec![violation(AUTHORIZATION_RECORD_INVALID, path)]),
     };
     let mut ok = true;
     for key in root.keys() {
@@ -1142,7 +1159,7 @@ fn reason_ok(value: &str) -> bool {
     true
 }
 
-const CREDENTIAL_PREFIXES: [&str; 16] = [
+const CREDENTIAL_PREFIXES: [&str; 17] = [
     "sk-",
     "sk_",
     "ghp_",
@@ -1159,6 +1176,7 @@ const CREDENTIAL_PREFIXES: [&str; 16] = [
     "xoxr-",
     "akia",
     "bearer",
+    "basic",
 ];
 
 fn credential_token_like(token: &str) -> bool {
@@ -1393,6 +1411,7 @@ mod tests {
             "see \u{00ab}Bearer token\u{00bb}",
             "see ...github_pat_SYNTHETICMARKER",
             "see ...sk-live-secret",
+            "Basic Zm9vOmJhcg==",
         ] {
             assert!(!reason_ok(value), "{value}");
         }
@@ -1435,6 +1454,20 @@ mod tests {
         assert!(record.is_none());
         assert_eq!(violations.len(), 1, "{violations:?}");
         assert_eq!(violations[0].code, AUTHORIZATION_RECORD_INVALID);
+    }
+
+    #[test]
+    fn dialect_rejects_out_of_range_toml_values_before_field_diagnostics() {
+        for name in ["dialect_year_zero_date.toml", "dialect_big_integer.toml"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/authorization_golden")
+                .join(name);
+            let text = fs::read_to_string(path).expect("value-range fixture");
+            let (record, violations) = parse_record(&text, text.as_bytes());
+            assert!(record.is_none(), "{name}");
+            assert_eq!(violations.len(), 1, "{name}: {violations:?}");
+            assert_eq!(violations[0].code, AUTHORIZATION_RECORD_INVALID, "{name}");
+        }
     }
 
     #[test]
@@ -1603,6 +1636,10 @@ mod tests {
                     "golden fixture reason",
                     "Authorization = Basic Zm9vOmJhcg==",
                 ),
+            ),
+            (
+                "reason_credential_basic_scheme",
+                base.replace("golden fixture reason", "Basic Zm9vOmJhcg=="),
             ),
             (
                 "reason_credential_assignment",

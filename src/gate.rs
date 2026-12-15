@@ -25,6 +25,7 @@ pub struct PolicySummary {
 #[derive(Serialize)]
 pub struct ProjectSummary {
     pub id: String,
+    #[serde(serialize_with = "crate::project::serialize_path")]
     pub root: PathBuf,
     pub initialized: bool,
     pub revision: Option<String>,

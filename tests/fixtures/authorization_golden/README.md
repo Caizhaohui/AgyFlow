@@ -31,3 +31,7 @@ field or role companion diagnostics.
 `dialect_seconds_60_time.toml` covers TOML 1.0 second validation: the
 out-of-range `12:34:60` value must be rejected at parse time by both
 validators without field or role companion diagnostics.
+
+`dialect_year_zero_date.toml` (year 0000 date) and `dialect_big_integer.toml`
+(out-of-range integer) cover TOML 1.0 value ranges: both validators must reject
+them at parse/value validation time without field or role companion diagnostics.

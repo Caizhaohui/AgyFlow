@@ -235,8 +235,10 @@ fn has_dangling_symlink(path: &Path) -> bool {
     for component in path.components() {
         match component {
             Component::RootDir => continue,
+            Component::CurDir => prefix.push("."),
+            Component::ParentDir => prefix.push(".."),
             Component::Normal(part) => prefix.push(part),
-            _ => return false,
+            Component::Prefix(_) => return false,
         }
         let Ok(metadata) = fs::symlink_metadata(&prefix) else {
             return false;
@@ -615,7 +617,7 @@ mod tests {
 
         // An initially missing XDG root is pinned missing for the command.
         let missing = temp.path().join("missing-xdg");
-        let missing_config = Config::load_in(home, missing.clone(), None)?;
+        let missing_config = Config::load_in(home.clone(), missing.clone(), None)?;
         assert!(missing_config.authorizations.xdg_missing);
         assert!(missing_config.profiles.xdg_missing);
         fs::create_dir_all(missing.join("agyflow/authorizations"))?;
@@ -635,6 +637,22 @@ mod tests {
         );
         assert!(evaluation.violations.is_empty());
         assert!(evaluation.record_gate_ok);
+
+        // A dangling alias reached through a ParentDir component is still a
+        // path defect, never a missing root.
+        let existing = temp.path().join("existing-dir");
+        fs::create_dir_all(&existing)?;
+        let dangling = temp.path().join("dangling-alias");
+        symlink(temp.path().join("no-such-target"), &dangling)?;
+        let dotted = existing.join("..").join("dangling-alias");
+        let dotted_config = Config::load_in(home.clone(), dotted.clone(), None)?;
+        assert!(!dotted_config.authorizations.xdg_missing);
+        assert_eq!(
+            dotted_config.authorizations.xdg.as_deref(),
+            Some(dotted.as_path())
+        );
+        let context = crate::authorization::Context::load(&dotted_config.authorizations, &project);
+        assert!(context.snapshot.has_structural_failure());
         Ok(())
     }
 }

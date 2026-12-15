@@ -873,6 +873,38 @@ fn fail(report: &mut ConfigReport, code: &'static str, path: &str) {
     });
 }
 
+fn record_supplemented_violations(
+    context: &authorization::Context,
+    code: &'static str,
+    path: &str,
+) -> Vec<profile::Violation> {
+    let mut violations = vec![profile::Violation {
+        code,
+        path: path.to_owned(),
+    }];
+    for item in context.snapshot.structural_violations() {
+        if !violations
+            .iter()
+            .any(|existing| existing.code == item.code && existing.path == item.path)
+        {
+            violations.push(item.clone());
+        }
+    }
+    violations
+}
+
+fn extend_record_violations(report: &mut ConfigReport, context: &authorization::Context) {
+    for item in context.snapshot.structural_violations() {
+        if !report
+            .violations
+            .iter()
+            .any(|existing| existing.code == item.code && existing.path == item.path)
+        {
+            report.violations.push(item.clone());
+        }
+    }
+}
+
 fn policy_summary(policy: &Policy) -> PolicySummary {
     PolicySummary {
         version: policy.version(),
@@ -1010,12 +1042,15 @@ fn pipeline(
     });
 
     stage(&mut report, "RESOLVE", &["AUTHORIZE", "BIND"]);
+    let authorization_context = authorization::Context::load(&config.authorizations, project);
     let Some(registry) = policy.checked_registry() else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "registry");
+        extend_record_violations(&mut report, &authorization_context);
         return (report, None);
     };
     let Ok(constraints) = constraints::load() else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "constraints");
+        extend_record_violations(&mut report, &authorization_context);
         return (report, None);
     };
     report.constraints = Some(ConstraintSummary {
@@ -1024,6 +1059,7 @@ fn pipeline(
     });
     let Some(policy_ref) = PolicyRef::new(policy) else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "policy");
+        extend_record_violations(&mut report, &authorization_context);
         return (report, None);
     };
     let applied = overrides.apply(&mut parsed, registry);
@@ -1032,7 +1068,6 @@ fn pipeline(
     } else {
         EffectiveOrigin::CliOverride
     };
-    let authorization_context = authorization::Context::load(&config.authorizations, project);
     let Ok(resolved) = effective::resolve_with_context(
         &parsed,
         registry,
@@ -1044,6 +1079,7 @@ fn pipeline(
         Some(&authorization_context),
     ) else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "authorization");
+        extend_record_violations(&mut report, &authorization_context);
         return (report, None);
     };
     report.validation = if resolved.validation_pass {
@@ -1321,33 +1357,37 @@ fn listed_profile_entry(
                         }
                         Err(_) => {
                             entry.validation = "FAIL";
-                            entry.violations = vec![profile::Violation {
-                                code: "PROFILE_NOT_AUTHORIZED",
-                                path: "authorization".to_owned(),
-                            }];
+                            entry.violations = record_supplemented_violations(
+                                authorization_context,
+                                "PROFILE_NOT_AUTHORIZED",
+                                "authorization",
+                            );
                         }
                     }
                 }
                 (None, _, _) => {
                     entry.validation = "FAIL";
-                    entry.violations = vec![profile::Violation {
-                        code: "PROFILE_NOT_AUTHORIZED",
-                        path: "registry".to_owned(),
-                    }];
+                    entry.violations = record_supplemented_violations(
+                        authorization_context,
+                        "PROFILE_NOT_AUTHORIZED",
+                        "registry",
+                    );
                 }
                 (_, None, _) => {
                     entry.validation = "FAIL";
-                    entry.violations = vec![profile::Violation {
-                        code: "PROFILE_NOT_AUTHORIZED",
-                        path: "constraints".to_owned(),
-                    }];
+                    entry.violations = record_supplemented_violations(
+                        authorization_context,
+                        "PROFILE_NOT_AUTHORIZED",
+                        "constraints",
+                    );
                 }
                 (_, _, None) => {
                     entry.validation = "FAIL";
-                    entry.violations = vec![profile::Violation {
-                        code: "PROFILE_NOT_AUTHORIZED",
-                        path: "policy".to_owned(),
-                    }];
+                    entry.violations = record_supplemented_violations(
+                        authorization_context,
+                        "PROFILE_NOT_AUTHORIZED",
+                        "policy",
+                    );
                 }
             }
             entry
