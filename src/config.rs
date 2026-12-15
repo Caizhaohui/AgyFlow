@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use serde::Deserialize;
@@ -150,7 +150,8 @@ impl Config {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(_) => return Err(Error::Path),
         };
-        let xdg_missing = pinned_xdg.is_none();
+        let unresolved_alias = pinned_xdg.is_none() && has_dangling_symlink(&xdg);
+        let xdg_missing = pinned_xdg.is_none() && !unresolved_alias;
         let xdg_root = pinned_xdg.as_deref().unwrap_or(&xdg);
         let (global, global_source) = read_global(&xdg, pinned_xdg.as_deref())?;
         let Global {
@@ -223,6 +224,32 @@ impl Config {
             global_source,
         })
     }
+}
+
+/// A dangling symlink in the XDG root is an existing but unresolvable path,
+/// not an absent root. Leaving `xdg_missing` false keeps defaults pinned to
+/// the raw alias so NOFOLLOW component walks fail closed instead of treating
+/// authorization records as empty.
+fn has_dangling_symlink(path: &Path) -> bool {
+    let mut prefix = PathBuf::from("/");
+    for component in path.components() {
+        match component {
+            Component::RootDir => continue,
+            Component::Normal(part) => prefix.push(part),
+            _ => return false,
+        }
+        let Ok(metadata) = fs::symlink_metadata(&prefix) else {
+            return false;
+        };
+        if metadata.file_type().is_symlink()
+            && fs::metadata(&prefix)
+                .err()
+                .is_some_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn default_profiles(xdg: &Path, xdg_root: &Path, xdg_missing: bool) -> ProfileSettings {

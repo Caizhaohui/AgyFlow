@@ -683,6 +683,7 @@ fn resolve_role(
     let mut fallbacks = Vec::new();
     for (index, entry) in binding.fallbacks.iter().enumerate() {
         let entry_path = format!("{path}.fallbacks[{index}]");
+        let candidate_start = violations.len();
         let Some(scope) = fallback_scope(slot, index) else {
             violations.push(violation("FALLBACK_UNAUTHORIZED", entry_path.clone()));
             continue;
@@ -725,6 +726,17 @@ fn resolve_role(
                 "REVIEWER_FALLBACK_MUST_BE_NON_GPT",
                 format!("{entry_path}.agent"),
             ));
+        }
+        let tail = violations.split_off(candidate_start);
+        let mut seen_fallback_unauthorized = false;
+        for item in tail {
+            if item.code == "FALLBACK_UNAUTHORIZED" {
+                if seen_fallback_unauthorized {
+                    continue;
+                }
+                seen_fallback_unauthorized = true;
+            }
+            violations.push(item);
         }
         fallbacks.push(EffectiveFallback {
             agent: emit_agent(&entry.agent),
@@ -1737,6 +1749,29 @@ effort = "high"
         let found = codes(&config);
         assert!(found.contains(&"MODEL_DISABLED"), "{found:?}");
         assert!(found.contains(&"FALLBACK_UNAUTHORIZED"), "{found:?}");
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn an_unknown_fallback_emits_one_fallback_unauthorized() {
+        let registry = registry();
+        let doc = PROFILE.replacen(
+            "model = \"opencode_gemini_4_hydrogen\"",
+            "model = \"opencode_missing_fallback\"",
+            1,
+        );
+        assert_ne!(doc, PROFILE);
+        let config = resolve_profile(&doc, &registry);
+        let found = codes(&config);
+        assert!(found.contains(&"MODEL_UNKNOWN"), "{found:?}");
+        assert_eq!(
+            found
+                .iter()
+                .filter(|code| **code == "FALLBACK_UNAUTHORIZED")
+                .count(),
+            1,
+            "{found:?}"
+        );
         assert_eq!(config.authorization, "NOT_AUTHORIZED");
     }
 

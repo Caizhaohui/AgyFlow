@@ -27,3 +27,7 @@ reject multiline inline tables and trailing commas inside an inline table.
 `dialect_seconds_free_time.toml` checks TOML 1.0 time syntax: both validators
 must reject the seconds-free `12:34` value at parse time before emitting any
 field or role companion diagnostics.
+
+`dialect_seconds_60_time.toml` covers TOML 1.0 second validation: the
+out-of-range `12:34:60` value must be rejected at parse time by both
+validators without field or role companion diagnostics.

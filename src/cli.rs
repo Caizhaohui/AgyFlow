@@ -810,10 +810,10 @@ fn authorization_profile_blockers(
                 "PROFILE_NOT_AUTHORIZED"
             },
         );
-    } else if explicit.is_none() {
-        // No Profile was resolved, but a structurally invalid record set is
-        // still a global authorization failure and must be folded into the
-        // closed gate vocabulary.
+    } else {
+        // No Profile was resolved (or the restated name did not match), but a
+        // structurally invalid record set is still a global authorization
+        // failure and must be folded into the closed gate vocabulary.
         let context = authorization::Context::load(&config.authorizations, project);
         if context.snapshot.has_structural_failure() {
             add_blocker(&mut blockers, "PROFILE_NOT_AUTHORIZED");

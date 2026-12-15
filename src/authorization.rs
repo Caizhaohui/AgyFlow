@@ -614,7 +614,7 @@ fn decode_text(bytes: &[u8]) -> Option<&str> {
 fn toml_dialect_supported(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut index = 0;
-    let mut braces = 0usize;
+    let mut containers: Vec<u8> = Vec::new();
     while index < bytes.len() {
         match bytes[index] {
             b'#' => {
@@ -712,23 +712,37 @@ fn toml_dialect_supported(text: &str) -> bool {
                             && previous != b'+'
                             && previous != b'-'
                     };
-                    let has_seconds = bytes.get(index + 5) == Some(&b':');
-                    if preceded_by_boundary && !has_seconds {
-                        return false;
+                    if preceded_by_boundary {
+                        if bytes.get(index + 5) == Some(&b':') {
+                            if let (Some(&tens), Some(&ones)) =
+                                (bytes.get(index + 6), bytes.get(index + 7))
+                                && tens.is_ascii_digit()
+                                && ones.is_ascii_digit()
+                                && (tens - b'0') * 10 + (ones - b'0') > 59
+                            {
+                                return false;
+                            }
+                        } else {
+                            return false;
+                        }
                     }
                 }
                 index += 1;
             }
             b'{' => {
-                braces += 1;
+                containers.push(b'{');
                 index += 1;
             }
-            b'}' => {
-                braces = braces.saturating_sub(1);
+            b'[' => {
+                containers.push(b'[');
                 index += 1;
             }
-            b'\n' | b'\r' if braces > 0 => return false,
-            b',' if braces > 0 => {
+            b'}' | b']' => {
+                containers.pop();
+                index += 1;
+            }
+            b'\n' | b'\r' if containers.last() == Some(&b'{') => return false,
+            b',' if containers.last() == Some(&b'{') => {
                 let mut next = index + 1;
                 while next < bytes.len() && matches!(bytes[next], b' ' | b'\t') {
                     next += 1;
@@ -1112,6 +1126,7 @@ fn reason_ok(value: &str) -> bool {
         "credential:",
         "credentials:",
         "authorization:",
+        "authorization=",
     ] {
         if compact.contains(assignment) {
             return false;
@@ -1412,6 +1427,23 @@ mod tests {
     }
 
     #[test]
+    fn dialect_rejects_seconds_sixty_time_before_field_diagnostics() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/authorization_golden/dialect_seconds_60_time.toml");
+        let text = fs::read_to_string(path).expect("seconds-60 time fixture");
+        let (record, violations) = parse_record(&text, text.as_bytes());
+        assert!(record.is_none());
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert_eq!(violations[0].code, AUTHORIZATION_RECORD_INVALID);
+    }
+
+    #[test]
+    fn dialect_allows_multiline_array_inside_inline_table() {
+        assert!(toml_dialect_supported("x = { a = [\n  1,\n  2,\n] }\n"));
+        assert!(!toml_dialect_supported("x = { a = 1\n}\n"));
+    }
+
+    #[test]
     fn multiple_unknown_roles_emit_one_companion() {
         let base = record_text(
             "auth-valid-record",
@@ -1564,6 +1596,13 @@ mod tests {
             (
                 "reason_credential_leading_periods",
                 base.replace("golden fixture reason", "see ...github_pat_SYNTHETICMARKER"),
+            ),
+            (
+                "reason_credential_basic_auth_assignment",
+                base.replace(
+                    "golden fixture reason",
+                    "Authorization = Basic Zm9vOmJhcg==",
+                ),
             ),
             (
                 "reason_credential_assignment",

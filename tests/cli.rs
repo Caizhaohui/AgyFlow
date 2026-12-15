@@ -2876,6 +2876,27 @@ fn config_paths_refuse_symlinked_components_and_accept_a_symlinked_xdg_root()
 }
 
 #[test]
+fn dangling_default_xdg_root_is_not_treated_as_missing() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    fs::remove_dir_all(&f.xdg)?;
+    let missing_target = f.temp.path().join("missing-xdg-target");
+    symlink(&missing_target, &f.xdg)?;
+    let output = f.run(&["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["decision"], "DENY");
+    assert!(
+        value["blockers"].as_array().is_some_and(|blockers| {
+            blockers
+                .iter()
+                .any(|blocker| blocker == "PROFILE_NOT_AUTHORIZED")
+        }),
+        "dangling XDG root must fold the malformed record directory into the gate: {value}"
+    );
+    Ok(())
+}
+
+#[test]
 fn custom_profile_directories_are_absolute_and_symlink_free()
 -> Result<(), Box<dyn std::error::Error>> {
     let f = Fixture::new()?;
@@ -3755,6 +3776,22 @@ fn authorization_directory_configuration_and_path_rules_are_fail_closed()
                 blockers
                     .iter()
                     .any(|blocker| blocker == "PROFILE_NOT_AUTHORIZED")
+            }),
+            "{raw}"
+        );
+        // An unresolved explicit Profile still folds the global record-set
+        // failure into the closed gate vocabulary.
+        let gate = f.run(&["gate", "--json", "--profile", "standard"])?;
+        assert_eq!(gate.status.code(), Some(2), "{raw}");
+        let gate_value: Value = serde_json::from_slice(&gate.stdout)?;
+        assert!(
+            gate_value["blockers"].as_array().is_some_and(|blockers| {
+                blockers
+                    .iter()
+                    .any(|blocker| blocker == "PROFILE_NOT_RESOLVED")
+                    && blockers
+                        .iter()
+                        .any(|blocker| blocker == "PROFILE_NOT_AUTHORIZED")
             }),
             "{raw}"
         );
