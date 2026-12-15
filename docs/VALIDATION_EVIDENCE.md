@@ -295,3 +295,16 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 5. P3：Profile Schema §6 对第 11 步失败给无限定退出码 2、授权记录规范 §11 把明细位置限定为 `config validate`/延后的 `config authorize show`；文档对齐为 `config validate/show/explain` 退出 2、`profiles list` 退出 0，明细同时在 `config validate`/`config show`/`config explain` 的 `violations[]` 与 `profiles list` 行 `violations[]` 出现。
 
 修复后完整 Slurm 作业 `3562843` 验证 revision `619b99c27f39f1f633ce1111a06bb5630d81001e`：Rust 115 单元 + 51 CLI + 3 exit-code，Python 44 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-08e068e5733344deae42e129a1b56463/release/agyflow`，SHA-256 `9639f6e5b7b29c5ed4225939a7d925fb8114361ae6f7760ca4bc76728c09eae8`；`MANIFEST.json` SHA-256 `ee473f8e75cd405b59dc7d2d6b806a18e894e0637db69251bddc6adc1b335ec1`，日志 `target/slurm-3562843.log`。当前待第九轮独立复审。
+
+### 4A-4 实现第九轮独立复审与修复
+
+第九轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `619b99c`/`e3f5b3d`，日志/裁决 `/tmp/opencode/4a4_impl_round9_log.txt`、`/tmp/opencode/4a4_impl_round9_verdict.md`；首次启动遇 exit 137 OOM 后顺序重试成功）判 `AMEND_REQUIRED`（0 P1；1 P2 + 6 P3），确认第八轮前导句点凭据、无秒时间方言、双畸形文件去重、回退禁用伴随码与命令文档修复均生效：
+1. P2：凭据检查识别 `authorization:` 但遗漏 `authorization=`，HTTP Basic 赋值可进入记录/撤销 reason；Rust/Python 赋值列表加入 `authorization=` 并新增 `Authorization = Basic ...` 双语言负例。
+2. P3：TOML 方言仍有顺序诊断差异——无秒/闰秒时间 `12:34:60` Rust 解析后走字段校验并追加未知角色 companion 而 Python 在解析阶段拒绝，且 inline table 内 multiline array 被 Rust 方言扫描误拒而 Python 接受；方言扫描器改用容器栈（仅当最内层为 `{` 时拒绝换行与尾逗号，允许 inline table 内数组值跨行），并对边界处 `HH:MM:SS` 校验秒数 `>59` 在解析前拒绝；新增共享夹具 `dialect_seconds_60_time.toml`（含未知角色）双语言断言仅单条 `INVALID`，并新增 Rust/Python multiline-array-in-inline-table 正例。
+3. P3：Python 结构诊断去重键与 Rust 路径不一致，导致畸形记录+畸形 `revoked.toml`、或非法 UTF-8+畸形 TOML 两个不同路径被误合并；Python `parse_record` 无有效 `id` 路径使用 `[REDACTED_ID]`，文件级错误用空标识、`revoked.toml` 错误用 `revoked`，与 Rust `authorization_record`/`authorization_record.[REDACTED_ID]`/`authorization_record.revoked` 一一对应；新增双语言一致性测试。
+4. P3：单个未知回退 key 同时触发 pinned-key 不匹配与 `check_model` 未知模型，两次 `FALLBACK_UNAUTHORIZED`；resolver 对每个回退候选保留至多一个 `FALLBACK_UNAUTHORIZED`，新增单未知回退测试断言 `MODEL_UNKNOWN` + 唯一伴随码。
+5. P3：悬空默认 `$XDG_CONFIG_HOME` 符号链接被 `canonicalize` NotFound 误判为缺失根，授权记录集按空处理导致无 Profile 时 `gate` 缺少全局 blocker；`Config::load_in` 增加逐分量悬空符号链接检测，悬空别名保留原始路径且 `xdg_missing=false`，NOFOLLOW 遍历失败关闭并把授权目录折叠为 `PROFILE_NOT_AUTHORIZED`；Schema §6.1 明确区分真实缺失与悬空别名，新增 CLI gate 测试。
+6. P3：显式 `--profile` 未解析时提前走 `PROFILE_NOT_RESOLVED`/`PROFILE_OVERRIDE_NOT_ALLOWED` 分支，跳过畸形授权目录的全局折叠 blocker；`authorization_profile_blockers` 在未执行 pipeline 的所有分支仍加载记录集并把结构失败折叠为 `PROFILE_NOT_AUTHORIZED`；新增 CLI 断言。
+7. P3：新增 Python 临时目录测试硬编码 `/tmp/opencode` 绕过 Slurm 隔离临时根选择；改用默认 `tempfile.TemporaryDirectory()` 继承验证器 `TMPDIR`。
+
+修复后完整 Slurm 作业 `3562851` 验证 revision `5d336d21de130d1d9c5406ceb6474900d44dba63`：Rust 118 单元 + 52 CLI + 3 exit-code，Python 45 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-403843eaf10f43abbf23366f7abec21d/release/agyflow`，SHA-256 `1fcc8c0fece8f962f5e4164108b9430a741a8e505d70c929c646a52ceab9dfd5`；`MANIFEST.json` SHA-256 `6a98c6970607a71fbaa2610e20605a05c75abe446db4bd15f17322f68308ff24`，日志 `target/slurm-3562851.log`。当前待第十轮独立复审。
