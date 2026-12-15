@@ -246,10 +246,10 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 `doctor --profile` 已在 4A-3.4 接线，且仅在显式传入 `--profile` 时追加以下键：
 
 ```json
-{"profile_binding":"DIAGNOSTIC_ONLY","effective_fingerprint":"…","authorization":"NOT_AUTHORIZED"}
+{"profile_binding":"DIAGNOSTIC_ONLY","effective_fingerprint":"…","authorization":"AUTHORIZED"}
 ```
 
-现有键与语义不变；`launch` 仍为 `BLOCKED`，`authentication` / `model_availability` / `native_plugin` 仍为 `UNVERIFIED`。
+`profile_binding` 取 `DIAGNOSTIC_ONLY`（Profile 解析成功，给出指纹）或 `UNRESOLVED`（请求了 Profile 但未能解析，此时不输出 `effective_fingerprint`）。显式请求 Profile 时，`authorization = NOT_AUTHORIZED` 使 doctor 退出码为 2——诊断结论不把未授权 Profile 当作健康。现有键与语义不变；`launch` 仍为 `BLOCKED`，`authentication` / `model_availability` / `native_plugin` 仍为 `UNVERIFIED`。
 
 ### 8.9 `gate` / `start` / `resume`
 

@@ -103,22 +103,23 @@ valid(r, t) ⇔
   ∧ t <  r.expires_at + 60s
   ∧ r.id ∉ revocations
 
-route_ok(s, E) ⇔
-    E.roles[s].model        == ROUTING.roles[s].primary
-  ∧ keys(E.roles[s].fallbacks) == keys(ROUTING.roles[s].fallbacks)
-  ∧ (s ∉ MANDATED ∨ E.roles[s].effort == MANDATED[s])
-  ∧ E.roles[s].agent      == MODEL_REGISTRY[E.roles[s].model].cli
+binding_ok(s, E) ⇔
+    keys(E.roles[s].fallbacks) == keys(ROUTING.roles[s].fallbacks)     # M4
+  ∧ (s ∉ MANDATED ∨ E.roles[s].effort == MANDATED[s])                  # M2/E3
+  ∧ E.roles[s].agent == MODEL_REGISTRY[E.roles[s].model].cli           # M5
 
-slot_authorized(s, E) ⇔ route_ok(s, E)
-                     ∨ (∃! r ∈ records: covered(r, s, E) ∧ valid(r, now))
+slot_authorized(s, E) ⇔ binding_ok(s, E)
+                     ∧ ( E.roles[s].model == ROUTING.roles[s].primary
+                         ∨ (∃! r ∈ records: covered(r, s, E) ∧ valid(r, now)) )
 
 E.authorization = AUTHORIZED ⇔ ∀ s ∈ SIX_AUTHORIZED_SLOTS: slot_authorized(s, E)
 ```
 
 要点：
 
-1. **逐槽位**替换，不是整体替换。记录只覆盖它列出的槽位；其余槽位仍必须与 `ROUTING.yaml` 等值。
-2. 记录覆盖一个槽位时，该槽位的 E1–E5 与 M1–M10 **全部仍然执行**（§7）。记录只是把「与 ROUTING 等值」换成「被显式授权」。
+1. **逐槽位**替换，不是整体替换。记录只覆盖它列出的槽位；其余槽位的主模型仍必须与 `ROUTING.yaml` 相等。
+2. 记录只替换**主模型等值**（`model == ROUTING.primary`）。回退 key 序列（M4）、强制 effort（M2/E3）与 Agent/Registry CLI 等式（M5）在有无记录时都执行。因此记录不能借回退链、effort 或 Agent 偏离获得新路由。
+3. 记录覆盖的槽位仍必须通过 E1–E5 与 M1–M10（§7）；主模型必须是 Registry 中 enabled、未被排除、且 `authorization_scope` 覆盖该槽位的 key。
 3. 多个记录同时覆盖同一槽位（同 project/profile/policy/constraints 且都 `valid`）→ `AUTHORIZATION_RECORD_AMBIGUOUS`，整体 `NOT_AUTHORIZED`。不做「先到先得」。
 4. 无记录、记录不匹配、记录过期、记录撤销 → 该槽位退回 `route_ok`；仍不成立则 `NOT_AUTHORIZED`（既有 `PROFILE_NOT_AUTHORIZED`）。
 
@@ -129,7 +130,7 @@ E.authorization = AUTHORIZED ⇔ ∀ s ∈ SIX_AUTHORIZED_SLOTS: slot_authorized
 | M1 Controller 唯一且为 `agy`、无回退 | 否 | 记录覆盖 R0 时 `agent` 仍必须是 `agy`，回退仍必须为空 |
 | M2 Architect 强制 `effort = high` | 否 | 与 `EFFORT_CONSTRAINT_CONFLICT` 一致 |
 | M3 Reviewer/Developer 独立性、回退非 GPT | 否 | 逐槽位重新求值 |
-| M4 Developer 回退链形态 | **部分**：key 序列可与 ROUTING 不同，但长度与合法性仍由 `FALLBACK_*` 约束 | 记录不声明回退，回退仍来自被固定的 Profile 文档 |
+| M4 Developer 回退链形态 | 否 | 回退 key 序列仍必须与 ROUTING 逐项相等；记录只替换主模型等值 |
 | M5 enabled / 未排除 / ID 安全 / scope 覆盖 | 否 | 记录不能把未授权 key 变成已授权 |
 | M6 排除 Provider | 否 | 唯一来源仍是 Registry |
 | M7 Controller 无回退、Scientist 无升级 | 否 | — |
@@ -137,7 +138,7 @@ E.authorization = AUTHORIZED ⇔ ∀ s ∈ SIX_AUTHORIZED_SLOTS: slot_authorized
 | M9 能力下限 | 否 | — |
 | M10 授权命令不接受覆盖 | 否 | 记录不能替代 `--role-*` 禁令 |
 
-一句话：记录只替换 **`ROUTING` 等值**这一层，不替换 Registry 授权层与强制约束层。
+一句话：记录只替换 **主模型的 `ROUTING` 等值**，不替换回退/effort/Agent 等值，也不替换 Registry 授权层与强制约束层。
 
 ## 8. 生命周期与撤销
 
@@ -224,7 +225,7 @@ reason = "复审发现绑定与预期不符"
 
 | 向量 | 输入 | 期望 |
 |---|---|---|
-| `AUTH-GV-1` | 记录覆盖 R3/R4，绑定与 ROUTING 不同但全部在 Registry 授权范围 | `authorization = AUTHORIZED`，`authorization_record.roles = [R3,R4]` |
+| `AUTH-GV-1` | 记录覆盖 R3/R4，主模型与 ROUTING 不同（回退链不变）且全部在 Registry 授权范围 | `authorization = AUTHORIZED`，`authorization_record.roles = [R3,R4]` |
 | `AUTH-GV-2` | 同上记录，但 `expires_at` 已过 | `NOT_AUTHORIZED`，`AUTHORIZATION_RECORD_EXPIRED`，槽位退回 `route_ok` |
 | `AUTH-GV-3` | 记录覆盖 R0 且 Profile 的 R0 `agent = "opencode"` | `NOT_AUTHORIZED`，`CONTROLLER_EXCLUSIVITY_VIOLATION`（记录不放宽 M1） |
 | `AUTH-GV-4` | 记录 `roles` 含 `R9_FINAL_AUDITOR` | 记录无效，`AUTHORIZATION_RECORD_INVALID` + `ROLE_NOT_AUTHORIZED` |
@@ -250,5 +251,6 @@ reason = "复审发现绑定与预期不符"
 1. `[authorizations] dir` 是否应允许项目级路径（当前设计：项目内记录一律不生效）。
 2. 90 天上限是否合适；是否需要「有效期与复审节奏」的强制关联。
 3. 记录覆盖的槽位是否应要求与 Profile 实际偏离的槽位**恰好**相等（当前允许超集）。
+6. v1 是否应允许记录替换回退链（当前**不允许**：M4 要求与 ROUTING 逐项相等）。允许会扩大可利用面，需要单独的安全论证。
 4. 是否需要 `config authorize show --id` 子命令；当前只计划信封回显。
 5. `revoked.toml` 是否应随策略目录迁移，还是保持在用户配置目录。

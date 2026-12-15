@@ -64,8 +64,9 @@ A 部分是 4A-3.4 已落地的授权前置（覆盖禁令、Profile 指纹、�
 | CFG-AUTH-B18 | 删除等价撤销 | 记录文件被删除 | 与 B16 相同判定 | DESIGNED |
 | CFG-AUTH-B19 | 槽位集合封闭 | `roles = ["R9_FINAL_AUDITOR"]` | `AUTHORIZATION_RECORD_INVALID` + `ROLE_NOT_AUTHORIZED` | DESIGNED |
 | CFG-AUTH-B20 | 槽位不得重复 | `roles = ["R3…","R3…"]` | `AUTHORIZATION_RECORD_INVALID` | DESIGNED |
-| CFG-AUTH-B21 | 覆盖槽位可偏离 ROUTING | 记录覆盖 R3/R4，Profile 使用另一条 Registry 已授权路由 | `AUTHORIZED`，信封回显 `authorization_record` | DESIGNED |
-| CFG-AUTH-B22 | 未覆盖槽位仍须等值 | 记录只覆盖 R3/R4 | R0/R2/R7/R8 仍须与 ROUTING 相等 | DESIGNED |
+| CFG-AUTH-B21 | 覆盖槽位的主模型可偏离 ROUTING | 记录覆盖 R3/R4，Profile 主模型使用另一条 Registry 已授权路由（回退链不变） | `AUTHORIZED`，信封回显 `authorization_record` | DESIGNED |
+| CFG-AUTH-B22 | 未覆盖槽位主模型仍须等值 | 记录只覆盖 R3/R4 | R0/R2/R7/R8 的主模型仍须与 ROUTING 相等 | DESIGNED |
+| CFG-AUTH-B37 | 记录不放宽回退链等值 | 记录覆盖 R3，Profile 回退 key 序列与 ROUTING 不同 | `FALLBACK_UNAUTHORIZED` / `PROFILE_NOT_AUTHORIZED`（M4 不可放宽） | DESIGNED |
 | CFG-AUTH-B23 | 多记录覆盖同槽位 | 两条生效记录覆盖 R3 | `AUTHORIZATION_RECORD_AMBIGUOUS`，整体 `NOT_AUTHORIZED` | DESIGNED |
 | CFG-AUTH-B24 | 记录不放宽 M1 | 记录覆盖 R0，Profile R0 `agent = "opencode"` | `CONTROLLER_EXCLUSIVITY_VIOLATION` | DESIGNED |
 | CFG-AUTH-B25 | 记录不放宽 M2 | 记录覆盖 R2，Profile R2 `effort = "low"` | `EFFORT_CONSTRAINT_CONFLICT` | DESIGNED |

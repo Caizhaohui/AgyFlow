@@ -17,11 +17,11 @@ RUNTIME_INTEGRATION_BLOCKED
 | 4A-3.1 | Profile 文档解析、规范化指纹、`config validate` 结构阶段 | CLOSED（2 轮复审） | `608ec6b` | `3551919` |
 | 4A-3.2 | resolver：合并、provenance、E1–E5、§7.2 谓词 | CLOSED（5 轮复审，0 P2） | `b8b0387` | `3552725` |
 | 4A-3.3 | 命令层：`validate`/`show`/`explain`、四个 `list` | CLOSED（3 轮复审，0 P1/P2） | `5984036` + docs `c9c832a` | `3553349` |
-| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **CLOSED（待独立复审确认）** | `7563295` | `3557895` |
+| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **IMPLEMENTED_VERIFIED / REVIEW_BLOCKED** | `2e2fe6e` | `3558170` |
 | 4A-4 | 授权记录格式、绑定矩阵、实施计划 | **DESIGNED / PENDING_APPROVAL** | 文档 | — |
 | 4B | Runtime 消费（契约 v2、dispatch 复核） | BLOCKED | — | — |
 
-4A-3.4 验证证据：89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python = 168 项全部通过；已验证二进制 `5155ea83…d02f`，manifest `173364be…0121`。
+4A-3.4 验证证据：89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python = 168 项全部通过；已验证二进制 `17eaaea7…30eb`，manifest `b72dd233…15dd`。独立复审因工作区子代理额度耗尽未能执行（2026-12-15），只能记为 `REVIEW_BLOCKED`；内部审计已修复 3 项并各自通过 Slurm。
 
 ## 2. 4A-3.4 交付内容
 
@@ -47,8 +47,8 @@ RUNTIME_INTEGRATION_BLOCKED
 
 设计要点：
 
-- 记录只替换「与 `ROUTING.yaml` 等值」这一层，**不替换** Registry 授权层与强制约束层。
-- 逐槽位判定：未覆盖的槽位仍必须与 `ROUTING` 等值。
+- 记录只替换「主模型与 `ROUTING.yaml` 等值」这一层，**不替换**回退链（M4）、强制 effort（M2）与 Agent/Registry 等式（M5），也不替换 Registry 授权层。
+- 逐槽位判定：未覆盖的槽位主模型仍必须与 `ROUTING` 等值。
 - 记录绑定 Profile / 策略 / 约束集指纹、`project_id`、可选 `worktree_id`、有效期（≤90 天）与撤销列表。
 - 记录不改变 `effective_fingerprint`，不产生 Runtime 绑定；`gate` 仍为 `DENY`。
 - 记录无签名：对用户配置目录的写权限等价于授权能力，这是已声明的信任边界。
@@ -102,7 +102,7 @@ RUNTIME_INTEGRATION_BLOCKED
 
 ## 8. 建议的下一步
 
-1. 独立复审 4A-3.4 增量（覆盖、选择、指纹、门禁）与 4A-4 规范；修至 `ACCEPT*`。
+1. 重跑独立复审 4A-3.4 增量（覆盖、选择、指纹、门禁）与 4A-4 规范；修至 `ACCEPT*`。**当前因额度阻断，不得视为已复审。**
 2. 批准 §4 的五个决策（尤其方案 B 与六个追加码）。
 3. 实现授权记录（规范 §13 步骤 1–5），仍保持 `gate = DENY`。
 4. 在获得 `allow_oma_patch` 后推进 4B：契约 v2、dispatch 复核、conformance 逐角色 `MATCH`/`DRIFT`。
