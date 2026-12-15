@@ -1,6 +1,6 @@
 # CLI 覆盖验证报告（Batch 4A-3.4）
 
-本报告记录 [CLI 覆盖契约](AGYFLOW_CLI_OVERRIDE_CONTRACT.md) 中 CFG-CLI-01…10 的接线实现与验证证据。词表、信封键与退出码均沿用 [Profile Schema §8](AGYFLOW_PROFILE_SCHEMA_SPEC.md#8-错误码)，本增量不新增错误码。状态：`IMPLEMENTED_VERIFIED / RE_REVIEW_PENDING`（4A-3.4 三轮独立复审均为 `AMEND_REQUIRED`：首轮 4 P2 + 3 P3、第二轮 4 P2 + 4 P3、第三轮 3 P2 + 3 P3；三轮发现均已修复并通过完整 Slurm `7633e3e`/`3558666`；第四、第五、第六、第七轮独立复审均为 `AMEND_REQUIRED`（0 个 P1；第四轮 2 P2 + 1 P3、第五轮 2 P2 + 2 P3、第六轮 3 P2 + 1 P3、第七轮 2 P2 + 1 P3，均只涉及 4A-4 规范/矩阵与文档台账），各轮修复已完成，待第八轮独立复审；重审通过前不得记为 `ACCEPT*`）。
+本报告记录 [CLI 覆盖契约](AGYFLOW_CLI_OVERRIDE_CONTRACT.md) 中 CFG-CLI-01…10 的接线实现与验证证据。词表、信封键与退出码均沿用 [Profile Schema §8](AGYFLOW_PROFILE_SCHEMA_SPEC.md#8-错误码)，本增量不新增错误码。状态：`IMPLEMENTED_VERIFIED / RE_REVIEW_PENDING`（4A-3.4 三轮独立复审均为 `AMEND_REQUIRED`：首轮 4 P2 + 3 P3、第二轮 4 P2 + 4 P3、第三轮 3 P2 + 3 P3；三轮发现均已修复并通过完整 Slurm `7633e3e`/`3558666`；第四至第八轮独立复审均为 `AMEND_REQUIRED`（0 个 P1；第四轮 2 P2 + 1 P3、第五轮 2 P2 + 2 P3、第六轮 3 P2 + 1 P3、第七轮 2 P2 + 1 P3、第八轮 2 P2，均只涉及 4A-4 规范/矩阵与文档台账），各轮修复已完成，待第九轮独立复审；重审通过前不得记为 `ACCEPT*`）。
 
 ## 1. 结论
 

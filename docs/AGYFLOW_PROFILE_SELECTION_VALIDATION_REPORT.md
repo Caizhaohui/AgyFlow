@@ -1,6 +1,6 @@
 # Profile 选择验证报告（Batch 4A-3.4）
 
-本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED / RE_REVIEW_PENDING`（首轮、第二轮与第三轮复审的 P2/P3 已修复并通过完整 Slurm `7633e3e`/`3558666`；第四、第五、第六、第七轮复审 `AMEND_REQUIRED` 仅涉及 4A-4 文档与本报告状态，已完成各轮修订，待第八轮独立复审，证据见 [验证记录](VALIDATION_EVIDENCE.md)）。
+本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED / RE_REVIEW_PENDING`（首轮、第二轮与第三轮复审的 P2/P3 已修复并通过完整 Slurm `7633e3e`/`3558666`；第四至第八轮复审 `AMEND_REQUIRED` 仅涉及 4A-4 文档与本报告状态，已完成各轮修订，待第九轮独立复审，证据见 [验证记录](VALIDATION_EVIDENCE.md)）。
 
 ## 1. 结论
 
