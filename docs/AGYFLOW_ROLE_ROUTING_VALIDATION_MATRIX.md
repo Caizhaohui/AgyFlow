@@ -356,3 +356,5 @@
 | 4A-2 增量 2 复审修复（`b4a4c67`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1） | 排除条目仅拒绝纯空白，`"*"`/前导空格/双空格/`"a/*/"` 仍可「解析成功但永不命中」（P2 残留）；`matches_constraints` 缺 reviewer 身份等式（P3）；两处 CLI 排除负例靠重复键在解析阶段失败。均由 `1d73ef0` 处理（job `3551627`），待末轮复审 |
 | 4A-2 末轮（`1d73ef0`） | `ACCEPT`（0 个 P1/P2；4 个 P3） | 排除归一化、reviewer 身份等式、CLI 负例证据力均闭合；P3 为措辞与文法对齐，由 `d882056` 处理（job `3551652`） |
 | 4A-2 收尾（`d882056`） | `ACCEPT`（0 个 P1/P2；1 个措辞 P3） | 文法对齐与上限、注释、断言防呆闭合；措辞由 `c97b047` 修正（job `3551672`） |
+
+| 4A-4 实现首轮（Codex CLI，`7983010`/`0820eec`/Slurm `3561921`） | `AMEND_REQUIRED`（0 P1；5 P2 + 3 P3） | P2：R8 pinned Reviewer Agent、最终绑定主模型/回退重复、默认 XDG 根单命令解析两次、坏自定义授权目录顶层错误绕过 gate 折叠、reason 凭据/行分隔符及 Python 校验缺失；P3：no-scope 策略测试位置/断言、GV6 未比对实际信封摘要、`Project.worktree_id` 改变无 Profile 输出。修复 `01a314f`/`58ac743` 已由 Slurm `3561980` 验证（105 单元 / 50 CLI / 3 exit-code / 37 Python，binary `0c88fb27…ad68`，manifest `e3f7829b…3cca`），待第二轮独立复审 |

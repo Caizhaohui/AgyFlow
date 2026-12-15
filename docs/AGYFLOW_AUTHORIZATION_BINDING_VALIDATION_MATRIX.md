@@ -53,7 +53,7 @@ A 部分是 4A-3.4 已落地的授权前置及首轮（Codex A1）与第二轮�
 
 ## B. 授权记录绑定（4A-4，已实现；Runtime v2 部分仍 BLOCKED）
 
-AgyFlow 侧实现与验证证据：`src/authorization.rs`、`src/effective.rs`、`src/config.rs`、`src/project.rs`、`src/policy.rs`、`src/cli.rs`、`tests/cli.rs`、`tests/fixtures/authorization_golden/` 与 `tests/test_authorization_golden.py`；完整 Slurm 验证记录见 [验证证据](VALIDATION_EVIDENCE.md)：revision `798301091b823340ea1fb2386d8c2798903feba8` / 作业 `3561921`，104 单元 + 50 CLI + 3 exit-code + 36 Python，发布 binary `3612acab…f968`、manifest `859db744…a984`，格式/Clippy/release/隔离 smoke 全部 PASS。
+AgyFlow 侧实现与验证证据：`src/authorization.rs`、`src/effective.rs`、`src/config.rs`、`src/project.rs`、`src/policy.rs`、`src/cli.rs`、`tests/cli.rs`、`tests/fixtures/authorization_golden/` 与 `tests/test_authorization_golden.py`；完整 Slurm 验证记录见 [验证证据](VALIDATION_EVIDENCE.md)：初次实现 revision `7983010` / 作业 `3561921`（104 单元 + 50 CLI + 3 exit-code + 36 Python，binary `3612acab…f968`，manifest `859db744…a984`）；首轮独立复审 5 P2 + 3 P3 修复后的最终 revision `58ac743` / 作业 `3561980`（105 单元 + 50 CLI + 3 exit-code + 37 Python，binary `0c88fb27…ad68`，manifest `e3f7829b…3cca`），格式/Clippy/release/隔离 smoke 全部 PASS。
 
 | ID | 规则 | 输入 | 期望 | 状态 |
 |---|---|---|---|---|
@@ -154,3 +154,5 @@ AgyFlow 侧实现与验证证据：`src/authorization.rs`、`src/effective.rs`�
 | 第二十一轮（Codex CLI，`fe2bdfc`/`7633e3e`/Slurm `3558666`） | 4A-3.4 代码 + 4A-4 规范/矩阵 + 台账 | `AMEND_REQUIRED` | 0 P1；0 P2 + 1 P3：第 20 轮 P3 部分闭合——两处指正已落地，role-routing `80d4cd3` 修复行、`DEVELOPMENT_STATE` 当前独立审查行及本矩阵第十九轮裁决行均记已完成相应复审，但 role-routing 第十九轮裁决行仍以 `待第二十轮复审` 结尾、第二十轮修复摘要仍称第十九轮修订待第二十轮复审与批准，roadmap 第二十轮计数缺前轮发现闭合状态；要求改记第二十轮复审完成、仅第二十一轮修订待第二十二轮复审，并在 roadmap 补闭合状态或链接；无 4A-3.4 代码阻塞缺陷或 4A-4 技术设计阻塞 | 修订完成 | 已由第二十二轮复审（ACCEPT） |
 | 第二十一轮修复轮（文档-only，提交 `6c61003`，已由第二十二轮复审） | 上述 1 P3：role-routing 第十九轮裁决行改记已由第二十轮复审，第二十轮修复摘要改记第十九轮修订已由第二十轮复审，roadmap 补第二十轮闭合状态与绑定矩阵链接；统一九份台账记录第二十一轮裁决、修复与待第二十二轮复审，补齐 `fe2bdfc`；代码 `7633e3e`/Slurm `3558666` 不变 | 修订完成 | 已由第二十二轮复审（ACCEPT） |
 | 第二十二轮（Codex CLI，`6c61003`/`7633e3e`/Slurm `3558666`） | 4A-3.4 代码 + 4A-4 规范/矩阵 + 台账 | `ACCEPT` | 0 P1；0 P2；0 开放 P3：第二十一轮 P3 闭合，所有此前闭合技术项保持闭合；4A-3.4 实现与 4A-4 设计通过独立复审。生产激活仍禁止 | 无需修订 | **ACCEPT**：批准 4A-4 方案 B、§11 七个追加诊断码与 §13 步骤 1–5 实现 |
+| 4A-4 实现首轮（Codex CLI，`7983010`/`0820eec`/Slurm `3561921`） | AgyFlow 侧步骤 1–5 实现 + Schema/矩阵/黄金向量 | `AMEND_REQUIRED` | 0 P1；5 P2（R8 pinned Reviewer Agent 未校验；最终绑定主模型可重复自身回退；默认 XDG 根单命令解析两次可混用根；坏 `[authorizations] dir` 顶层退出绕过 gate 折叠；reason 空白凭据赋值/Unicode 行分隔符与 Python 无凭据检查）+ 3 P3（no-scope 策略测试位置/断言；GV6 未比对实际信封摘要；`Project.worktree_id` 改变无 Profile 命令输出） | 修复为 `01a314f`/`58ac743`，已由 `3561980` 验证并待第二轮复审 |
+| 4A-4 实现首轮修复轮（`58ac743`/Slurm `3561980`） | 上述 5 P2 + 3 P3 | 修订完成 | 最终 resolver 强制 pinned Reviewer `codex` 与主/回退唯一性；单命令 pinned canonical XDG 根（Profiles/authorizations 共用）；坏目录为记录集诊断并折叠 `PROFILE_NOT_AUTHORIZED`；Rust/Python reason 控制/Unicode 行分隔/凭据赋值检查一致；强化策略/GV6 测试；`worktree_id` 不再序列化改变既有信封；105/50/3/37 + fmt/Clippy/release/smoke 全 PASS | 待第二轮独立复审 |

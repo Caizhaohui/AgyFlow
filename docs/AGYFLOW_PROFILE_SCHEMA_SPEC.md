@@ -1,6 +1,6 @@
 # AgyFlow Profile Schema 规格
 
-状态：`IMPLEMENTED_4A_3_4_4A_4`（v1 授权记录、信封与七个追加诊断码已实现并验证；Runtime 绑定与 Runtime v2 事务内复核仍未实现，生产授权记录未创建、授权入口未变更）。
+状态：`IMPLEMENTED_4A_3_4_4A_4`（v1 授权记录、信封与七个追加诊断码已实现并由 Slurm `3561980`/`58ac743` 验证；首轮独立复审 5 P2 + 3 P3 已修复，待第二轮复审；Runtime 绑定与 Runtime v2 事务内复核仍未实现，生产授权记录未创建、授权入口未变更）。
 
 本规格定义全局配置扩展、Profile 文档、项目 Profile 选择、授权记录与撤销列表的机器可读 Schema。约束集与 Agent 注册表为内置只读数据，不属于用户可写 Schema，但在此列出结构以便审计。
 
