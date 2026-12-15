@@ -842,6 +842,7 @@ fn pipeline(
     // explicit `--profile` supersedes it, so its bytes are not claimed.
     if explicit.is_none()
         && let Ok(selection) = selection
+        && selection.source == selection::Origin::Project
         && let Some(project) = &selection.project
     {
         report.sources.push(profile::Source {
@@ -971,6 +972,13 @@ fn diagnostic_overrides(
         });
     }
     report.policy = Some(policy_summary(policy));
+    // Without an override the command is the unchanged read-only diagnostic and
+    // keeps reporting `dry_run = true`. With one, the envelope reports the
+    // declared latch instead, because that latch is what makes the output
+    // non-consumable as a stable configuration.
+    if !models.is_empty() || !efforts.is_empty() {
+        report.dry_run = dry_run;
+    }
     match Overrides::parse(models, efforts) {
         Ok(overrides) if overrides.is_empty() || dry_run => Ok(overrides),
         Ok(_) => {

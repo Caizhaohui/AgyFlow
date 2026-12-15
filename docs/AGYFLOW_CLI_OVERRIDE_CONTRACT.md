@@ -48,7 +48,7 @@
 
 ### 3.2 诊断命令
 
-- 已接线：`--profile`。`--role-model`、`--role-effort`、`--dry-run` 仍为 **DESIGNED**（CFG-CLI-01…10），当前由 clap 拒绝；本节余下条目描述接线后的契约。
+- 已接线（4A-3.4）：`--profile`、`--role-model`、`--role-effort`、`--dry-run`。本节余下条目描述其契约。
 - 输出必须包含 `binding = "NOT_BOUND"` 与 `authorization` 状态，避免被误读为可派发。
 - 使用覆盖时必须显式传入 `--dry-run`，否则 `DRY_RUN_REQUIRED_FOR_OVERRIDE`。理由：覆盖结果不允许被脚本当作稳定配置消费。
 - 诊断命令永不接触 Runtime 数据库、租约、任务或会话。
@@ -188,7 +188,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 ]}
 ```
 
-任一 Profile 解析失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2 的真实结果，不是占位值。全局配置 `schema = 2` 的选择语义尚未接线，`selected` 与 `allowed_for_project` 恒为 `false`（失败关闭）；因为列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接（2）。
+任一 Profile 解析失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2 的真实结果，不是占位值。4A-3.4 起 `selected` 来自项目选择或全局默认的解析结果，`allowed_for_project` 来自 `[profiles]` 允许列表；两者都是结构视图，不产生绑定，因此列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接（2）。
 
 ### 8.2 `roles list`
 
@@ -212,11 +212,11 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 执行完整流水线，输出 `validation`、`authorization`、`violations`、信封 `fingerprint`。退出码 0/2。
 
-4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`，`dry_run` 恒为 `true`。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`；`stage = "RESOLVE"` 阶段失败（Registry/约束集/`PolicyRef`/resolver 求值）时为 `["AUTHORIZE","BIND"]`。四个 `list` 不选择 Profile：`stage = "STRUCTURE"`、`pending = []`，顶层 `authorization` 保持 `NOT_AUTHORIZED`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
+4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`。`dry_run` 在未请求覆盖时恒为 `true`（与 4A-3.3 输出逐字节一致）；请求了 `--role-model`/`--role-effort` 时等于是否声明了 `--dry-run`，因此只在该次运行中表达闩锁状态。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`；`stage = "RESOLVE"` 阶段失败（Registry/约束集/`PolicyRef`/resolver 求值）时为 `["AUTHORIZE","BIND"]`。四个 `list` 不选择 Profile：`stage = "STRUCTURE"`、`pending = []`，顶层 `authorization` 保持 `NOT_AUTHORIZED`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
 
 文档层失败时只输出 `schema`、`version`、`command`、`state`、`stage = "STRUCTURE"`、`dry_run`、`sources`、`validation`、`authorization`、`binding`、`pending`、`violations`、`policy`；`profile`（未解析时省略该键，不写 `null`）、`constraints`、`effective`、`fingerprint`、`fingerprint_input`、`provenance`、`explain`、`next` 均缺失。调用方不得把缺键解释为通过。
 
-`--role-model`/`--role-effort`/`--dry-run` 覆盖与 `origin = "CLI_OVERRIDE"` 仍为 `DESIGNED`（CFG-CLI-01…10），随授权记录增量接线；当前传入这些选项会被 clap 拒绝。
+`--role-model`/`--role-effort`/`--dry-run` 覆盖与 `origin = "CLI_OVERRIDE"` 已在 4A-3.4 接线（CFG-CLI-01…10）。覆盖类失败一律停在 `stage = "STRUCTURE"`，且不产生 `effective`、`fingerprint` 或 `provenance`。
 
 ### 8.7 `config explain`
 
@@ -235,7 +235,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 
 ### 8.8 `doctor`
 
-`doctor --profile` 与覆盖尚未接线（随诊断增量）；现有 `doctor` 键与语义不变。计划输出新增：
+`doctor --profile` 已在 4A-3.4 接线，且仅在显式传入 `--profile` 时追加以下键：
 
 ```json
 {"profile_binding":"DIAGNOSTIC_ONLY","effective_fingerprint":"…","authorization":"NOT_AUTHORIZED"}
