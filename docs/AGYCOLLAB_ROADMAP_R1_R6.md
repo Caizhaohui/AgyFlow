@@ -14,7 +14,7 @@
 | R5 | 授权后的隔离长稳与跨项目测试 | 未开始 |
 | R6 | 二进制、依赖、插件资源、升级、回退、迁移与运行手册 | 未开始 |
 | **R2-C / 4A** | **可配置角色路由：架构、Schema、CLI、兼容性、验证矩阵冻结** | **4A-1 设计 PASS（`c11ef7a`）；4A-2 已关闭（`c97b047`）；4A-3 进行中** |
-| **R2-C / 4B** | **Runtime 契约 v2：Effective Configuration 消费与只读纵切片** | **阻塞：需 `allow_oma_patch` 或维护方分支** |
+| **R2-C / 4B** | **Runtime 契约 v2：Effective Configuration 消费与只读纵切片** | **隔离候选进行中：已获 `allow_oma_patch`/`allow_oma_isolated_branch`/`allow_oma_readonly_audit`，生产修改仍禁止** |
 | **R2-C / 4C** | **原子 ownership/session 与 `start`/`resume` 放开** | **阻塞：需 4B 完成与独立复审** |
 
 ## 2. R2-C 子阶段
@@ -23,8 +23,8 @@
 |---|---|---|---|
 | 4A-1 | 五份设计文档与约束矩阵冻结 | 无 | **已 PASS，绑定 `c11ef7a`**（五轮只读复审）；设计提交零代码/零配置改动，代码基线 `f4189a6` 由 job `3550483` 验证 |
 | 4A-2 | 约束集外置、Registry 解析器、约束指纹 | 4A-1 PASS | **已关闭（`c97b047`，Slurm `3551672`）**：约束集嵌入（`9ee2655`）、Registry 解析与授权匹配外置（`58c7a69`）、Agent pinning/排除归一化/身份等式/文法对齐（`b4a4c67`…`c97b047`）；三轮复审均 `ACCEPT*`。M3 模型家族、M10 指纹绑定随 4A-3.2/4A-4 落地；M8 的执行参数范围与回退上限已由 4A-3.1 从内嵌约束集读取并强制；现有 CLI 输出不变 |
-| 4A-3 | Profile 解析、合并、provenance、`config validate/explain`、四个 `list` | 4A-2 | 进行中：3.1 已关闭（Profile 文档解析、规范化指纹与 `config validate` 结构阶段；两轮独立复审，收尾 `608ec6b`/Slurm `3551919`）；3.2 resolver 已关闭（五轮独立复审，最终 `ACCEPT_WITH_LIMITATIONS`，0 个 P2；`b8b0387`/`3552725`）；3.3 命令层已接线（完整流水线、`show`/`explain`、四个 `list`；三轮独立复审均 `ACCEPT_WITH_LIMITATIONS`、0 个 P1/P2，3 个 P2 已关闭（余下 3 项 P3（`agents.<cli>` 分支无测试、`binding_source` 无 provenance、`RESOLVE`/越界下标与 list 形状缺断言）随覆盖选项增量）；最终 `5984036`/Slurm `3553349`：82 单元 / 30 CLI / 3 退出码 / 34 Python）；4A-3.4 覆盖与选择层已接线（`--role-model`/`--role-effort`/`--dry-run`、全局 `schema = 2` `[profiles]`、项目 `.agyflow/profile.toml` 指纹固定、`doctor --profile`，并关闭 3 个遗留 P3；`2e2fe6e`/Slurm `3558170`：89 单元 / 42 CLI / 3 退出码 / 34 Python），独立复审被工作区额度阻断，待重跑；负例矩阵全覆盖；不接触 Runtime |
-| 4A-4 | Profile 授权记录格式与迁移工具 | 4A-3 | **设计已提交，待批准**：独立 `authorizations/*.toml`，绑定 Profile/策略/约束集指纹、`project_id`、可选 `worktree_id`、有效期与撤销列表；逐槽位替换主模型等值，不放宽 M1–M10 与 Registry 授权；六个追加错误码待批准。未创建记录、未改授权入口 |
+| 4A-3 | Profile 解析、合并、provenance、`config validate/explain`、四个 `list` | 4A-2 | 进行中：3.1 已关闭（Profile 文档解析、规范化指纹与 `config validate` 结构阶段；两轮独立复审，收尾 `608ec6b`/Slurm `3551919`）；3.2 resolver 已关闭（五轮独立复审，最终 `ACCEPT_WITH_LIMITATIONS`，0 个 P2；`b8b0387`/`3552725`）；3.3 命令层已接线（完整流水线、`show`/`explain`、四个 `list`；三轮独立复审均 `ACCEPT_WITH_LIMITATIONS`、0 个 P1/P2，3 个 P2 已关闭（余下 3 项 P3（`agents.<cli>` 分支无测试、`binding_source` 无 provenance、`RESOLVE`/越界下标与 list 形状缺断言）随覆盖选项增量）；最终 `5984036`/Slurm `3553349`：82 单元 / 30 CLI / 3 退出码 / 34 Python）；4A-3.4 覆盖与选择层已接线（`--role-model`/`--role-effort`/`--dry-run`、全局 `schema = 2` `[profiles]`、项目 `.agyflow/profile.toml` 指纹固定、`doctor --profile`，并关闭 3 个遗留 P3）；首轮独立 Codex 复审（`2e2fe6e`/Slurm `3558170`：89/42/3/34）判 `AMEND_REQUIRED`（4 P2 + 3 P3），修复轮（`checked_profile` 复用、路径分量 `NOFOLLOW`、基线 provenance 与覆盖归因、闩锁/脱敏、全局配置错误覆盖）快速 Slurm 为 91 单元 / 46 CLI / 3 退出码，完整验证与独立重审待执行；不接触 Runtime |
+| 4A-4 | Profile 授权记录格式与迁移工具 | 4A-3 | **设计已修订，待批准**：独立 `authorizations/*.toml`，绑定 Profile/策略/约束集指纹、`project_id`、可选 `worktree_id`、有效期与撤销列表；`AUTHORIZED` 以 `validation = PASS` 与合法记录集（无重复、无重叠/多记录歧义）为全局前置条件，至多一条生效记录贡献并进入信封；逐槽位仅替换主模型等值，不放宽 M1–M10 与 Registry 授权；七个追加诊断码待批准，不进入 Runtime v1 词表。未创建记录、未改授权入口 |
 | 4B | Runtime 契约 v2 与配置消费 | 4A-4 + OMA 授权 | 真实只读 `conformance_report` 回显有效配置指纹；`gate` 仍因租约/会话 `DENY` |
 | 4C | ownership/session 原子化 | 4B 通过 | 端到端隔离测试 + 独立复审；才允许 `ALLOW` |
 
@@ -41,7 +41,7 @@
 | `config validate/show/explain`、四类 `list` | 已实现（完整流水线） | 4A-3 完成 | — |
 | `--profile` / `--role-model` / `--role-effort` | 已实现（诊断命令；授权命令拒绝覆盖） | 4A-3 完成 | CLI 契约 |
 | 有效配置指纹与 provenance | 已实现 | 4A-2/4A-3 完成 | — |
-| Profile 授权记录 | 设计完成，未实现 | 4A-4 | 批准（含六个追加错误码） |
+| Profile 授权记录 | 设计完成，未实现 | 4A-4 | 批准（含七个追加错误码与全局前置条件谓词） |
 | Runtime 配置消费 | 未实现 | 4B | OMA 授权 |
 | 只读 `project_status` / `conformance_report` | 未实现 | 4B | OMA 授权 |
 | 原子 ownership/session | 未实现 | 4C | 4B |

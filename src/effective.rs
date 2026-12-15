@@ -195,6 +195,7 @@ pub(crate) fn resolve(
         policy,
         EffectiveOrigin::File,
         &BTreeSet::new(),
+        &BTreeMap::new(),
     )
 }
 
@@ -208,6 +209,7 @@ pub(crate) fn resolve_with(
     policy: PolicyRef<'_>,
     origin: EffectiveOrigin,
     overridden: &BTreeSet<String>,
+    original_declared: &BTreeMap<String, bool>,
 ) -> Result<EffectiveConfig, SerialisationError> {
     let baseline = crate::policy::baseline().unwrap_or_default();
     let mut violations = Vec::new();
@@ -255,7 +257,7 @@ pub(crate) fn resolve_with(
             "required_capabilities",
             "fallbacks",
         ] {
-            let declared = match field {
+            let base_declared = match field {
                 "timeout_s" => binding
                     .params
                     .timeout_s
@@ -282,28 +284,30 @@ pub(crate) fn resolve_with(
                 _ => true,
             };
             let path = format!("roles.{slot}.{field}");
+            // Overrides mutate the Profile before resolution; the shadow chain
+            // must describe what the original file declared, not the mutated
+            // value. Paths absent from the applied map are unmodified.
+            let declared = original_declared
+                .get(&path)
+                .copied()
+                .unwrap_or(base_declared);
             provenance.insert(
                 path.clone(),
                 source_with(declared, overridden.contains(&path)),
             );
         }
-        // `binding_source` is resolver-owned, but an override still has to be
-        // explainable instead of inheriting the file winner.
-        provenance.insert(
-            format!("roles.{slot}.binding_source"),
-            Provenance {
-                winner: if role_overridden {
-                    CLI_WINNER
-                } else {
-                    PROFILE_WINNER
+        // The baseline leaves `binding_source` as a resolver-owned field with
+        // no provenance entry (explain falls back to BUILTIN). Only an
+        // overridden role needs the explicit CLI attribution.
+        if role_overridden {
+            provenance.insert(
+                format!("roles.{slot}.binding_source"),
+                Provenance {
+                    winner: CLI_WINNER,
+                    shadowed: vec![PROFILE_WINNER],
                 },
-                shadowed: if role_overridden {
-                    vec![PROFILE_WINNER]
-                } else {
-                    Vec::new()
-                },
-            },
-        );
+            );
+        }
         roles.insert(slot.to_string(), role);
     }
 

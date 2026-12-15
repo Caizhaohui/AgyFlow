@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     config::{Config, ProjectSelection},
-    profile::{self, Violation},
+    profile::{self, Profile, Violation},
     project::Project,
 };
 
@@ -56,6 +56,10 @@ pub(crate) struct Selection {
     pub(crate) source: Origin,
     /// The project selection file that was actually read, if any.
     pub(crate) project: Option<ProjectSource>,
+    /// The exact Profile loaded and fingerprint-checked while validating the
+    /// project selection. The pipeline reuses it instead of reopening the
+    /// file, so the pinned bytes and the resolved bytes cannot diverge.
+    pub(crate) checked_profile: Option<(Profile, String)>,
 }
 
 impl Selection {
@@ -64,6 +68,7 @@ impl Selection {
             name: None,
             source: Origin::None,
             project: None,
+            checked_profile: None,
         }
     }
 }
@@ -81,11 +86,13 @@ pub(crate) fn resolve(
             if !initialized {
                 return Err(vec![violation("PROJECT_NOT_INITIALIZED", "project")]);
             }
-            let name = document.validate(config)?;
+            let (profile, path) = document.validate(config)?;
+            let name = profile.name.clone();
             Ok(Selection {
                 name: Some(name),
                 source: Origin::Project,
                 project: Some(source),
+                checked_profile: Some((profile, path)),
             })
         }
         None => Ok(match &config.profiles.default {
@@ -93,6 +100,7 @@ pub(crate) fn resolve(
                 name: Some(name.clone()),
                 source: Origin::GlobalDefault,
                 project: None,
+                checked_profile: None,
             },
             None => Selection::none(),
         }),
@@ -114,7 +122,7 @@ struct Document {
 }
 
 impl Document {
-    fn validate(self, config: &Config) -> Result<String, Vec<Violation>> {
+    fn validate(self, config: &Config) -> Result<(Profile, String), Vec<Violation>> {
         if !config.profiles.require_project_fingerprint {
             // v1 only permits `true`; Config refuses `false`, so this guard
             // exists so the setting is never silently ignored.
@@ -135,7 +143,7 @@ impl Document {
             }
             ProjectSelection::Allowlist => {}
         }
-        let (parsed, _) = match profile::load_at(&config.profiles.dir, &self.profile) {
+        let (parsed, path) = match profile::load_in(&config.profiles, &self.profile) {
             Ok(loaded) => loaded,
             Err(profile::LoadError::Invalid(violations)) => return Err(violations),
             Err(profile::LoadError::Unknown) => {
@@ -148,7 +156,7 @@ impl Document {
         if profile::fingerprint(&parsed) != self.fingerprint {
             return Err(vec![violation("PROFILE_FINGERPRINT_MISMATCH", "profile")]);
         }
-        Ok(parsed.name)
+        Ok((parsed, path))
     }
 }
 

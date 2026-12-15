@@ -1,6 +1,6 @@
 # AgyFlow CLI 覆盖契约
 
-状态：`DESIGN_FROZEN_4A`（候选接口冻结，未实现）。
+状态：`DESIGN_FROZEN_4A / WIRED_4A_3_4`（接口冻结；诊断覆盖、全局 `schema = 2`、项目选择、`doctor --profile` 已接线，授权记录与 Runtime 绑定仍未实现）。
 
 本文件冻结可配置角色路由的 CLI 表面：命令分类、覆盖语法、优先级、退出码、JSON 形状与审计要求。目标是**增量兼容**现有 CLI；现有 `doctor` / `status` / `policy` / `gate` / `contract` / `start` / `resume` / `init` 的名称、退出码语义与已有 JSON 键不得改变。
 
@@ -23,10 +23,10 @@
 | `roles list` | 诊断 | 否 | 否 | 不接受 |
 | `agents list` | 诊断 | 否 | 否 | 不接受 |
 | `models list` | 诊断 | 否 | 否 | 不接受（可按角色过滤） |
-| `config show` | 诊断 | 否 | 否 | 设计态（覆盖未接线；仅 `--profile`） |
-| `config validate` | 诊断 | 否 | 否 | 设计态（覆盖未接线；仅 `--profile`） |
-| `config explain` | 诊断 | 否 | 否 | 设计态（覆盖未接线；仅 `--profile`） |
-| `doctor` | 诊断 | 只读探针 | 否 | 设计态（`--profile` 未接线） |
+| `config show` | 诊断 | 否 | 否 | 已接线：`--profile`、`--role-model`、`--role-effort`、`--dry-run` |
+| `config validate` | 诊断 | 否 | 否 | 已接线：同上 |
+| `config explain` | 诊断 | 否 | 否 | 已接线：同上（加 `--field`） |
+| `doctor` | 诊断 | 只读探针 | 否 | 已接线：`--profile`（不覆盖模型/effort） |
 | `status` / `policy` / `contract` | 诊断 | 否 | 否 | 不适用（`policy` 仍支持 `--policy-dir`） |
 | `gate` | 授权前置 | 只读契约 | 否 | 拒绝模型/effort 覆盖 |
 | `start` / `resume` | 授权 | 只读契约 | **是（未来）** | 拒绝模型/effort 覆盖 |
@@ -71,6 +71,8 @@
 4. 覆盖值为空的 `A=` 或缺少 `=` → `OVERRIDE_SYNTAX_INVALID`。
 5. 覆盖不得包含原始 `model_id`、Provider 或 Agent；这些只能由 Profile 与 Registry 决定。尝试覆盖 → `OVERRIDE_FIELD_NOT_ALLOWED`。
 6. 覆盖值不得以 `-` 开头，不得包含空白或控制字符。
+7. `--role-model` 值必须是 Registry key 语法 `[a-z0-9_]{1,96}`；原始 `model_id`、含 `/` 或大写的值一律 `OVERRIDE_FIELD_NOT_ALLOWED`。覆盖命中 Registry key 时，其 `agent`/`provider` 自动取该 key 的 Registry 属性，不接受调用方指定。
+8. `--role-effort` 值必须属于六值词表，否则 `EFFORT_UNSUPPORTED`；若被覆盖角色原本未声明 `effort`，遮蔽链只含 `BUILTIN`（不得虚报 `PROFILE`）。
 
 角色别名沿用现有映射：`controller`、`architect`、`developer` / `complex_developer`、`routine_developer`、`reviewer` / `independent_reviewer`、`scientist` / `scientific_analyst`。输出始终使用规范槽位名。
 
@@ -83,9 +85,10 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - 覆盖逐字段生效，不整文档替换。
 - 覆盖违反强制约束 → 该约束的专用码（如 `TIMEOUT_OUT_OF_RANGE`、`FALLBACK_CHAIN_TOO_LONG`、`EFFORT_CONSTRAINT_CONFLICT`）；没有专用码时才用 `POLICY_CONSTRAINT_CONFLICT`。不自动纠正。
 - 覆盖不改变 Registry 授权：覆盖目标 key 仍须 enabled、未排除、授权范围覆盖该槽位。
-- 覆盖不改变 Profile 指纹；但它改变 `effective_fingerprint`，并在 `provenance` 中标记 `CLI` 为获胜来源。
+- 覆盖不改变 Profile 指纹；但它改变 `effective_fingerprint`，被覆盖字段的 `provenance` 获胜者为 `CLI_OVERRIDE`，`shadowed` 依据**文件原始声明**与 Registry 派生来源生成：Profile 原本声明该字段时列 `[PROFILE, BUILTIN]`，原本缺失时只列 `[BUILTIN]`。模型覆盖同时改写该角色的 `model` 与 Registry 派生的 `agent`/`provider`，三者 provenance 都为 `CLI_OVERRIDE`；`roles.<slot>.binding_source` 同样为 `CLI_OVERRIDE`（只在被覆盖角色上写入该 provenance 条目）。
+- **无覆盖基线不变**：文件解析结果的 `provenance` 不含任何 `roles.<slot>.binding_source` 条目，`effective.roles.<slot>.binding_source` 仍为 `PROFILE`，`config explain` 对 resolver 自有字段（含 `binding_source`）仍回退 `BUILTIN`；`dry_run = true` 且信封与 4A-3.3 逐字节一致。
 - 规范化输入包含 `origin = "CLI_OVERRIDE"`（文件解析为 `"FILE"`）。因此即使覆盖值与文件值完全相同，`effective_fingerprint` 也必然不同；覆盖结果不能冒充文件授权。
-- `--dry-run` 不参与指纹：它是安全闩锁，不是配置值。缺失时命令直接失败（`DRY_RUN_REQUIRED_FOR_OVERRIDE`），不会产生可消费的输出。
+- `--dry-run` 不参与指纹：它是安全闩锁，不是配置值。有覆盖却缺失闩锁时，命令在任何项目选择或 Profile 文件 I/O 之前失败（`DRY_RUN_REQUIRED_FOR_OVERRIDE`），不产生可消费输出，也不报告选择文件缺陷；该失败信封停在 `stage = STRUCTURE`。
 
 Profile 名称解析优先级（4A-3.4 起）：
 
@@ -218,7 +221,7 @@ Profile 名称解析优先级（4A-3.4 起）：
 
 ### 8.6 `config validate`
 
-执行完整流水线，输出 `validation`、`authorization`、`violations`、信封 `fingerprint`。退出码 0/2。
+执行完整流水线，输出 `validation`、`authorization`、`violations`、信封 `fingerprint`。退出码 0/2。`config show` 与 `config explain` 共用同一信封/覆盖/闩锁/选择语义；`config show` 文本模式打印 `effective` 而不打印 `provenance`，`config explain` 的 `--field` 只回答叶子字段。
 
 4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`。`dry_run` 在未请求覆盖时恒为 `true`（与 4A-3.3 输出逐字节一致）；请求了 `--role-model`/`--role-effort` 时等于是否声明了 `--dry-run`，因此只在该次运行中表达闩锁状态。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`；`stage = "RESOLVE"` 阶段失败（Registry/约束集/`PolicyRef`/resolver 求值）时为 `["AUTHORIZE","BIND"]`。四个 `list` 不选择 Profile：`stage = "STRUCTURE"`、`pending = []`，顶层 `authorization` 保持 `NOT_AUTHORIZED`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile`、且项目选择与全局默认都未给出名称时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
 
@@ -263,6 +266,9 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 - 所有新命令输出 `sources[].sha256`（原始字节）与信封 `fingerprint_input`（规范化输入），使生效配置可复现。
 - 不输出文件内容、不输出凭据、不输出 Registry 之外的模型字符串。
 - 未知角色或非法 Routing 继续不回显原始键（沿用现有策略）。
+- 项目选择校验使用的 Profile 字节与后续解析共用同一个已检查对象（`checked_profile`），不会第二次打开文件；显式 `--profile` 与选择结果同名时同样复用缓存，异名时才按新名称读取。无缓存时重新读取的错误仍按 `PROFILE_UNKNOWN` / `PROFILE_PATH_INVALID` / 文档违规映射。
+- CLI 覆盖解析失败只输出规范化路径与固定码，不回显原始角色名、原始值或未知键；Clap 文本模式命令行解析失败固定输出 `error: invalid command line`（不回显任何原始参数、路径或控制字节），`--json` 请求时输出 `{"state":"FAIL","error":"invalid command line"}`，两者退出码 2；`--help` / `--version` 保持正常输出与退出码 0。
+- 已识别并进入 resolver 的值若违反强制约束（例如 `--role-effort reviewer=low` 的 `low`、越界参数）按既有契约保留在 `effective` 并以专用码上报；这与「不回显被拒绝的原始未知输入」是两条不同规则，不得混为一谈。
 - 路径可以输出（运维需要），但不得输出 `HOME` 之外的运行时环境变量。配置解析只接受 `HOME` 与 `XDG_CONFIG_HOME` 两个环境输入；其余变量不参与解析，也不出现在输出中。
 - 诊断输出不落盘，不建立审计日志或事件流；需要留证时由调用方重定向 stdout。
 

@@ -1314,6 +1314,7 @@ fn config_show_and_explain_follow_the_same_envelope() -> Result<(), Box<dyn std:
         ("roles.R3_PRIMARY_DEVELOPER.model", "PROFILE"),
         ("defaults.timeout_s", "BUILTIN"),
         ("roles.R3_PRIMARY_DEVELOPER.fallbacks.0.effort", "PROFILE"),
+        ("roles.R3_PRIMARY_DEVELOPER.binding_source", "BUILTIN"),
         ("authorization", "BUILTIN"),
     ] {
         let output = f.run(&[
@@ -1945,6 +1946,18 @@ fn diagnostic_overrides_require_the_dry_run_latch() -> Result<(), Box<dyn std::e
     )?;
     assert_eq!(file["authorization"], "AUTHORIZED");
     assert_eq!(file["effective"]["origin"], "FILE");
+    assert_eq!(
+        file["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["binding_source"],
+        "PROFILE"
+    );
+    assert!(
+        file["provenance"]
+            .as_object()
+            .is_some_and(|provenance| provenance
+                .keys()
+                .all(|key| !key.ends_with(".binding_source"))),
+        "a file-only result keeps no resolver-owned binding_source provenance"
+    );
 
     // CFG-CLI-05: without the latch the command fails before reading a Profile
     // and produces no consumable Effective Configuration at all.
@@ -2057,6 +2070,31 @@ fn diagnostic_overrides_require_the_dry_run_latch() -> Result<(), Box<dyn std::e
         value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["model"],
         "codex_gpt_6_2_astra"
     );
+    for field in ["model", "agent", "provider"] {
+        assert_eq!(
+            value["provenance"][format!("roles.R3_PRIMARY_DEVELOPER.{field}")]["winner"],
+            "CLI_OVERRIDE",
+            "{field}"
+        );
+        assert_eq!(
+            value["provenance"][format!("roles.R3_PRIMARY_DEVELOPER.{field}")]["shadowed"],
+            serde_json::json!(["PROFILE", "BUILTIN"]),
+            "{field}"
+        );
+    }
+    assert_eq!(
+        value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["binding_source"],
+        "CLI_OVERRIDE"
+    );
+    assert_eq!(
+        value["effective"]["roles"]["R4_SECONDARY_DEVELOPER"]["binding_source"],
+        "PROFILE"
+    );
+    assert!(
+        value["provenance"]
+            .get("roles.R4_SECONDARY_DEVELOPER.binding_source")
+            .is_none()
+    );
     assert!(value["violations"].as_array().is_some_and(|violations| {
         let codes: Vec<&str> = violations
             .iter()
@@ -2065,6 +2103,30 @@ fn diagnostic_overrides_require_the_dry_run_latch() -> Result<(), Box<dyn std::e
         codes.contains(&"MODEL_NOT_AUTHORIZED_FOR_ROLE")
             && codes.contains(&"PROFILE_NOT_AUTHORIZED")
     }));
+
+    // An effort override on a role that omitted `effort` shadows BUILTIN,
+    // never a PROFILE declaration that did not exist.
+    let output = f.run(&[
+        "config",
+        "validate",
+        "--profile",
+        "standard",
+        "--role-effort",
+        "developer=low",
+        "--dry-run",
+        "--json",
+    ])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["effort"], "low");
+    assert_eq!(
+        value["provenance"]["roles.R3_PRIMARY_DEVELOPER.effort"]["winner"],
+        "CLI_OVERRIDE"
+    );
+    assert_eq!(
+        value["provenance"]["roles.R3_PRIMARY_DEVELOPER.effort"]["shadowed"],
+        serde_json::json!(["BUILTIN"])
+    );
     Ok(())
 }
 
@@ -2159,9 +2221,27 @@ fn authorization_commands_never_accept_overrides() -> Result<(), Box<dyn std::er
     // Baseline: no Profile is selected, so no Profile blocker is invented.
     let output = f.run(&["gate", "--json"])?;
     let value: Value = serde_json::from_slice(&output.stdout)?;
-    let blockers = value["blockers"].as_array().ok_or("blockers")?;
-    assert!(!blockers.iter().any(|item| item == "PROFILE_UNBOUND"));
-    assert!(!blockers.iter().any(|item| item == "PROFILE_NOT_RESOLVED"));
+    assert_eq!(value["decision"], "DENY");
+    assert_eq!(
+        value["blockers"],
+        serde_json::json!([
+            "PROJECT_NOT_INITIALIZED",
+            "PROJECT_REVISION_UNAVAILABLE",
+            "RUNTIME_PROJECT_UNVERIFIED",
+            "RUNTIME_OWNERSHIP_UNVERIFIED",
+            "RUNTIME_SESSION_UNVERIFIED",
+            "RUNTIME_CONFORMANCE_UNVERIFIED",
+            "RUNTIME_COMPATIBILITY_UNVERIFIED",
+            "RUNTIME_CONTRACT_UNIMPLEMENTED"
+        ]),
+        "unselected gate blockers must match the byte-stable baseline list"
+    );
+    let baseline = serde_json::to_vec(&value)?;
+
+    // Re-running the same unselected command yields the same bytes.
+    let second = f.run(&["gate", "--json"])?;
+    let second_value: Value = serde_json::from_slice(&second.stdout)?;
+    assert_eq!(serde_json::to_vec(&second_value)?, baseline);
 
     // CFG-CLI-01/02: overrides are refused, never silently ignored.
     for case in [
@@ -2513,6 +2593,22 @@ fn global_schema_two_is_structured_and_fail_closed() -> Result<(), Box<dyn std::
             "schema = 2\n[profiles]\nproject_selection = \"ALLOWLIST\"\nallowed = [\"standard\", \"standard\"]\n",
             "CONFIG_SOURCE_CONFLICT",
         ),
+        (
+            "schema = 2\nschema = 1\n",
+            "CONFIG_SOURCE_CONFLICT",
+        ),
+        (
+            "schema = 2\n[cli]\nbogus = \"/bin/true\"\n",
+            "PROFILE_UNKNOWN_FIELD",
+        ),
+        (
+            "schema = 1\n[cli]\nbogus = \"/bin/true\"\n",
+            "PROFILE_UNKNOWN_FIELD",
+        ),
+        (
+            "schema = 2\n[profiles]\ndir = \"relative/profiles\"\n",
+            "PROFILE_SCHEMA_INVALID",
+        ),
     ] {
         f.global(text)?;
         let output = f.run(&["status", "--json"])?;
@@ -2677,5 +2773,279 @@ fn overrides_cannot_bypass_mandatory_constraints() -> Result<(), Box<dyn std::er
             .collect();
         codes.contains(&"EFFORT_CONSTRAINT_CONFLICT") && codes.contains(&"PROFILE_NOT_AUTHORIZED")
     }));
+    Ok(())
+}
+
+#[test]
+fn config_paths_refuse_symlinked_components_and_accept_a_symlinked_xdg_root()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    // A symlinked `$XDG_CONFIG_HOME/agyflow` directory is refused even when a
+    // real `profiles` directory sits behind it.
+    let real_agyflow = f.temp.path().join("real-agyflow");
+    fs::rename(f.xdg.join("agyflow"), &real_agyflow)?;
+    symlink(&real_agyflow, f.xdg.join("agyflow"))?;
+    let output = f.run(&["status", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["error_code"], "PROFILE_CONFIG_INVALID");
+    fs::remove_file(f.xdg.join("agyflow"))?;
+    fs::rename(&real_agyflow, f.xdg.join("agyflow"))?;
+
+    // A symlinked config leaf is refused as a path defect, not read.
+    let outside_config = f.temp.path().join("outside.toml");
+    fs::write(&outside_config, "schema = 1\n")?;
+    let config = f.xdg.join("agyflow/config.toml");
+    symlink(&outside_config, &config)?;
+    let output = f.run(&["status", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["error_code"], "PROFILE_CONFIG_INVALID");
+    fs::remove_file(&config)?;
+
+    // A linked legacy directory is a path defect rather than "no config".
+    let legacy_target = f.temp.path().join("legacy-target");
+    fs::create_dir_all(&legacy_target)?;
+    fs::write(legacy_target.join("config.toml"), "schema = 1\n")?;
+    symlink(&legacy_target, f.xdg.join("agy-collab"))?;
+    let output = f.run(&["status", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["error_code"], "PROFILE_CONFIG_INVALID");
+    fs::remove_file(f.xdg.join("agy-collab"))?;
+
+    // The XDG root itself may be a symlink; the trusted root is canonicalised
+    // and components below it are still opened with O_NOFOLLOW.
+    let real_xdg = f.temp.path().join("real-xdg");
+    fs::create_dir_all(real_xdg.join("agyflow/profiles"))?;
+    fs::write(real_xdg.join("agyflow/config.toml"), "schema = 2\n")?;
+    fs::write(real_xdg.join("agyflow/profiles/standard.toml"), VALID_PROFILE)?;
+    fs::remove_dir_all(&f.xdg)?;
+    symlink(&real_xdg, &f.xdg)?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["authorization"], "AUTHORIZED");
+
+    // A linked `agyflow` component below the accepted root is refused.
+    fs::remove_dir_all(real_xdg.join("agyflow"))?;
+    let moved = real_xdg.join("agyflow-real");
+    fs::create_dir_all(moved.join("profiles"))?;
+    fs::write(moved.join("profiles/standard.toml"), VALID_PROFILE)?;
+    symlink(&moved, real_xdg.join("agyflow"))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["error_code"], "PROFILE_CONFIG_INVALID");
+    Ok(())
+}
+
+#[test]
+fn custom_profile_directories_are_absolute_and_symlink_free()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    let custom = f.temp.path().join("custom-profiles");
+    fs::create_dir_all(&custom)?;
+    fs::write(custom.join("standard.toml"), VALID_PROFILE)?;
+    f.global(&format!(
+        "schema = 2\n[profiles]\ndir = {}\n",
+        quoted_path(&custom)?
+    ))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["authorization"], "AUTHORIZED");
+    assert!(
+        value["profile"]["path"]
+            .as_str()
+            .is_some_and(|path| path.starts_with(&custom.to_string_lossy().to_string()))
+    );
+
+    // A symlinked leaf is refused by the component-wise descriptor walk.
+    let linked = f.temp.path().join("linked-profiles");
+    symlink(&custom, &linked)?;
+    f.global(&format!(
+        "schema = 2\n[profiles]\ndir = {}\n",
+        quoted_path(&linked)?
+    ))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+    }));
+
+    // A symlinked intermediate component is refused as well.
+    let linked_parent = f.temp.path().join("linked-parent");
+    symlink(f.temp.path(), &linked_parent)?;
+    let through_parent = linked_parent.join("custom-profiles");
+    f.global(&format!(
+        "schema = 2\n[profiles]\ndir = {}\n",
+        quoted_path(&through_parent)?
+    ))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+    }));
+
+    // An absent custom directory reads as unknown, not as a path error.
+    f.global(&format!(
+        "schema = 2\n[profiles]\ndir = {}\n",
+        quoted_path(&f.temp.path().join("absent-profiles"))?
+    ))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_UNKNOWN")
+    }));
+    Ok(())
+}
+
+#[test]
+fn override_latch_precedes_selection_io_and_clap_errors_are_redacted()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    write_selection(&f, "schema = 1\n")?;
+
+    // Control: the malformed selection is visible without an override.
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_SCHEMA_INVALID")
+    }));
+
+    // Missing latch fails before selection/Profile I/O and reports only the
+    // latch violation, never the malformed selection.
+    let output = f.run(&[
+        "config",
+        "validate",
+        "--profile",
+        "standard",
+        "--role-model",
+        "developer=opencode_glm_5_4",
+        "--json",
+    ])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert_eq!(value["validation"], "FAIL");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["stage"], "STRUCTURE");
+    assert_eq!(value["binding"], "NOT_BOUND");
+    assert!(value.get("effective").is_none());
+    let violations = value["violations"].as_array().ok_or("violations")?;
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0]["code"], "DRY_RUN_REQUIRED_FOR_OVERRIDE");
+
+    // Text-mode Clap diagnostics never echo raw arguments or control bytes.
+    let secret = "DO_NOT_PRINT_SECRET\u{1b}[31m";
+    let flag = format!("--unexpected={secret}");
+    for args in [vec!["--unexpected", secret], vec![flag.as_str()]] {
+        let output = f.run(&args)?;
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.stderr, b"error: invalid command line\n");
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!combined.contains(secret));
+        assert!(!combined.contains('\u{1b}'));
+    }
+    let output = f.run(&["--unexpected", secret, "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert_eq!(value["error"], "invalid command line");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
+
+    // Help and version remain normal successful outputs.
+    for argument in ["--help", "--version"] {
+        let output = f.run(&[argument])?;
+        assert!(output.status.success(), "{argument}");
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(combined.contains("agyflow"), "{argument}");
+    }
+    Ok(())
+}
+
+#[test]
+fn doctor_with_healthy_probes_still_requires_profile_authorization()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    let unauthorized_profile = VALID_PROFILE
+        .replace("name = \"standard\"", "name = \"unauthorized\"")
+        .replace(
+            "model = \"opencode_glm_5_4\"",
+            "model = \"opencode_glm_5_3_flash\"",
+        );
+    f.profile("unauthorized", &unauthorized_profile)?;
+    let agy = f.temp.path().join("agy");
+    let opencode = f.temp.path().join("opencode");
+    let codex = f.temp.path().join("codex");
+    fs::write(
+        &agy,
+        "#!/bin/sh\ncase \"$1\" in\n --help) echo '--model --effort --agent --conversation --sandbox models plugin' >&2;;\n *) exit 11;;\nesac\n",
+    )?;
+    fs::write(
+        &opencode,
+        "#!/bin/sh\ncase \"$1\" in\n --help) echo '--version run models session';;\n --version) printf 'opencode v2.4.4\\n';;\n *) exit 11;;\nesac\n",
+    )?;
+    fs::write(
+        &codex,
+        "#!/bin/sh\ncase \"$1\" in\n --help) echo '--version --model --sandbox exec resume';;\n --version) printf 'codex-cli 0.172.0\\n';;\n *) exit 11;;\nesac\n",
+    )?;
+    for exe in [&agy, &opencode, &codex] {
+        fs::set_permissions(exe, fs::Permissions::from_mode(0o700))?;
+    }
+    f.global(&format!(
+        "schema = 1\n[cli]\nagy = {}\nopencode = {}\ncodex = {}\n",
+        quoted_path(&agy)?,
+        quoted_path(&opencode)?,
+        quoted_path(&codex)?
+    ))?;
+
+    let output = f.run(&["doctor", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["cli"][0]["state"], "UNVERIFIED");
+    assert_eq!(value["cli"][1]["state"], "PASS");
+    assert_eq!(value["cli"][2]["state"], "PASS");
+    assert_eq!(value["launch"], "BLOCKED");
+
+    let output = f.run(&["doctor", "--json", "--profile", "standard"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["profile_binding"], "DIAGNOSTIC_ONLY");
+    assert_eq!(value["authorization"], "AUTHORIZED");
+
+    let output = f.run(&["doctor", "--json", "--profile", "unauthorized"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+
+    let output = f.run(&["doctor", "--json", "--profile", "missing"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["profile_binding"], "UNRESOLVED");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
     Ok(())
 }

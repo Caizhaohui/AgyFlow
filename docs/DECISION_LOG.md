@@ -59,5 +59,11 @@
 | 记录不放宽 M1–M10 与 Registry 授权范围 | 记录只回答「是否允许偏离 ROUTING 等值」，不回答「哪些 key 可用」；后者仍是 Registry 唯一权威 |
 | 记录不新增指纹域、不含自指字段 | 记录身份是原始字节摘要，仅供审计与 TOCTOU 复核；避免自引用与伪签名 |
 | 记录无签名（信任边界显式声明） | R0–R1 无密钥管理；记录的价值是可复审、可到期、可撤销，不是防篡改 |
-| 授权记录错误码追加而非复用 | 六码 `AUTHORIZATION_RECORD_*` 只在批准后写入 §8.1；实现前不得出现于代码 |
+| 授权记录错误码追加而非复用 | 七码 `AUTHORIZATION_RECORD_*`（`INVALID > DUPLICATE > AMBIGUOUS > REVOKED > NOT_YET_VALID > EXPIRED > MISMATCH`）只在批准后写入 §8.1；实现前不得出现于代码，且不加入 Runtime v1 封闭词表 |
+| 记录谓词以 validation 与记录集全局前置条件为门 | `AUTHORIZED ⇔ validation(E)=PASS ∧ record_gate ∧ ∀槽位 slot_authorized`；结构错误、重复 id、重叠/多记录歧义整体失败关闭，不因主模型等于基线而短路 |
+| 至多一条生效记录贡献授权 | 信封只携带一条 `authorization_record` 的 `id`/`sha256`；禁止两条不重叠记录分别授权不同偏离槽位 |
+| 全局配置/Profile 打开采用 dirfd 逐分量 `NOFOLLOW` | 受信 XDG 根可 canonicalize 后打开，其下 `agyflow`/`agy-collab`/`profiles`/叶子均拒绝符号链接或错误类型 |
+| 选择校验结果在解析阶段缓存复用 | 避免校验后文件被替换导致指纹与解析来自两次读取；显式同名 `--profile` 同样复用 |
+| 无覆盖诊断输出保持 4A-3.3 字节兼容 | `provenance` 不注入 resolver 自有 `binding_source`；覆盖时才写入 `CLI_OVERRIDE`，并按文件原始声明生成 `shadowed` |
+| 缺失 `--dry-run` 闩锁先于选择/Profile I/O 与 Clap 错误脱敏 | 只报闩锁码，不泄漏缺陷选择文件细节；文本/JSON 命令行解析错误不回显原始参数或控制字节 |
 | 工作树内的记录不生效 | 项目不能给自己授权；记录目录固定在用户配置下 |

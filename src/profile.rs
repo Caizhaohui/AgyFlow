@@ -10,13 +10,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     os::fd::{AsFd, OwnedFd},
-    path::Path,
+    path::{Component, Path, PathBuf},
 };
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::constraints::Constraints;
+use crate::{config::ProfileSettings, constraints::Constraints};
 
 pub(crate) const MAX_PROFILE_BYTES: u64 = 64 * 1024;
 const PROFILE_DOMAIN: &[u8] = b"agyflow/profile/v1\0";
@@ -271,21 +271,25 @@ pub(crate) fn parse_with(
     })
 }
 
-/// Reads `<dir>/<name>.toml` from an already resolved Profiles directory. The
-/// directory leaf must not be a symbolic link and is opened with `O_NOFOLLOW`;
-/// the file is opened relative to that descriptor so a swapped leaf cannot
-/// redirect the read.
-pub(crate) fn load_at(dir: &Path, name: &str) -> Result<(Profile, String), LoadError> {
+/// Reads `<dir>/<name>.toml` using the configured Profile directory mode.
+/// The default XDG directory is reached by canonicalising `$XDG_CONFIG_HOME`
+/// (the root itself may be a symlink) and then walking `agyflow/` and
+/// `profiles/` with `O_DIRECTORY|O_NOFOLLOW`. An explicit absolute
+/// `profiles.dir` is walked component-wise from `/` with `O_NOFOLLOW`, so no
+/// symlinked ancestor can redirect the read.
+pub(crate) fn load_in(
+    settings: &ProfileSettings,
+    name: &str,
+) -> Result<(Profile, String), LoadError> {
     if !name_pattern_ok(name) {
         return Err(LoadError::Invalid(vec![violation(
             "PROFILE_NAME_INVALID",
             "name",
         )]));
     }
-    let root = canonical_profile_dir(dir)?;
-    let profiles = open_directory(&root)?;
+    let (profiles, root) = open_profiles(settings)?;
     let file_name = format!("{name}.toml");
-    let file = open_file(profiles, &file_name)?;
+    let file = open_file(&profiles, &file_name)?;
     let path = root.join(&file_name).to_string_lossy().into_owned();
     let bytes = read_limited(file).map_err(|_| LoadError::Path)?;
     let doc = String::from_utf8(bytes)
@@ -294,27 +298,42 @@ pub(crate) fn load_at(dir: &Path, name: &str) -> Result<(Profile, String), LoadE
     Ok((profile, path))
 }
 
-/// Resolves a Profiles directory to canonical form. The leaf itself must not
-/// be a symbolic link, mirroring the component-wise `O_NOFOLLOW` walk this
-/// replaces; symlinked ancestors (a relocated `$HOME`, for example) are
-/// normal and are resolved rather than rejected.
-fn canonical_profile_dir(dir: &Path) -> Result<std::path::PathBuf, LoadError> {
-    let canonical = match fs::canonicalize(dir) {
-        Ok(canonical) => canonical,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(LoadError::Unknown),
-        Err(_) => return Err(LoadError::Path),
-    };
-    match fs::symlink_metadata(dir) {
-        Ok(metadata) if metadata.file_type().is_symlink() => Err(LoadError::Path),
-        Ok(_) => {
-            if canonical.is_dir() {
-                Ok(canonical)
-            } else {
-                Err(LoadError::Path)
+/// Opens the configured Profiles directory and returns the descriptor plus the
+/// logical path prefix used in `sources[]`.
+fn open_profiles(settings: &ProfileSettings) -> Result<(OwnedFd, PathBuf), LoadError> {
+    if let Some(xdg_root) = &settings.xdg {
+        let canonical = match fs::canonicalize(xdg_root) {
+            Ok(root) => root,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(LoadError::Unknown);
+            }
+            Err(_) => return Err(LoadError::Path),
+        };
+        let root = open_directory(&canonical)?;
+        let agyflow = open_component(&root, "agyflow")?;
+        let profiles = open_component(&agyflow, "profiles")?;
+        let path = canonical.join("agyflow").join("profiles");
+        return Ok((profiles, path));
+    }
+    let dir = &settings.dir;
+    if !dir.is_absolute() {
+        return Err(LoadError::Path);
+    }
+    let mut path = PathBuf::from("/");
+    let mut current = open_directory(Path::new("/"))?;
+    for component in dir.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                current = open_component_os(&current, name)?;
+                path.push(name);
+            }
+            Component::CurDir | Component::ParentDir | Component::Prefix(_) => {
+                return Err(LoadError::Path);
             }
         }
-        Err(_) => Err(LoadError::Path),
     }
+    Ok((current, path))
 }
 
 /// Canonical JSON `P` from Schema §7.1: the parsed document with the
@@ -704,13 +723,12 @@ fn is_param_key(key: &str) -> bool {
     )
 }
 
-pub(crate) fn list_names_at(dir: &Path) -> Result<Vec<(String, String)>, LoadError> {
-    let root = match canonical_profile_dir(dir) {
-        Ok(root) => root,
+pub(crate) fn list_in(settings: &ProfileSettings) -> Result<Vec<(String, String)>, LoadError> {
+    let (profiles, root) = match open_profiles(settings) {
+        Ok(found) => found,
         Err(LoadError::Unknown) => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    let profiles = open_directory(&root)?;
     let directory = rustix::fs::Dir::read_from(&profiles).map_err(|_| LoadError::Path)?;
     let mut names = Vec::new();
     for entry in directory {
@@ -771,6 +789,21 @@ fn open_directory(path: &Path) -> Result<OwnedFd, LoadError> {
     .map_err(|_| LoadError::Path)
 }
 
+fn open_component(parent: impl AsFd, name: &str) -> Result<OwnedFd, LoadError> {
+    open_component_os(&parent, std::ffi::OsStr::new(name))
+}
+
+fn open_component_os(parent: impl AsFd, name: &std::ffi::OsStr) -> Result<OwnedFd, LoadError> {
+    use rustix::fs::{Mode, OFlags, openat};
+    openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(open_error)
+}
+
 fn open_file(parent: impl AsFd, name: &str) -> Result<fs::File, LoadError> {
     use rustix::fs::{Mode, OFlags, openat};
     let fd = openat(
@@ -808,11 +841,11 @@ fn read_limited(file: fs::File) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
-    const DOC: &str = r#"
+    pub(crate) const DOC: &str = r#"
 schema = "agyflow.profile"
 version = 1
 name = "standard"
@@ -1224,7 +1257,14 @@ required_capabilities = ["model_call", "read_only"]
     }
 
     fn profile_load(name: &str) -> LoadError {
-        load_at(Path::new("/nonexistent-profiles"), name)
-            .expect_err("invalid names must not resolve")
+        let settings = ProfileSettings {
+            dir: PathBuf::from("/nonexistent-profiles"),
+            xdg: None,
+            default: None,
+            project_selection: crate::config::ProjectSelection::Deny,
+            allowed: Vec::new(),
+            require_project_fingerprint: true,
+        };
+        load_in(&settings, name).expect_err("invalid names must not resolve")
     }
 }

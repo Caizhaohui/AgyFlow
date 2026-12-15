@@ -87,6 +87,8 @@
 | qfree / vnode1 | 3557895 | `7563295`，Slurm COMPLETED / 0:0；89 单元 + 42 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `5155ea83…d02f`，manifest `173364be…0121` |
 | qfree / vnode1 | 3558167 | 未提交工作树（`7563295` + `doctor --profile` 判定），`cargo test`：89 单元 + 42 CLI + 3 exit-code PASS |
 | qfree / vnode1 | 3558170 | `2e2fe6e`，Slurm COMPLETED / 0:0；89 单元 + 42 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `17eaaea7…30eb`，manifest `b72dd233…15dd` |
+| qfree / vnode1 | 3558469 | 未提交工作树（`2e2fe6e` + A1 修复轮），`cargo check --all-targets --locked` PASS |
+| qfree / vnode1 | 3558470 | 未提交工作树（`2e2fe6e` + A1 修复轮），`cargo test --locked --all-targets` PASS：91 单元 + 46 CLI + 3 exit-code |
 
 作业 `3551742` 验证 4A-3 增量 3.1（Profile 文档解析与规范化指纹）：`src/profile.rs` 严格 TOML 文档解析、关闭字段集、64 KiB 上限、`$XDG_CONFIG_HOME/agyflow/profiles` 的逐分量 `NOFOLLOW` 读取、违规路径脱敏、Schema §7.1 规范化 JSON 与 `agyflow/profile/v1` 域分离指纹。`agyflow config validate --profile <name>` 仅报告结构阶段（`stage = "STRUCTURE"`、`authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`、`pending = RESOLVE/AUTHORIZE/BIND`），有效来源返回 0；未知、缺失、穿越、符号链接、超限与编码来源均失败关闭（退出码 2）。单元测试由 41 增至 54，CLI 由 18 增至 21。发布二进制 SHA-256 为 `0209b8f23c3fdc3b1598ca4e23502d1094138d37a0cbbfaee24c9eceaf444d44`，`MANIFEST.json` SHA-256 为 `c656e9302124d7548730de55a693f0974e2c278268069e127c68995099aa1dcd`，日志为 `target/slurm-3551742.log`。三个失败作业（Clippy 3 处、TOML 值/文档解析混淆、缺失 Profile 被误报为路径缺陷）如实保留；`3551717`、`3551722` 与 `3551732` 均未产生可用产物，退出码均为 `101:0`。
 
@@ -118,7 +120,7 @@
 
 作业 `3558170` 验证 `2e2fe6e`：`doctor --profile` 在 Profile 未能解析时报告 `profile_binding = "UNRESOLVED"` 且不输出 `effective_fingerprint`，并把 `authorization = NOT_AUTHORIZED` 计入失败退出码；此前它无条件声称 `DIAGNOSTIC_ONLY` 并以 0 退出。示例输出与退出码语义同步到 CLI 契约 §8.8。
 
-4A-4 的授权记录规范与绑定验证矩阵在同一提交周期内提交，只含设计：未创建记录文件、未修改授权入口、未新增错误码到代码。`AUTHORIZATION_RECORD_*` 六码仍为待批准提议。
+4A-4 的授权记录规范与绑定验证矩阵在同提交周期内更新，只含设计：未创建记录文件、未修改授权入口、未新增错误码到代码。规范修订补齐 `validation` 全局门、记录集全局前置条件、单记录贡献、七码优先级与 Runtime v1/v2 兼容映射；七个 `AUTHORIZATION_RECORD_*` 诊断码仍为待批准提议。4A-3.4 首轮独立 Codex 复审（`/tmp/opencode/4a34_review_verdict.md`）为 `AMEND_REQUIRED`（4 个 P2 + 3 个 P3）；修复轮快速验证为 `3558469`（check）与 `3558470`（91 单元 / 46 CLI / 3 退出码），完整验证与独立重审待记录。
 
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。

@@ -126,18 +126,18 @@
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
 | CFG-CFG-01 | 未知字段/段必须失败，路径归一化为 `[REDACTED_FIELD]`（有父路径时 `父路径.[REDACTED_FIELD]`） | `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.1） |
-| CFG-CFG-02 | 同优先级冲突必须失败 | `CONFIG_SOURCE_CONFLICT` | A | DESIGNED |
+| CFG-CFG-02 | 同优先级冲突必须失败 | `CONFIG_SOURCE_CONFLICT` | A | IMPLEMENTED（4A-3.4：重复 TOML 键、重复 `allowed`、重复覆盖） |
 | CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | 专用码优先（如 `TIMEOUT_OUT_OF_RANGE`、`EFFORT_CONSTRAINT_CONFLICT`）；无专用码才 `POLICY_CONSTRAINT_CONFLICT` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-04 | 旧二进制读取 `schema = 2` 结构化拒绝 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | A | IMPLEMENTED（4A-3.4，含 `error_code` 断言） |
 | CFG-CFG-05 | Profile 名称合法且与文件名一致；不合规名称在构造路径前拒绝 | `PROFILE_NAME_INVALID` | A | IMPLEMENTED（4A-3.1） |
-| CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | IMPLEMENTED：Profile（4A-3.1）与选择文件（4A-3.4）；全局配置由 `Config::read_file` 的 1 MiB 上限与 UTF-8 读取强制（无专属负例） |
-| CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID`（Profile/项目）/ `PROFILE_CONFIG_INVALID`（全局配置） | A | IMPLEMENTED：Profile（4A-3.1）、项目选择（4A-3.4）、全局配置（`read_text` 的 `O_NOFOLLOW`）；全局配置无专属负例 |
+| CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | IMPLEMENTED：Profile 与选择文件有独立 64 KiB/编码/BOM 负例；全局配置由 `read_file` 强制 1 MiB 上限与 UTF-8（当前无独立 >1 MiB 负例，记录为剩余测试缺口） |
+| CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID`（Profile/项目）/ `PROFILE_CONFIG_INVALID`（全局配置） | A | IMPLEMENTED：Profile（4A-3.1）、项目选择（4A-3.4）、全局配置 `agyflow/`/`agy-collab/`/`config.toml` 与 XDG 根的 dirfd 逐分量打开均有专属正负例（`config_paths_refuse_symlinked_components_and_accept_a_symlinked_xdg_root`） |
 | CFG-CFG-08 | 项目选择文件不得逃逸工作树；`.agyflow` 为符号链接即拒绝 | `PROFILE_PATH_INVALID` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-09 | 项目只能选择允许的 Profile | `PROFILE_NOT_ALLOWED_FOR_PROJECT` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-10 | 固定指纹与**规范化内容指纹**不一致即失败 | `PROFILE_FINGERPRINT_MISMATCH` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-11 | 四个复杂度层级与六个角色仍由 `ROUTING.yaml` 授权 | `ROLE_NOT_AUTHORIZED` | A | IMPLEMENTED（BASE-04） |
 | CFG-CFG-12 | 项目未初始化时出现选择文件即失败 | `PROJECT_NOT_INITIALIZED` | A | IMPLEMENTED（4A-3.4） |
-| CFG-CFG-13 | 解析与指纹使用同一次读取的字节 | — | A | IMPLEMENTED（4A-3.1，Profile） |
+| CFG-CFG-13 | 解析与指纹使用同一次读取的字节 | — | A | IMPLEMENTED（4A-3.1 Profile；4A-3.4 选择校验的 `checked_profile` 缓存复用，不重读文件） |
 | CFG-CFG-14 | 项目选择只能选择 Profile，不能声明 `roles`/`defaults`/`policy_dir` | `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.4） |
 
 ## 10. CLI 与授权
@@ -301,18 +301,19 @@
 | 4A-2（已关闭） | BASE-01…17 不回归；CFG-CFG-11 不变；新增码表与现有实现一致 | 未覆盖 M1–M10 全部可执行路径；约束集已嵌入（`9ee2655`），Registry 解析与授权匹配已外置并强制 M1/M3/M5/M6/M7 与 effort 能力（`58c7a69`），排除条目归一化与 reviewer 身份等式见 `1d73ef0`/`d882056`；M3 模型家族、M8 参数钳制、M10 指纹绑定待 4A-3/4A-4 |
 | 4A-3.1（已关闭，`608ec6b`） | 结构层：64 KiB 边界、UTF-8/BOM、符号链接文件与目录、非普通文件、穿越名称；TOML 文档解析、头部、`defaults` 与角色字段、回退数量上限（R0/R2/R7/R8）与占位、违规路径脱敏、Schema §7.1 规范化指纹；`config validate` 的 `STRUCTURE` 阶段（无 `--profile` 返回 `PROFILE_NOT_RESOLVED`/退出 2；全局配置错误时更早失败关闭） | resolver、E1–E5、M5 授权判定与 `effective_fingerprint` 未实现；该阶段输出不得作为授权或派发依据 |
 | 4A-3.2（已关闭，`b8b0387`/`3552725`） | `src/effective.rs`：Schema §7.2 授权谓词、E1–E5、回退伪槽位与顺序、能力下限、参数默认与逐角色覆盖、provenance、`agyflow/effective-config/v1` 规范化指纹；Registry `provider`、内嵌约束集版本/指纹/默认值、Agent 能力表与 ROUTING baseline 由支撑改动提供 | 命令层仍未接线（`config validate` 仍只到 `STRUCTURE`）；`effective` 不作为派发依据 |
-| 4A-3.3（当前） | 命令层：`config validate` 完整流水线（STRUCTURE→RESOLVE→AUTHORIZE，退出码 0/2）、`config show`、`config explain --field`（与 `validate`/`show` 共用授权退出谓词；标量与数组叶子可解释，对象/子树/越界下标 `CONFIG_FIELD_UNKNOWN`）、四个 `list`（`--json`、逐条失败隔离、`[REDACTED_MODEL]`/`[REDACTED_PROVIDER]`、`MODEL_ID_UNSAFE` 在 `--role` 过滤前求值）；`sources[]` 带 Profile `id` 与实际读取的 GLOBAL 来源；`effective` = 规范化 `E`，自指字段留在信封层 | 全局配置 `schema = 2` 的选择语义（`selected`/`allowed_for_project` 恒 `false`）、`--role-model`/`--role-effort`/`--dry-run` 覆盖（CFG-CLI-01…10 仍 `DESIGNED`）、`doctor --profile`、`gate`/`start`/`resume` 的 Profile 阻断码接线均未实现；`config validate` 的 `0` 仍不表示可派发 |
-| 4A-4 | 授权记录与策略/Profile 指纹双向绑定 | 无授权的 Profile 进入 `AUTHORIZED` |
+| 4A-3.3（已关闭，`5984036`/`3553349`） | 命令层：`config validate` 完整流水线（STRUCTURE→RESOLVE→AUTHORIZE，退出码 0/2）、`config show`、`config explain --field`（与 `validate`/`show` 共用授权退出谓词；标量与数组叶子可解释，对象/子树/越界下标 `CONFIG_FIELD_UNKNOWN`）、四个 `list`（`--json`、逐条失败隔离、`[REDACTED_MODEL]`/`[REDACTED_PROVIDER]`、`MODEL_ID_UNSAFE` 在 `--role` 过滤前求值）；`sources[]` 带 Profile `id` 与实际读取的 GLOBAL 来源；`effective` = 规范化 `E`，自指字段留在信封层 | 全局配置 `schema = 2` 的选择语义（`selected`/`allowed_for_project` 恒 `false`）、`--role-model`/`--role-effort`/`--dry-run` 覆盖（CFG-CLI-01…10 仍 `DESIGNED`）、`doctor --profile`、`gate`/`start`/`resume` 的 Profile 阻断码接线均未实现；`config validate` 的 `0` 仍不表示可派发 |
+| 4A-3.4（A1 修复待独立复审） | 覆盖选项、全局 `schema = 2`、项目选择、`doctor --profile`、路径分量 `NOFOLLOW`、`checked_profile` 复用、基线 provenance 兼容；关闭 4A-3.3 遗留 3 个 P3 | 覆盖冒充文件授权、选择校验后重读、无覆盖输出变化、授权命令接受覆盖 |
+| 4A-4（设计待批准） | 授权记录：全局 validation 门 + 记录集全局前置条件（结构/重复/歧义）+ 至多一条生效记录贡献 + 单条信封摘要；七个追加诊断码；不产生 Runtime 绑定 | 无记录/无效/过期/撤销/不匹配时放宽主模型等值或绕过 M1–M10 |
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现并关闭（五轮独立复审，最终 `ACCEPT_WITH_LIMITATIONS`，0 个 P2；`b8b0387`/`3552725`）；4A-3.3 已把命令层接到 resolver 并完成三轮独立复审（`ACCEPT_WITH_LIMITATIONS`，0 个 P1/P2；最终 `5984036`/Slurm `3553349`：82 单元 / 30 CLI / 3 退出码 / 34 Python），4A-3.4 已接线覆盖选项、全局 `schema = 2`、项目选择与 `doctor --profile`（`2e2fe6e`/Slurm `3558170`）并关闭 4A-3.3 的 3 个遗留 P3；授权记录仍只有设计（`AUTHORIZATION_RECORD_*` 六码待批准），跨语言向量与 `RUNTIME_REQUIRED` 项全部未实现。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定并关闭（`b8b0387`/`3552725`），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
+当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现并关闭（五轮独立复审，最终 `ACCEPT_WITH_LIMITATIONS`，0 个 P2；`b8b0387`/`3552725`）；4A-3.3 已把命令层接到 resolver 并完成三轮独立复审（`ACCEPT_WITH_LIMITATIONS`，0 个 P1/P2；最终 `5984036`/Slurm `3553349`：82 单元 / 30 CLI / 3 退出码 / 34 Python）；4A-3.4 已接线覆盖选项、全局 `schema = 2`、项目选择与 `doctor --profile`，首轮独立 Codex 复审（`2e2fe6e`/Slurm `3558170`）为 `AMEND_REQUIRED`（4 个 P2 + 3 个 P3），修复轮完成 `checked_profile` 复用、全局配置/Profile 目录逐分量 `NOFOLLOW`、无覆盖基线 provenance 与覆盖归因、闩锁先于选择 I/O、Clap 文本/JSON 脱敏、全局配置错误覆盖与门禁/doctor 强断言，快速 Slurm 为 91 单元 / 46 CLI / 3 退出码，完整验证与独立重审待执行。授权记录仍只有设计（方案 B + 七个 `AUTHORIZATION_RECORD_*` 诊断码待批准，规范增加 validation 全局门、记录集全局前置条件与至多一条生效记录贡献），跨语言向量与 `RUNTIME_REQUIRED` 项全部未实现。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定并关闭（`b8b0387`/`3552725`），但授权记录尚未实现，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
 
 ## 15. 复审修订记录
 
 | 轮次 | 结论 | 处置 |
 |---|---|---|
-| 4A-3.4 首轮（`2e2fe6e`） | **INDEPENDENT_REVIEW_BLOCKED**（工作区子代理额度耗尽，复审未执行） | 内部审计发现并修复 3 项：选择名称文法报 `PROFILE_NAME_INVALID`、重复允许列表项报 `CONFIG_SOURCE_CONFLICT`、`doctor --profile` 未解析时 `UNRESOLVED` 且退出 2。独立复审重跑前不得记为 `ACCEPT*` |
+| 4A-3.4 首轮（Codex CLI A1，`2e2fe6e`/Slurm `3558170`） | `AMEND_REQUIRED`（0 个 P1；4 个 P2 + 3 个 P3） | P2：选择 pin 校验后重读、Profile/全局配置跟随符号链接分量、无覆盖输出/覆盖 provenance 回归、4A-4 谓词允许基线短路重叠与多记录贡献；P3：全局配置错误负例覆盖、脱敏/闩锁断言偏窄、若干回归断言偏弱。修复轮（`checked_profile` 缓存、dirfd `NOFOLLOW` 分量、基线 provenance 恢复与原始声明归因、闩锁先于选择 I/O、Clap 脱敏、七码/谓词/全局前置条件）已实现并通过快速 Slurm，待完整 Slurm 与独立 Codex CLI 重审；重审通过前不得记为 `ACCEPT*` |
 | 4A-3.3 第三轮（`5984036`/`fc53efb`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1/P2） | 第二轮 1 个 P2 + 7 个 P3 关闭；8 项文档/覆盖 P3 记录在案，其中 5 项（矩阵状态、台账索引、路径枚举、`pending`/list 文档、示例笔误）已修，余 3 项随覆盖选项增量 |
 | 4A-3.3 第二轮（`c389e9c`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1；1 个新 P2） | 首轮 2 个 P2 与 9 个 P3 关闭；新 P2：只接受标量使 `required_capabilities`/`fallbacks` 不可解释（`5984036`/`3553349` 改为只拒绝对象） |
 | 4A-3.3 首轮（`fd359b8`） | `ACCEPT_WITH_LIMITATIONS`（0 个 P1；2 个 P2 + 11 个 P3） | P2：explain 对未授权 Profile 退出 0；`models list --role` 丢弃 `MODEL_ID_UNSAFE`。修复 `c389e9c`/`3553254` |

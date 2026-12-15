@@ -270,6 +270,7 @@ impl Error {
             Self::Config(config::Error::NameInvalid) => Some("PROFILE_NAME_INVALID"),
             Self::Config(config::Error::Duplicate) => Some("CONFIG_SOURCE_CONFLICT"),
             Self::Config(config::Error::Schema) => Some("PROFILE_SCHEMA_INVALID"),
+            Self::Config(config::Error::Path) => Some("PROFILE_CONFIG_INVALID"),
             Self::Config(config::Error::Home)
             | Self::Config(config::Error::Read)
             | Self::Config(config::Error::PolicyDir)
@@ -434,6 +435,32 @@ struct Launch<'a> {
     blockers: Vec<&'static str>,
 }
 
+fn override_latch_missing(command: Option<&Command>) -> bool {
+    let Some(Command::Config { command }) = command else {
+        return false;
+    };
+    match command {
+        ConfigCommand::Validate {
+            role_model,
+            role_effort,
+            dry_run,
+            ..
+        }
+        | ConfigCommand::Show {
+            role_model,
+            role_effort,
+            dry_run,
+            ..
+        }
+        | ConfigCommand::Explain {
+            role_model,
+            role_effort,
+            dry_run,
+            ..
+        } => (!role_model.is_empty() || !role_effort.is_empty()) && !*dry_run,
+    }
+}
+
 pub fn report_error(error: &Error, json: bool) {
     if json && !matches!(error, Error::Output) {
         let mut value = serde_json::json!({
@@ -489,14 +516,20 @@ pub fn run(args: Args) -> Result<u8, Error> {
     };
     // Only commands that can observe a Profile read the selection file.
     // Everything else keeps its pre-existing behaviour and blocker bytes.
-    let selection = match &args.command {
-        Some(Command::Config { .. })
-        | Some(Command::Gate { .. })
-        | Some(Command::Start { .. })
-        | Some(Command::Resume { .. })
-        | Some(Command::Profiles { .. })
-        | Some(Command::Doctor { .. }) => selection::resolve(&config, &project, initialized),
-        _ => Ok(Selection::none()),
+    // When an override is present without the dry-run latch, fail before any
+    // selection or Profile I/O: the latch rejection is the only answer.
+    let selection = if override_latch_missing(args.command.as_ref()) {
+        Ok(Selection::none())
+    } else {
+        match &args.command {
+            Some(Command::Config { .. })
+            | Some(Command::Gate { .. })
+            | Some(Command::Start { .. })
+            | Some(Command::Resume { .. })
+            | Some(Command::Profiles { .. })
+            | Some(Command::Doctor { .. }) => selection::resolve(&config, &project, initialized),
+            _ => Ok(Selection::none()),
+        }
     };
     match args.command {
         None | Some(Command::Status { json: false }) => emit(&status, false, 0),
@@ -830,6 +863,41 @@ fn policy_summary(policy: &Policy) -> PolicySummary {
     }
 }
 
+
+enum ProfileLoadFailure {
+    Invalid(Vec<profile::Violation>),
+    Unknown,
+    Path,
+}
+
+/// Reuses the exact Profile loaded and pin-checked by project selection instead
+/// of reopening the file; an explicit restatement goes through the same cache
+/// when the names match. Only an explicit name different from the selection, a
+/// global default, or an unselected invocation opens the Profile from disk.
+fn load_selected_profile(
+    config: &Config,
+    selection: &SelectionResult,
+    name: &str,
+) -> Result<(profile::Profile, String), ProfileLoadFailure> {
+    let cached = match selection {
+        Ok(selected) if selected.name.as_deref() == Some(name) => {
+            selected.checked_profile.clone()
+        }
+        _ => None,
+    };
+    if let Some(loaded) = cached {
+        return Ok(loaded);
+    }
+    match profile::load_in(&config.profiles, name) {
+        Ok(loaded) => Ok(loaded),
+        Err(profile::LoadError::Invalid(violations)) => {
+            Err(ProfileLoadFailure::Invalid(violations))
+        }
+        Err(profile::LoadError::Unknown) => Err(ProfileLoadFailure::Unknown),
+        Err(profile::LoadError::Path) => Err(ProfileLoadFailure::Path),
+    }
+}
+
 /// Runs STRUCTURE, RESOLVE and AUTHORIZE for one selected Profile. BIND stays
 /// pending because the Runtime contract has no verified handoff yet.
 fn pipeline(
@@ -892,19 +960,19 @@ fn pipeline(
         fail(&mut report, "PROFILE_NOT_RESOLVED", "profile");
         return (report, None);
     };
-    let (mut parsed, path) = match profile::load_at(&config.profiles.dir, &name) {
+    let (mut parsed, path) = match load_selected_profile(config, selection, &name) {
         Ok(loaded) => loaded,
-        Err(profile::LoadError::Invalid(violations)) => {
+        Err(ProfileLoadFailure::Invalid(violations)) => {
             report.state = "FAIL";
             report.validation = "FAIL";
             report.violations = violations;
             return (report, None);
         }
-        Err(profile::LoadError::Unknown) => {
+        Err(ProfileLoadFailure::Unknown) => {
             fail(&mut report, "PROFILE_UNKNOWN", "profile");
             return (report, None);
         }
-        Err(profile::LoadError::Path) => {
+        Err(ProfileLoadFailure::Path) => {
             fail(&mut report, "PROFILE_PATH_INVALID", "profile");
             return (report, None);
         }
@@ -941,8 +1009,8 @@ fn pipeline(
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "policy");
         return (report, None);
     };
-    let changed = overrides.apply(&mut parsed, &registry);
-    let origin = if changed.is_empty() {
+    let applied = overrides.apply(&mut parsed, &registry);
+    let origin = if applied.changed.is_empty() {
         EffectiveOrigin::File
     } else {
         EffectiveOrigin::CliOverride
@@ -953,7 +1021,8 @@ fn pipeline(
         &constraints,
         policy_ref,
         origin,
-        &changed,
+        &applied.changed,
+        &applied.original_declared,
     ) else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "authorization");
         return (report, None);
@@ -1193,7 +1262,7 @@ fn profiles_list(
             None
         }
     };
-    let names = match profile::list_names_at(&config.profiles.dir) {
+    let names = match profile::list_in(&config.profiles) {
         Ok(names) => names,
         // Enumeration is all-or-nothing: any failure would otherwise read as
         // "no Profiles" and pass.
@@ -1217,7 +1286,7 @@ fn profiles_list(
     for (name, path) in names {
         let allowed_for_project = selection::allowed_for_project(config, &name);
         let is_selected = selected.as_deref() == Some(name.as_str());
-        match profile::load_at(&config.profiles.dir, &name) {
+        match profile::load_in(&config.profiles, &name) {
             Ok((parsed, _)) => {
                 let mut entry = ProfileEntry {
                     name,
@@ -1330,9 +1399,22 @@ fn agents_list(config: &Config, project: &Project, json: bool) -> Result<u8, Err
     report.stage = "STRUCTURE";
     report.pending = Vec::new();
     report.provenance = None;
+    let (entries, violations) = agent_entries(config, project, agents::all());
+    report.agents = Some(entries);
+    report.violations = violations;
+    emit(&report, json, 0)
+}
+
+/// Builds the `agents.list` report from the supplied table, keeping the
+/// unregistered-agent branch testable without weakening the frozen table.
+fn agent_entries(
+    config: &Config,
+    project: &Project,
+    table: &[agents::Agent],
+) -> (Vec<AgentEntry>, Vec<profile::Violation>) {
     let mut violations = Vec::new();
     let mut entries = Vec::new();
-    for agent in agents::all() {
+    for agent in table {
         let Some(tool) = cli_tool(agent.cli) else {
             // The frozen table only holds reviewed CLIs; if it grows, report
             // the gap instead of probing another tool's configured path.
@@ -1371,9 +1453,7 @@ fn agents_list(config: &Config, project: &Project, json: bool) -> Result<u8, Err
             executable,
         });
     }
-    report.agents = Some(entries);
-    report.violations = violations;
-    emit(&report, json, 0)
+    (entries, violations)
 }
 
 /// Maps a frozen-table CLI name to the probe target. `None` is a review gap,
@@ -1551,5 +1631,112 @@ mod tests {
         let violation = unregistered_agent("mystery");
         assert_eq!(violation.code, "AGENT_UNREGISTERED");
         assert_eq!(violation.path, "agents.mystery");
+    }
+
+    #[test]
+    fn agents_list_reports_an_unregistered_table_member_without_probing_it() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let project_root = temp.path().join("project");
+        fs::create_dir_all(&project_root).expect("project");
+        let config = Config {
+            home: temp.path().join("home"),
+            cli: config::Executables::default(),
+            policy_dir: temp.path().join("policy"),
+            policy_source: "AUTHORITATIVE",
+            runtime_dir: None,
+            expected_policy_fingerprint: None,
+            profiles: config::ProfileSettings {
+                dir: temp.path().join("profiles"),
+                xdg: None,
+                default: None,
+                project_selection: config::ProjectSelection::Deny,
+                allowed: Vec::new(),
+                require_project_fingerprint: true,
+            },
+            global_source: None,
+        };
+        let project = Project {
+            id: "a".repeat(64),
+            root: project_root,
+            git_common_dir: None,
+            revision: None,
+        };
+        let table = [agents::Agent {
+            cli: "mystery",
+            effort_control: Capability::Unverified,
+        }];
+        let (entries, violations) = agent_entries(&config, &project, &table);
+        assert!(entries.is_empty(), "an unregistered agent is not probed");
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].code, "AGENT_UNREGISTERED");
+        assert_eq!(violations[0].path, "agents.mystery");
+    }
+
+    #[test]
+    fn project_selection_profile_is_reused_without_reopening_the_file() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let xdg = temp.path().join("xdg");
+        let profiles = xdg.join("agyflow/profiles");
+        fs::create_dir_all(&profiles).expect("profiles");
+        let profile_path = profiles.join("standard.toml");
+        fs::write(&profile_path, crate::profile::tests::DOC).expect("profile");
+        let config = Config {
+            home: temp.path().join("home"),
+            cli: config::Executables::default(),
+            policy_dir: temp.path().join("policy"),
+            policy_source: "AUTHORITATIVE",
+            runtime_dir: None,
+            expected_policy_fingerprint: None,
+            profiles: config::ProfileSettings {
+                dir: profiles.clone(),
+                xdg: Some(xdg.clone()),
+                default: None,
+                project_selection: config::ProjectSelection::Allowlist,
+                allowed: vec!["standard".to_owned()],
+                require_project_fingerprint: true,
+            },
+            global_source: None,
+        };
+        let (parsed, _) = profile::load_in(&config.profiles, "standard").expect("load");
+        let expected_fingerprint = profile::fingerprint(&parsed);
+        let expected_sha = parsed.source_sha256.clone();
+        let project_root = temp.path().join("project");
+        let metadata_dir = project_root.join(".agyflow");
+        fs::create_dir_all(&metadata_dir).expect("metadata");
+        let selection_text = format!(
+            "schema = \"agyflow.project-profile\"\nversion = 1\nprofile = \"standard\"\nexpected_profile_fingerprint = \"{expected_fingerprint}\"\n"
+        );
+        fs::write(metadata_dir.join("profile.toml"), selection_text).expect("selection");
+        let project = Project {
+            id: "b".repeat(64),
+            root: fs::canonicalize(&project_root).expect("canonical project"),
+            git_common_dir: None,
+            revision: None,
+        };
+        let selection = selection::resolve(&config, &project, true).expect("selection");
+        assert!(selection.checked_profile.is_some());
+
+        // Replace then remove the Profile after selection: the resolver must
+        // use the checked bytes, not reopen the file.
+        fs::write(&profile_path, crate::profile::tests::DOC.replace("baseline", "changed"))
+            .expect("replace profile");
+        let (reused, _) = load_selected_profile(&config, &Ok(selection.clone()), "standard")
+            .unwrap_or_else(|_| panic!("cached profile must be reused"));
+        assert_eq!(profile::fingerprint(&reused), expected_fingerprint);
+        assert_eq!(reused.source_sha256, expected_sha);
+
+        fs::remove_file(&profile_path).expect("remove profile");
+        let (reused, _) = load_selected_profile(&config, &Ok(selection.clone()), "standard")
+            .unwrap_or_else(|_| panic!("cached profile must survive removal"));
+        assert_eq!(profile::fingerprint(&reused), expected_fingerprint);
+        assert_eq!(reused.source_sha256, expected_sha);
+
+        // Control: without the cached selection the same call would fail.
+        assert!(matches!(
+            load_selected_profile(&config, &Ok(Selection::none()), "standard"),
+            Err(ProfileLoadFailure::Unknown)
+        ));
     }
 }

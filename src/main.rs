@@ -46,13 +46,21 @@ fn main() -> ExitCode {
                 if writeln!(output, "{value}").is_err() {
                     return ExitCode::from(2);
                 }
-            } else if error.print().is_err()
-                || (matches!(
-                    error.kind(),
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) && std::io::stdout().flush().is_err())
-            {
-                return ExitCode::from(2);
+            } else if matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ) {
+                if error.print().is_err() || std::io::stdout().flush().is_err() {
+                    return ExitCode::from(2);
+                }
+            } else {
+                // Parser diagnostics can echo raw argument values, including
+                // override strings, control characters and paths. Text-mode
+                // parse failures use one fixed message instead.
+                let mut output = std::io::stderr().lock();
+                if writeln!(output, "error: invalid command line").is_err() {
+                    return ExitCode::from(2);
+                }
             }
             return ExitCode::from(exit_code);
         }

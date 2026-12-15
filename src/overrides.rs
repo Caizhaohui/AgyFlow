@@ -10,7 +10,7 @@
 //! provenance winner becomes `CLI_OVERRIDE`. The file's Profile fingerprint is
 //! untouched because it is computed from the original document bytes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     gate,
@@ -45,6 +45,16 @@ struct Override {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Overrides {
     entries: Vec<Override>,
+}
+
+/// The exact field paths an override changed, plus whether the original file
+/// declared each of those fields. Provenance needs the pre-override
+/// declaration state: an effort override on a role that omitted `effort`
+/// shadows `BUILTIN`, not `PROFILE`.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct AppliedOverrides {
+    pub(crate) changed: BTreeSet<String>,
+    pub(crate) original_declared: BTreeMap<String, bool>,
 }
 
 impl Overrides {
@@ -116,27 +126,46 @@ impl Overrides {
     /// Applies the overrides to a parsed Profile and returns the exact field
     /// paths that changed, for provenance. A model override also adopts the
     /// Registry entry's CLI and provider: those are properties of the key, not
-    /// caller input. An unknown key changes only `model`, so the resolver
-    /// reports `MODEL_UNKNOWN` and redacts the value.
-    pub(crate) fn apply(&self, profile: &mut Profile, registry: &Registry) -> BTreeSet<String> {
-        let mut changed = BTreeSet::new();
+    /// caller input, and are attributed to the CLI override as well. An
+    /// unknown key changes only `model`, so the resolver reports `MODEL_UNKNOWN`
+    /// and redacts the value.
+    pub(crate) fn apply(
+        &self,
+        profile: &mut Profile,
+        registry: &Registry,
+    ) -> AppliedOverrides {
+        let mut applied = AppliedOverrides::default();
         for entry in &self.entries {
             let Some(binding) = profile.roles.get_mut(entry.slot) else {
                 continue;
             };
             match entry.field {
                 Field::Model => {
+                    let model_path = format!("roles.{}.model", entry.slot);
+                    applied.changed.insert(model_path.clone());
+                    applied.original_declared.insert(model_path, true);
                     binding.model = entry.value.clone();
                     if let Some(model) = registry.model(&entry.value) {
                         binding.agent = model.cli.clone();
                         binding.provider = model.provider.clone().unwrap_or_default();
+                        for field in ["agent", "provider"] {
+                            let path = format!("roles.{}.{field}", entry.slot);
+                            applied.changed.insert(path.clone());
+                            applied.original_declared.insert(path, true);
+                        }
                     }
                 }
-                Field::Effort => binding.effort = Some(entry.value.clone()),
+                Field::Effort => {
+                    let effort_path = format!("roles.{}.effort", entry.slot);
+                    applied
+                        .original_declared
+                        .insert(effort_path.clone(), binding.effort.is_some());
+                    binding.effort = Some(entry.value.clone());
+                    applied.changed.insert(effort_path);
+                }
             }
-            changed.insert(format!("roles.{}.{}", entry.slot, entry.field.name()));
         }
-        changed
+        applied
     }
 }
 

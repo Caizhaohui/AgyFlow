@@ -16,6 +16,8 @@ pub enum Error {
     Home,
     #[error("global configuration is unreadable or not a regular file")]
     Read,
+    #[error("global configuration path is invalid or traverses a symbolic link")]
+    Path,
     #[error("global configuration schema must be 1 or 2")]
     SchemaUnsupported,
     #[error("global configuration has an unknown section or key")]
@@ -76,6 +78,10 @@ pub enum ProjectSelection {
 #[derive(Debug, Clone)]
 pub struct ProfileSettings {
     pub dir: PathBuf,
+    /// `Some` when `dir` is the default `$XDG_CONFIG_HOME/agyflow/profiles`
+    /// location; the XDG root is canonicalised and the two path components are
+    /// opened with `O_NOFOLLOW`. `None` for an explicit absolute `profiles.dir`.
+    pub(crate) xdg: Option<PathBuf>,
     pub default: Option<String>,
     pub project_selection: ProjectSelection,
     pub allowed: Vec<String>,
@@ -105,9 +111,7 @@ impl Config {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .unwrap_or_else(|| home.join(".config"));
-        let path = xdg.join("agyflow/config.toml");
-        let legacy_path = xdg.join("agy-collab/config.toml");
-        let (global, global_source) = read_global(&path, &legacy_path)?;
+        let (global, global_source) = read_global(&xdg)?;
         let Global {
             schema,
             policy_dir,
@@ -175,6 +179,7 @@ impl Config {
 fn default_profiles(xdg: &Path) -> ProfileSettings {
     ProfileSettings {
         dir: xdg.join("agyflow/profiles"),
+        xdg: Some(xdg.to_path_buf()),
         default: None,
         project_selection: ProjectSelection::Deny,
         allowed: Vec::new(),
@@ -190,10 +195,10 @@ fn profiles_settings(profiles: Option<Profiles>, xdg: &Path) -> Result<ProfileSe
         mut allowed,
         require_project_fingerprint,
     } = profiles.unwrap_or_default();
-    let dir = match dir {
-        Some(dir) if dir.is_absolute() => dir,
+    let (dir, xdg_root) = match dir {
+        Some(dir) if dir.is_absolute() => (dir, None),
         Some(_) => return Err(Error::Schema),
-        None => xdg.join("agyflow/profiles"),
+        None => (xdg.join("agyflow/profiles"), Some(xdg.to_path_buf())),
     };
     let default = match default {
         Some(name) if crate::profile::name_pattern_ok(&name) => Some(name),
@@ -228,6 +233,7 @@ fn profiles_settings(profiles: Option<Profiles>, xdg: &Path) -> Result<ProfileSe
     }
     Ok(ProfileSettings {
         dir,
+        xdg: xdg_root,
         default,
         project_selection,
         allowed,
@@ -267,7 +273,11 @@ const PROFILE_KEYS: [&str; 5] = [
 /// schema, an unknown section or key, and a structural defect each get their
 /// own code instead of collapsing into one opaque failure.
 fn parse_global(data: &str) -> Result<Global, Error> {
-    let root: toml::Table = toml::from_str(data).map_err(|_| Error::Schema)?;
+    let root: toml::Table = match toml::from_str(data) {
+        Ok(root) => root,
+        Err(error) if error.message().contains("duplicate key") => return Err(Error::Duplicate),
+        Err(_) => return Err(Error::Schema),
+    };
     let schema = match root.get("schema").and_then(toml::Value::as_integer) {
         Some(schema @ (1 | 2)) => schema,
         Some(_) => return Err(Error::SchemaUnsupported),
@@ -288,25 +298,68 @@ fn parse_global(data: &str) -> Result<Global, Error> {
     {
         return Err(Error::UnknownField);
     }
+    if let Some(cli) = root.get("cli").and_then(toml::Value::as_table)
+        && cli
+            .keys()
+            .any(|key| !matches!(key.as_str(), "agy" | "opencode" | "codex"))
+    {
+        return Err(Error::UnknownField);
+    }
     // `serde` still owns type checking and rejects a non-table `[profiles]`.
     toml::Value::Table(root)
         .try_into()
         .map_err(|_| Error::Schema)
 }
 
-fn read_global(path: &Path, legacy_path: &Path) -> Result<(Global, GlobalSource), Error> {
-    for candidate in [path, legacy_path] {
-        match read_text(candidate) {
-            Ok(data) => {
-                let global = parse_global(&data)?;
-                let sha256 = format!("{:x}", Sha256::digest(data.as_bytes()));
-                return Ok((global, Some((candidate.to_path_buf(), sha256))));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(Error::Read),
+fn read_global(xdg: &Path) -> Result<(Global, GlobalSource), Error> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    use rustix::io::Errno;
+
+    const DIR_FLAGS: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+    const FILE_FLAGS: OFlags = OFlags::RDONLY
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::NONBLOCK)
+        .union(OFlags::CLOEXEC);
+
+    let canonical = match fs::canonicalize(xdg) {
+        Ok(root) => root,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(default_global());
         }
+        Err(_) => return Err(Error::Path),
+    };
+    let root = open(&canonical, DIR_FLAGS, Mode::empty()).map_err(|_| Error::Path)?;
+    for component in ["agyflow", "agy-collab"] {
+        let dir = match openat(&root, component, DIR_FLAGS, Mode::empty()) {
+            Ok(dir) => dir,
+            Err(Errno::NOENT) => continue,
+            Err(_) => return Err(Error::Path),
+        };
+        let file = match openat(&dir, "config.toml", FILE_FLAGS, Mode::empty()) {
+            Ok(file) => fs::File::from(file),
+            Err(Errno::NOENT) => continue,
+            Err(_) => return Err(Error::Path),
+        };
+        let data = read_file(file).map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                Error::Path
+            } else {
+                Error::Read
+            }
+        })?;
+        let global = parse_global(&data)?;
+        let sha256 = format!("{:x}", Sha256::digest(data.as_bytes()));
+        let candidate = xdg.join(component).join("config.toml");
+        return Ok((global, Some((candidate, sha256))));
     }
-    Ok((
+    Ok(default_global())
+}
+
+fn default_global() -> (Global, GlobalSource) {
+    (
         Global {
             schema: 1,
             policy_dir: None,
@@ -316,7 +369,7 @@ fn read_global(path: &Path, legacy_path: &Path) -> Result<(Global, GlobalSource)
             profiles: None,
         },
         None,
-    ))
+    )
 }
 
 pub fn read_text(path: &Path) -> io::Result<String> {
