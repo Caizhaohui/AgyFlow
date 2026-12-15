@@ -1,6 +1,6 @@
 # Profile 选择验证报告（Batch 4A-3.4）
 
-本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED / RE_REVIEW_PENDING`（首轮、第二轮与第三轮复审的 P2/P3 已修复并通过完整 Slurm `7633e3e`/`3558666`；第四轮独立复审待执行，证据见 [验证记录](VALIDATION_EVIDENCE.md)）。
+本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED / RE_REVIEW_PENDING`（首轮、第二轮与第三轮复审的 P2/P3 已修复并通过完整 Slurm `7633e3e`/`3558666`；第四轮复审 `AMEND_REQUIRED` 仅涉及 4A-4 文档与测试计数，已修订待第五轮独立复审，证据见 [验证记录](VALIDATION_EVIDENCE.md)）。
 
 ## 1. 结论
 
@@ -200,5 +200,5 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 |---|---|
 | 代码提交 | `7633e3e`（第三轮修复 `205086c`；完整证据见 [验证记录](VALIDATION_EVIDENCE.md)） |
 | Slurm 作业 | `3558666`（92 单元 / 47 CLI / 3 退出码 / 34 Python；失败作业 `3558654` 由 `7633e3e` 修复） |
-| 测试计数 | 91 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python = 175（完整 Slurm `e516657`/`3558606` 通过；产物与 revision 见 [验证记录](VALIDATION_EVIDENCE.md)） |
+| 测试计数 | 92 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python = 176（完整 Slurm `7633e3e`/`3558666` 通过；产物与 revision 见 [验证记录](VALIDATION_EVIDENCE.md)） |
 | 生产状态影响 | 无；所有用例在隔离 fixture（独立 HOME、XDG、策略目录、Git 工作树）中运行 |

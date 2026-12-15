@@ -2,7 +2,7 @@
 
 本文件定义 Profile 授权记录的**格式、判定谓词、生命周期与验证矩阵**，供独立复审与批准。本批次**不创建**任何授权记录，**不修改**授权入口，**不新增**二进制或数据库。AgyFlow 只校验记录，不签发记录。
 
-状态：`DESIGNED / PENDING_APPROVAL`（第三轮独立复审 `AMEND_REQUIRED` 后已修订，待第四轮复审与批准）。本次修订补齐最终有效绑定上的 M1–M10 强制 validation 门、全局重复/歧义前置条件、单记录贡献规则、共享 `worktree_id` 派生、七码完整词表、单码优先级、Runtime v2 全记录集复核与唯一 reason 映射、归一化指纹 `F(E_rec, A_req)` 的优先级 1 防掩盖规则，以及唯一贡献记录的存在性/`id`/`sha256` 绑定；批准前不得实现。
+状态：`DESIGNED / PENDING_APPROVAL`（第三、四轮独立复审 `AMEND_REQUIRED` 后已修订，待下一轮复审与批准）。本规范已补齐最终有效绑定上的 M1–M10 强制 validation 门、全局重复/歧义前置条件、单记录贡献规则、共享 `worktree_id` 派生、七码完整词表、单码优先级、Runtime v2 单次一致快照与全记录集复核、唯一 reason 映射、归一化指纹 `F(E_rec, A_req)` 的优先级 1 防掩盖规则、仅工作树不匹配的优先级 2 候选定义，以及唯一贡献记录的存在性/`id`/`sha256` 绑定；批准前不得实现。
 
 ## 1. 问题与范围
 
@@ -129,18 +129,30 @@ validation(E) = PASS ⇔
     # M2 强制 effort、M4 回退链、M5 Registry 授权、M6 Provider 排除等
     # 都针对最终有效 E 重新求值，绝不沿用 ROUTING 原始路由的旧结论。
 
-binding_match(r, E) ⇔
+binding_match_core(r, E) ⇔
     r.profile_fingerprint      == E.profile.fingerprint
   ∧ r.policy_fingerprint       == E.policy.fingerprint
   ∧ r.constraints_fingerprint  == E.constraints.fingerprint
   ∧ r.project_id               == project.id
-  ∧ (r.worktree_id 缺省 ∨ r.worktree_id == project.worktree_id)
+    # 不含 worktree_id 谓词；用于 §9.1 优先级 2 识别「仅工作树不匹配」
+
+worktree_match(r, E) ⇔
+    (r.worktree_id 缺省 ∨ r.worktree_id == project.worktree_id)
+
+binding_match(r, E) ⇔ binding_match_core(r, E) ∧ worktree_match(r, E)
 
 active(r, E, t) ⇔
     binding_match(r, E)
   ∧ r.id ∉ revocations
   ∧ t ≥ r.not_before − 60s
   ∧ t <  r.expires_at + 60s
+
+active_candidate(r, E, t) ⇔
+    binding_match_core(r, E)
+  ∧ r.id ∉ revocations
+  ∧ t ≥ r.not_before − 60s
+  ∧ t <  r.expires_at + 60s
+    # 仅用于 §9.1 优先级 2 分类：先识别候选贡献，再应用 worktree 谓词
 
 cover(r, s, E, t) ⇔ active(r, E, t) ∧ s ∈ r.roles
 
@@ -163,6 +175,10 @@ dev(E) ⇔ { s ∈ SIX_AUTHORIZED_SLOTS | E.roles[s].model ≠ ROUTING.roles[s].
 
 contributors(R, E, t) ⇔
     { r ∈ R | active(r, E, t) ∧ roles(r) ∩ dev(E) ≠ ∅ }
+
+contributors_candidate(R, E, t) ⇔
+    { r ∈ R | active_candidate(r, E, t) ∧ roles(r) ∩ dev(E) ≠ ∅ }
+    # 仅用于 §9.1 优先级 2；正常 gate 仍使用 contributors
 
 ambiguous(R, E, t) ⇔
     overlapping(R, E, t) ∨ |contributors(R, E, t)| > 1
@@ -255,21 +271,21 @@ reason = "复审发现绑定与预期不符"
 
 Runtime 契约 v2 必须在派发决策的同一事务内执行以下复核，且不得只重读信封中的贡献记录：
 
-1. **完整记录集**：重新枚举 `authorizations/` 下全部 `*.toml` 与 `revoked.toml`，重新执行结构/编码/大小/符号链接、全目录 `id` 唯一、全局 `overlapping`/`contributors`/重复与歧义检查，并重新判定全部槽位。即使 Profile 完全等于 ROUTING 基线、信封没有 `authorization_record`，也必须执行完整记录集检查，以发现校验后新增的重叠、歧义或重复记录；只重读贡献记录会漏掉这些情况。
+1. **单次一致快照与完整记录集**：在派发事务内**一次**读取 `authorizations/` 下全部 `*.toml` 字节与 `revoked.toml` 字节，形成不可变记录集快照 `R_snap`；结构/编码/大小/符号链接校验、全目录 `id` 唯一、全局 `overlapping`/`contributors`/重复与歧义检查、贡献记录筛选、原始字节摘要均只能使用这同一个 `R_snap`，不得先评估决策再第二次重读某个文件并把第二次字节摘要与第一次决策配对。读取后、提交前必须复核目录项集合与每个文件 inode/大小/mtime（或等价快照完整性）未变化；若任何变化，必须从头完整重试步骤 1；重试仍不一致则失败关闭（`ROUTE_UNAUTHORIZED`），不得混用两个快照。即使 Profile 完全等于 ROUTING 基线、信封没有 `authorization_record`，也必须执行完整记录集检查，以发现校验后新增的重叠、歧义或重复记录；只重读贡献记录会漏掉这些情况。
 2. **最终绑定复核**：按 §6 在最终有效绑定上重新执行 M1–M10 validation，重算最终绑定 `E_rec` 与其判定 `A_rec`。为区分「绑定输入被改」与「仅记录/工作树拒绝改变了 `authorization` 字段」，优先级 1 的指纹比较使用归一化指纹 `F(E_rec, A_req)`：把信封声明的 `authorization` 结果 `A_req` 代入重算得到的最终绑定后按 Schema §7.1 求指纹，再与请求 `effective_config_fingerprint` 比较。`E_rec` 的 roles/profile/policy/constraints/参数等任何非授权输入变化都会使 `F(E_rec, A_req)` 与请求不一致并触发优先级 1；若差异**仅**来自记录/工作树拒绝使 `A_rec` 从 `AUTHORIZED` 翻为 `NOT_AUTHORIZED`（§10），则 `F(E_rec, A_req)` 与请求一致，优先级 1 不触发，交由优先级 2/3 报告真实原因。
-3. **贡献记录重算**：从同一次完整枚举与求值的记录集计算 `contributors(R, E_rec, t)`（第 1 步保证基数 ≤ 1），重读其原始字节并重新检查其生命周期、撤销、`project_id`、`worktree_id` 与三个指纹；不得只重读信封指向的文件而跳过第 1 步。
-4. **贡献记录绑定**：信封 `authorization_record` 必须与第 3 步重算出的唯一贡献记录精确一致：
-   - 唯一贡献记录存在 → 信封必须出现 `authorization_record`，且其 `id` 等于该记录 `id`、`sha256` 等于该记录原始字节摘要；省略 `authorization_record`、省略 `id`/`sha256`、`id` 不同、或摘要指向其它记录都失败关闭。
-   - 无贡献记录 → 信封不得出现 `authorization_record`；出现即失败关闭。
+3. **贡献记录重算**：从同一 `R_snap` 计算 `contributors(R_snap, E_rec, t)`（第 1 步保证基数 ≤ 1），在同一快照内检查该记录的生命周期、撤销、`project_id`、`worktree_id` 与三个指纹，并使用 `R_snap` 中该记录的原始字节计算摘要；不得只重读信封指向的文件而跳过第 1 步，也不得从快照之外再次读取摘要。
+4. **贡献记录绑定**：信封 `authorization_record` 必须与第 3 步基于同一 `R_snap` 重算出的唯一贡献记录精确一致：
+   - 唯一贡献记录存在 → 信封必须出现 `authorization_record`，且其 `id` 等于该记录 `id`、`sha256` 等于 `R_snap` 中该记录原始字节摘要；省略 `authorization_record`、省略 `id`/`sha256`、`id` 不同、或摘要指向其它记录都失败关闭。
+   - 无贡献记录 → 信封不得出现 `authorization_record`；出现即失败关闭（仅 `worktree_id` 不匹配的候选记录除外，见下表优先级 2）。
    该比对不能因两条不同记录具有相同 `effective_fingerprint`（§10）而省略；指纹只编码判定，记录身份只由 `authorization_record` 绑定。
 
 失败时只输出**一个** v2 reason，按以下固定优先级判定（每一步命中即停止，不得同时输出第二个码）：
 
 | 优先级 | 条件 | 唯一 reason |
 |---|---|---|
-| 1 | 信封出现 `authorization_record.sha256`，且同 `id` 的唯一重读记录存在但其原始字节 SHA-256 与信封值不一致；**或** `request.effective_config_fingerprint` ≠ `F(E_rec, A_req)`（即除 `authorization` 结果外，最终绑定输入/指纹被改变） | `EFFECTIVE_CONFIG_MISMATCH` |
-| 2 | 无优先级 1 失败；记录结构/重复/歧义/生命周期/撤销/项目/三个指纹均无失败、贡献记录存在性与 `id`/`sha256` 绑定均一致，但记录出现的 `worktree_id` 不等于当前工作树派生值，或请求 `worktree` 与有效配置绑定的 worktree 不一致 | `WORKTREE_CONFIG_MISMATCH` |
-| 3 | 其余任何记录集、贡献记录绑定或路由失败（`INVALID` / `DUPLICATE` / `AMBIGUOUS` / `REVOKED` / `NOT_YET_VALID` / `EXPIRED` / 指纹或项目 `MISMATCH` / 多贡献 / 路由未授权；以及记录背书的授权省略 `authorization_record`/`id`/`sha256`、无贡献却携带 `authorization_record`、`id` 不同，或替换为另一条贡献记录——即使两者 `effective_fingerprint` 相同） | `ROUTE_UNAUTHORIZED` |
+| 1 | 信封出现 `authorization_record.sha256`，且同 `id` 的唯一记录存在于 `R_snap` 但其原始字节 SHA-256 与信封值不一致；**或** `request.effective_config_fingerprint` ≠ `F(E_rec, A_req)`（即除 `authorization` 结果外，最终绑定输入/指纹被改变） | `EFFECTIVE_CONFIG_MISMATCH` |
+| 2 | 无优先级 1 失败；记录集结构/重复/重叠/生命周期/撤销/项目/三个指纹均无失败；`contributors_candidate(R_snap, E_rec, t)` 恰为一条候选记录且信封 `authorization_record` 的 `id`/`sha256` 与该候选记录一致（应用 `worktree_match` 之前判定），但该候选记录的 `worktree_id` 不等于当前工作树派生值，或请求 `worktree` 与有效配置绑定的 worktree 不一致 | `WORKTREE_CONFIG_MISMATCH` |
+| 3 | 其余任何记录集、贡献记录绑定或路由失败（`INVALID` / `DUPLICATE` / `AMBIGUOUS` / `REVOKED` / `NOT_YET_VALID` / `EXPIRED` / 指纹或项目 `MISMATCH` / 多贡献 / 路由未授权；以及记录背书的授权省略 `authorization_record`/`id`/`sha256`、无贡献却携带 `authorization_record`（不含优先级 2 的仅工作树不匹配候选）、`id` 不同，或替换为另一条贡献记录——即使两者 `effective_fingerprint` 相同） | `ROUTE_UNAUTHORIZED` |
 
 分类断言（B36 逐例只允许表中的唯一 reason）：
 
