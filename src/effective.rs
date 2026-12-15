@@ -403,6 +403,25 @@ pub(crate) fn resolve_with_context(
             "roles.R7_SCIENTIFIC_ANALYST.fallbacks".to_string(),
         ));
     }
+    // V4.2 reserves the second developer fallback key for fallback use only.
+    let secondary_fallback = constraints
+        .developer_fallback_models()
+        .get(1)
+        .map(String::as_str);
+    for slot in profile::AUTHORIZED_SLOTS {
+        let Some(role) = roles.get(slot) else {
+            continue;
+        };
+        if Some(role.model.as_str()) == secondary_fallback {
+            let path = format!("roles.{slot}.model");
+            if !violations
+                .iter()
+                .any(|item| item.code == "MODEL_NOT_AUTHORIZED_FOR_ROLE" && item.path == path)
+            {
+                violations.push(violation("MODEL_NOT_AUTHORIZED_FOR_ROLE", path));
+            }
+        }
+    }
     // Schema §8.1: primary bindings must be unique across authorized roles,
     // judged by the Registry execution identity (CLI, provider, raw model_id)
     // rather than only the Registry key so aliases cannot duplicate a route.
@@ -2273,6 +2292,36 @@ effort = "high"
         assert_eq!(result.authorization, "NOT_AUTHORIZED");
         assert!(codes(&result).contains(&"FALLBACK_DUPLICATE"));
         fs::remove_file(records.join("fallback-alias.toml")).expect("remove");
+
+        // DeepSeek Flash is reserved for developer secondary fallback only and
+        // cannot be authorized as a primary even when a Registry scope grants it.
+        let flash_primary_profile = PROFILE.replace(
+            "[roles.R2_ARCHITECT]\nagent = \"codex\"\nprovider = \"chatgpt-plus\"\nmodel = \"codex_gpt_6_2_astra\"\neffort = \"high\"\nrequired_capabilities = [\"model_call\", \"read_only\", \"effort_control\"]",
+            "[roles.R2_ARCHITECT]\nagent = \"opencode\"\nprovider = \"deepseek\"\nmodel = \"opencode_deepseek_flash\"\neffort = \"high\"",
+        );
+        assert_ne!(flash_primary_profile, PROFILE);
+        let flash_primary_fp = profile::fingerprint(&profile(&flash_primary_profile));
+        write_test_record(
+            &records,
+            "flash-primary.toml",
+            "auth-m5-flash-primary",
+            &flash_primary_fp,
+            &project.id,
+            None,
+            &["R2_ARCHITECT"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let flash_registry = registry::parse(&REGISTRY.replace(
+            "  opencode_deepseek_flash:\n    cli: opencode\n    provider: deepseek\n    model_id: deepseek-flash\n    default_effort: medium\n    supported_efforts: [low, medium, high]\n    enabled: true\n    fallback_eligible: true\n    authorization_scope: [R3_SECONDARY_QUOTA_FALLBACK, R4_SECONDARY_QUOTA_FALLBACK]",
+            "  opencode_deepseek_flash:\n    cli: opencode\n    provider: deepseek\n    model_id: deepseek-flash\n    default_effort: high\n    supported_efforts: [low, medium, high]\n    enabled: true\n    fallback_eligible: true\n    authorization_scope: [R2_ARCHITECT, R3_SECONDARY_QUOTA_FALLBACK, R4_SECONDARY_QUOTA_FALLBACK]",
+        ))
+        .expect("flash-primary registry");
+        let result = resolve_recorded(&flash_primary_profile, &flash_registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"MODEL_NOT_AUTHORIZED_FOR_ROLE"));
+        fs::remove_file(records.join("flash-primary.toml")).expect("remove");
 
         // M2/M4/M5/M6 on the recorded dev profile.
         let dev = dev_profile();

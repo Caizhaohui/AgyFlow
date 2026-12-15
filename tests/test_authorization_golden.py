@@ -128,7 +128,7 @@ def reason_ok(value: object) -> bool:
         return False
     if "://" in value:
         for segment in value.split("://")[1:]:
-            authority = re.split(r"[\s\"'<>()]", segment, maxsplit=1)[0]
+            authority = re.split(r"\s", segment, maxsplit=1)[0]
             before_path = authority.split("/", 1)[0]
             if "@" in before_path:
                 userinfo, _host = before_path.rsplit("@", 1)
@@ -337,7 +337,7 @@ def parse_revocations(text: str) -> tuple[set[str], bool]:
         if entry["id"] in ids:
             ok = False
         ids.add(entry["id"])
-    return ids, ok
+    return (ids, True) if ok else (set(), False)
 
 
 def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str, str, str]], bool]:
@@ -658,6 +658,15 @@ class AuthorizationGoldenTests(unittest.TestCase):
             self.assertIsNone(parsed, version)
         self.assertIsNone(ID_RE.match("auth-good-id\n"))
         self.assertIsNone(parse_timestamp("2026-12-15T00:00:0\u0660Z"))
+        self.assertIsNone(parse_timestamp("0000-01-01T00:00:00Z"))
+        duplicate_revocations = (
+            'schema = "agyflow.authorization-revocations"\nversion = 1\n'
+            '[[revoked]]\nid = "auth-golden-gv1"\nrevoked_at = "2026-12-10T00:00:00Z"\nreason = "a"\n'
+            '[[revoked]]\nid = "auth-golden-gv1"\nrevoked_at = "2026-12-11T00:00:00Z"\nreason = "b"\n'
+        )
+        ids, ok = parse_revocations(duplicate_revocations)
+        self.assertFalse(ok)
+        self.assertEqual(ids, set())
 
     def test_reason_rejects_credentials_and_unicode_line_separators(self) -> None:
         self.assertTrue(reason_ok("golden fixture authorization"))
@@ -672,6 +681,8 @@ class AuthorizationGoldenTests(unittest.TestCase):
             '{"password":"fixture-value"}',
             "see https://user:fixture-value@example.com/path",
             "see https://user:fixture,value@example.com/path",
+            "see https://user:fixture(value)@example.com/path",
+            "see https://user:fixture'value@example.com/path",
             "api_key=abc123",
             "Bearer token",
             "-----BEGIN PRIVATE KEY-----",

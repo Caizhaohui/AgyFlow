@@ -661,6 +661,21 @@ fn registry_effort_policy_version_and_independence_are_required()
     assert_eq!(value["registry"], "PASS");
     assert_eq!(value["validation"], "FAIL");
 
+    // DeepSeek Flash may carry only the two developer secondary fallback
+    // scopes; adding a primary scope must fail policy validation while the
+    // Registry itself still parses.
+    let flash_extra_scope = source
+        .replace(
+            "  opencode_deepseek_flash:\n    cli: opencode\n    provider: fixture\n    model_id: fixture/deepseek\n    default_effort: none\n    supported_efforts: [none]\n    enabled: true\n    fallback_eligible: true\n    authorization_scope: [R3_SECONDARY_QUOTA_FALLBACK, R4_SECONDARY_QUOTA_FALLBACK]",
+            "  opencode_deepseek_flash:\n    cli: opencode\n    provider: fixture\n    model_id: fixture/deepseek\n    default_effort: high\n    supported_efforts: [high]\n    enabled: true\n    fallback_eligible: true\n    authorization_scope: [R2_ARCHITECT, R3_SECONDARY_QUOTA_FALLBACK, R4_SECONDARY_QUOTA_FALLBACK]",
+        );
+    assert_ne!(flash_extra_scope, source);
+    fs::write(&registry, &flash_extra_scope)?;
+    let (output, value) = f.policy()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(value["registry"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
+
     fs::write(&registry, &source)?;
     fs::remove_file(registry)?;
     assert_eq!(f.policy()?.1["registry"], "FAIL");

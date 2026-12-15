@@ -919,13 +919,7 @@ fn reason_ok(value: &str) -> bool {
     }
     if value.contains("://") {
         for segment in value.split("://").skip(1) {
-            let authority = segment
-                .split(|character: char| {
-                    character.is_whitespace()
-                        || matches!(character, '"' | '\'' | '<' | '>' | '(' | ')')
-                })
-                .next()
-                .unwrap_or("");
+            let authority = segment.split(char::is_whitespace).next().unwrap_or("");
             let before_path = authority.split('/').next().unwrap_or(authority);
             if let Some((userinfo, _host)) = before_path.rsplit_once('@')
                 && userinfo.contains(':')
@@ -1051,6 +1045,9 @@ pub(crate) fn parse_timestamp(value: &str) -> Option<i64> {
         Some(result)
     };
     let year = field(0, 4)?;
+    if year == 0 {
+        return None;
+    }
     let month = field(5, 7)?;
     let day = field(8, 10)?;
     let hour = field(11, 13)?;
@@ -1205,6 +1202,12 @@ mod tests {
     }
 
     #[test]
+    fn timestamp_year_zero_is_rejected() {
+        assert!(parse_timestamp("0000-01-01T00:00:00Z").is_none());
+        assert!(parse_timestamp("0001-01-01T00:00:00Z").is_some());
+    }
+
+    #[test]
     fn record_fields_are_strict_and_self_reference_is_rejected() {
         let (_temp, records, _unused, project) = fixture();
         write(
@@ -1323,6 +1326,20 @@ mod tests {
                 base.replace(
                     "golden fixture reason",
                     "see https://user:fixture,value@example.com/path",
+                ),
+            ),
+            (
+                "reason_credential_url_parens",
+                base.replace(
+                    "golden fixture reason",
+                    "see https://user:fixture(value)@example.com/path",
+                ),
+            ),
+            (
+                "reason_credential_url_apostrophe",
+                base.replace(
+                    "golden fixture reason",
+                    "see https://user:fixture'value@example.com/path",
                 ),
             ),
             (

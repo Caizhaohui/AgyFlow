@@ -416,6 +416,18 @@ impl Contract {
                         "deepseek/deepseek-flash" | "deepseek-flash"
                     ))
         });
+        let deepseek_flash_is_fallback_only =
+            registry
+                .model("opencode_deepseek_flash")
+                .is_none_or(|model| {
+                    !model.enabled
+                        || model.authorization_scope.iter().all(|scope| {
+                            matches!(
+                                scope.as_str(),
+                                "R3_SECONDARY_QUOTA_FALLBACK" | "R4_SECONDARY_QUOTA_FALLBACK"
+                            )
+                        })
+                });
         let mut enabled_bindings = BTreeSet::new();
         let every_enabled_binding_is_unique = registry.models.values().all(|model| {
             !model.enabled
@@ -452,6 +464,7 @@ impl Contract {
             && every_enabled_model_is_authorized
             && no_unauthorized_deepseek_is_enabled
             && every_enabled_binding_is_unique
+            && deepseek_flash_is_fallback_only
             && [
                 (&self.controller, false),
                 (&self.complex_developer, false),

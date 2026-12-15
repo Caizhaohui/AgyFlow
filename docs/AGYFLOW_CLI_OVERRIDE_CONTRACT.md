@@ -102,8 +102,8 @@ Profile 名称解析优先级（4A-3.4 起）：
 
 | 码 | 含义 |
 |---|---|
-| `0` | 结构校验 PASS，且（若适用）授权记录成立、`authorization = AUTHORIZED` |
-| `2` | 任意违规、未授权、未绑定、覆盖被拒绝、输出写入失败 |
+| `0` | 结构/绑定校验 PASS，且（config `validate`/`show`/`explain`）`validation = PASS` 且 `authorization = AUTHORIZED`（不要求 `binding`；非阻断记录生命周期诊断如 `AUTHORIZED` 基线下的 `EXPIRED` 不改变退出码）；`profiles`/`roles`/`agents`/`models list` 与 `policy` 按各自成功条件 |
+| `2` | 阻断性失败：`validation = FAIL`、`authorization = NOT_AUTHORIZED`、`gate`/`start`/`resume` 阻断、覆盖被拒绝、输出写入失败；`policy` 在 `validation != PASS` 或 `runtime.binding != PASS` 时亦为 2 |
 
 沿用现有约定：`policy` 在 `validation != PASS` 或 `runtime.binding != PASS` 时返回 2。新命令不引入第三个退出码，避免调用方需要新增分支。
 
