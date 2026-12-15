@@ -416,7 +416,7 @@ forbid_additional = true
 11. 授权：按 §7.2 谓词判定。
 12. 生成规范化 Effective Configuration 与指纹。
 
-任一步失败 → `validation = FAIL`，命令退出码 2；第 11 步失败时结构可为 `NOT_AUTHORIZED`，仍退出 2。
+第 1–10 步任一失败 → `validation = FAIL`，命令退出码 2；第 11 步授权谓词/记录集失败（第 1–10 步通过时）→ `validation = PASS`、`authorization = NOT_AUTHORIZED`，仍退出 2。`config validate/show/explain` 与 `profiles list` 行的 `validation` 字段反映同一 Schema §6 步骤 1–10 结果（`validation(E)` 含最终有效绑定的 E1–E5/M1–M10；记录集/授权判定为独立 `authorization` 结果）。
 
 ### 6.1 路径读取原语（冻结）
 
@@ -479,23 +479,31 @@ effective_fingerprint = sha256("agyflow/effective-config/v1\0" || u64be(len(E)) 
 ### 7.2 授权谓词（冻结）
 
 ```text
-AUTHORIZED(profile) ⇔
-  ∀ slot ∈ {R0_CONTROLLER, R2_ARCHITECT, R3_PRIMARY_DEVELOPER,
-             R4_SECONDARY_DEVELOPER, R7_SCIENTIFIC_ANALYST,
-             R8_INDEPENDENT_REVIEWER}:
-    (a) roles[slot].model == ROUTING.roles[slot].primary
-    (b) roles[slot].fallbacks 的 key 序列与 ROUTING 的回退序列逐项相等（数量、顺序、key 全部相等）
-    (c) slot ∈ MANDATED 时 roles[slot].effort == MANDATED[slot]；R3/R4 无强制值
+binding_ok(slot) ⇔
+    (a) roles[slot].fallbacks 的 key 序列与 ROUTING 的回退序列逐项相等（数量、顺序、key 全部相等）
+    (b) slot ∈ MANDATED 时 roles[slot].effort == MANDATED[slot]；R3/R4 无强制值
         MANDATED = {R0: medium, R2: high, R7: high, R8: high}
         （R2 取自 ROUTING `effort`；R8 取自 ROUTING `routine_effort`/`critical_effort`；
           R0/R7 由 v4.2-contract 与 E3 强制，ROUTING 不声明这两槽位 effort）
-    (d) roles[slot].agent == MODEL_REGISTRY[model].cli
+    (c) roles[slot].agent == MODEL_REGISTRY[roles[slot].model].cli
+
+slot_authorized(slot) ⇔
+    binding_ok(slot)
+  ∧ ( roles[slot].model == ROUTING.roles[slot].primary
+      ∨ ∃! r ∈ R: cover(r, slot, E, t) )
+
+AUTHORIZED(E) ⇔
+    validation(E) == PASS
+  ∧ record_gate(R, E, t)
+  ∧ ∀ slot ∈ {R0_CONTROLLER, R2_ARCHITECT, R3_PRIMARY_DEVELOPER,
+               R4_SECONDARY_DEVELOPER, R7_SCIENTIFIC_ANALYST,
+               R8_INDEPENDENT_REVIEWER}: slot_authorized(slot)
 ```
 
-- 谓词是**唯一**授权判定；不存在「只比较模型就放行」的实现空间。最终有效绑定上的完整授权谓词（`validation(E)` 全局门 = 文档/schema/Registry/约束集/E1–E5/M1–M10 全部在最终 `E.roles` 上通过；`record_gate` = 记录集结构合法、全目录 `id` 唯一、无重叠/多贡献歧义；`slot_authorized` = `binding_ok` 且主模型等值或恰被唯一生效记录覆盖）以 [授权记录规范 §6](AGYFLOW_AUTHORIZATION_RECORD_SPEC.md#6-判定谓词全局前置条件--逐槽位4a-4-冻结候选) 为准；记录只能替换逐槽位主模型等值，不得放宽本谓词其余项、M1–M10 或 Registry 授权，且记录集是全局前置条件（即使所有槽位等于基线也检查重复/歧义）。
+- 谓词是**唯一**授权判定；不存在「只比较模型就放行」的实现空间。最终有效绑定上的完整授权谓词（`validation(E)` 全局门 = 文档/schema/Registry/约束集/E1–E5/M1–M10 全部在最终 `E.roles` 上通过；`record_gate` = 记录集结构合法、全目录 `id` 唯一、无重叠/多贡献歧义；`slot_authorized` = `binding_ok` 且主模型等值或恰被唯一生效记录覆盖）以 [授权记录规范 §6](AGYFLOW_AUTHORIZATION_RECORD_SPEC.md#6-判定谓词全局前置条件--逐槽位4a-4-冻结候选) 为准；记录只能替换逐槽位主模型 `ROUTING.primary` 等值，不得放宽 `binding_ok`、M1–M10 或 Registry 授权，且记录集是全局前置条件（即使所有槽位等于基线也检查重复/歧义）。
 - `timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency` **不是**授权值：它们受 §3.3 上限钳制，参与 `effective_fingerprint`，但不参与 `AUTHORIZED` 判定。因此改小或改大这些参数既不能获得新路由，也不会把未授权路由「洗白」。
 - 谓词成立 → `AUTHORIZED`。谓词不成立 → `NOT_AUTHORIZED`；偏离槽位仅在存在有效且唯一的授权记录覆盖时可按记录授权，否则退回主模型必须等于 `ROUTING.primary` 的基线路径。方案 B 独立 `authorizations/*.toml`、撤销列表、生命周期与诊断优先级见 [授权记录规范](AGYFLOW_AUTHORIZATION_RECORD_SPEC.md)；七个追加码在 §8.1，记录信封 `authorization_record` 在 §7.3。
-- 谓词 ∧ §3.5 E1/E2/E3 成立的 Profile，在**授权相关字段**（`model`、`effort`、`fallbacks` key 序列、`agent`）上与未选择 Profile 时的内置默认绑定相同。执行参数（`timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency`）、`required_capabilities`、`binding_source` **不受**谓词约束，因此合法的收紧型 Profile 仍然 `AUTHORIZED`。这是**授权判定**的等价，不是 `gate` 输出的等价：此类 Profile 仍会因 Runtime 未绑定而追加 `PROFILE_UNBOUND`（[CLI §3.1](AGYFLOW_CLI_OVERRIDE_CONTRACT.md#31-gate--start--resume)）。
+- 无记录覆盖的主模型必须等于 `ROUTING.primary`，其余授权相关字段（`effort`、`fallbacks` key 序列、`agent`）始终与 §3.5/§3.6 的强制值和 Registry 等式一致；唯一记录覆盖的槽位只允许 `roles[slot].model` 偏离基线到 Registry 已授权的同一槽位模型（`binding_ok` 其余项不变）。执行参数（`timeout_s`、`max_attempts`、`max_repair_rounds`、`concurrency`）、`required_capabilities`、`binding_source` **不受**授权谓词约束（仅受 §3.3/§3.5 与 M8/M9 约束），因此合法的收紧型 Profile 仍然 `AUTHORIZED`。这是**授权判定**的语义，不是 `gate` 输出的等价：此类 Profile 仍会因 Runtime 未绑定而追加 `PROFILE_UNBOUND`（[CLI §3.1](AGYFLOW_CLI_OVERRIDE_CONTRACT.md#31-gate--start--resume)）。
 
 ### 7.3 参与与不参与指纹的内容
 

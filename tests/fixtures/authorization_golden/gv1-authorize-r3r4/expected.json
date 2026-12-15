@@ -7,9 +7,9 @@
       "R3_PRIMARY_DEVELOPER",
       "R4_SECONDARY_DEVELOPER"
     ],
-    "sha256": "b37a1405000dad303ca17685a1356f074bb0d9b7ac089d9aad078a6299731f74"
+    "sha256": "dedb8a03d36c32c143ecd979da13d9bb11f53154ec000c2b93ae6b783b1439f3"
   },
-  "profile_fingerprint": "79f698b51ae297c5ff5e801df6a4ac0f1c22c2f8f72f87e34ab9631e376df52e",
+  "profile_fingerprint": "bd3e9887c0b5625179d9c98a0e4363bba79dc074d9b8681e671aa5a9e95b61c4",
   "violation_codes": [],
   "worktree_id": "6d792f53f8ab695261bd93facefa116218165e6585a0cc20fe5ef658288f3608"
 }

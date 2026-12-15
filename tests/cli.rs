@@ -1273,9 +1273,9 @@ fn config_validate_never_widens_an_unauthorized_profile() -> Result<(), Box<dyn 
     let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
     assert_eq!(output.status.code(), Some(2));
     let value: Value = serde_json::from_slice(&output.stdout)?;
-    // The command completed; only authorization is withheld.
+    // Binding validation fails on the final effective roles; authorization is withheld.
     assert_eq!(value["state"], "PASS");
-    assert_eq!(value["validation"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
     assert_eq!(value["authorization"], "NOT_AUTHORIZED");
     assert_eq!(value["stage"], "AUTHORIZE");
     assert!(value["violations"].as_array().is_some_and(|violations| {
@@ -2065,7 +2065,7 @@ fn diagnostic_overrides_require_the_dry_run_latch() -> Result<(), Box<dyn std::e
     assert_eq!(output.status.code(), Some(2));
     let value: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["state"], "PASS");
-    assert_eq!(value["validation"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
     assert_eq!(value["authorization"], "NOT_AUTHORIZED");
     assert_eq!(value["binding"], "NOT_BOUND");
     assert_eq!(
@@ -2774,7 +2774,7 @@ fn overrides_cannot_bypass_mandatory_constraints() -> Result<(), Box<dyn std::er
     ])?;
     assert_eq!(output.status.code(), Some(2));
     let value: Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(value["validation"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
     assert_eq!(value["authorization"], "NOT_AUTHORIZED");
     assert_eq!(
         value["effective"]["roles"]["R8_INDEPENDENT_REVIEWER"]["effort"],
@@ -3261,7 +3261,7 @@ fn worktree_id_for_root(root: &Path) -> String {
 fn add_alt_developer_model(f: &Fixture) -> io::Result<()> {
     let path = f.policies.join("MODEL_REGISTRY.yaml");
     let source = fs::read_to_string(&path)?;
-    let model = "  opencode_glm_5_4_alt:\n    cli: opencode\n    provider: fixture\n    model_id: fixture/glm-alt\n    default_effort: none\n    supported_efforts: [none]\n    enabled: true\n    fallback_eligible: false\n    authorization_scope: [R3_PRIMARY_DEVELOPER, R4_SECONDARY_DEVELOPER]\n";
+    let model = "  opencode_glm_5_4_alt:\n    cli: opencode\n    provider: fixture\n    model_id: fixture/glm-alt\n    default_effort: none\n    supported_efforts: [none]\n    enabled: true\n    fallback_eligible: false\n    authorization_scope: [R3_PRIMARY_DEVELOPER]\n  opencode_glm_5_3_alt:\n    cli: opencode\n    provider: fixture\n    model_id: fixture/flash-alt\n    default_effort: none\n    supported_efforts: [none]\n    enabled: true\n    fallback_eligible: false\n    authorization_scope: [R4_SECONDARY_DEVELOPER]\n  opencode_controller_alt:\n    cli: opencode\n    provider: fixture\n    model_id: fixture/controller-alt\n    default_effort: medium\n    supported_efforts: [medium]\n    enabled: true\n    fallback_eligible: false\n    authorization_scope: [R0_CONTROLLER]\n";
     fs::write(
         &path,
         source.replace(
@@ -3279,7 +3279,7 @@ fn dev_valid_profile() -> String {
         )
         .replace(
             "model = \"opencode_glm_5_3_flash\"",
-            "model = \"opencode_glm_5_4_alt\"",
+            "model = \"opencode_glm_5_3_alt\"",
         )
 }
 
@@ -3417,6 +3417,40 @@ fn authorization_records_authorize_through_envelope_and_keep_runtime_unbound()
         .and_then(|entries| entries.iter().find(|entry| entry["name"] == "standard"))
         .ok_or("standard entry")?;
     assert_eq!(entry["authorization"], "AUTHORIZED");
+
+    // Invalid explain fields clear the effective envelope and contributing
+    // record rather than leaving a contradictory AUTHORIZED record-backed E.
+    let bad_explain = f.run(&[
+        "config",
+        "explain",
+        "--profile",
+        "standard",
+        "--field",
+        "roles",
+        "--json",
+    ])?;
+    assert_eq!(bad_explain.status.code(), Some(2));
+    let bad_explain_value: Value = serde_json::from_slice(&bad_explain.stdout)?;
+    assert_eq!(bad_explain_value["state"], "FAIL");
+    assert_eq!(bad_explain_value["validation"], "FAIL");
+    assert_eq!(bad_explain_value["authorization"], "NOT_AUTHORIZED");
+    for key in [
+        "effective",
+        "fingerprint",
+        "fingerprint_input",
+        "authorization_record",
+        "provenance",
+        "explain",
+    ] {
+        assert!(bad_explain_value.get(key).is_none(), "{key}");
+    }
+    assert!(
+        bad_explain_value["violations"]
+            .as_array()
+            .is_some_and(|violations| violations
+                .iter()
+                .any(|item| item["code"] == "CONFIG_FIELD_UNKNOWN"))
+    );
 
     // A different record with the same judgment keeps the E fingerprint but
     // changes the envelope digest.
@@ -3802,6 +3836,81 @@ fn authorization_directory_configuration_and_path_rules_are_fail_closed()
         violations
             .iter()
             .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+    }));
+    Ok(())
+}
+
+#[test]
+fn binding_violations_report_validation_fail_in_reports_and_list_rows()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    add_alt_developer_model(&f)?;
+    let controller_profile = VALID_PROFILE.replace(
+        "[roles.R0_CONTROLLER]\nagent = \"agy\"\nprovider = \"fixture\"\nmodel = \"agy_gemini_hydrogen_medium\"\neffort = \"medium\"",
+        "[roles.R0_CONTROLLER]\nagent = \"opencode\"\nprovider = \"fixture\"\nmodel = \"opencode_controller_alt\"\neffort = \"medium\"",
+    );
+    assert_ne!(controller_profile, VALID_PROFILE);
+    f.profile("standard", &controller_profile)?;
+    let first: Value = serde_json::from_slice(
+        &f.run(&["config", "validate", "--profile", "standard", "--json"])?
+            .stdout,
+    )?;
+    let profile_fp = first["profile"]["fingerprint"]
+        .as_str()
+        .ok_or("profile")?
+        .to_owned();
+    let policy_fp = first["policy"]["fingerprint"]
+        .as_str()
+        .ok_or("policy")?
+        .to_owned();
+    let constraints_fp = first["constraints"]["fingerprint"]
+        .as_str()
+        .ok_or("constraints")?
+        .to_owned();
+    let status: Value = serde_json::from_slice(&f.run(&["status", "--json"])?.stdout)?;
+    let project_id = status["project"]["id"]
+        .as_str()
+        .ok_or("project id")?
+        .to_owned();
+    let worktree_id = worktree_id_for_root(Path::new(
+        status["project"]["root"].as_str().ok_or("project root")?,
+    ));
+    let auth_dir = f.xdg.join("agyflow/authorizations");
+    fs::create_dir_all(&auth_dir)?;
+    fs::write(
+        auth_dir.join("controller.toml"),
+        cli_record(
+            "auth-cli-controller-m1",
+            &project_id,
+            &worktree_id,
+            &profile_fp,
+            &policy_fp,
+            &constraints_fp,
+            &["R0_CONTROLLER"],
+            &rfc3339(utc_now_seconds() + 86_400),
+        ),
+    )?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["validation"], "FAIL");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "CONTROLLER_EXCLUSIVITY_VIOLATION")
+    }));
+    let listed: Value = serde_json::from_slice(&f.run(&["profiles", "list", "--json"])?.stdout)?;
+    let entry = listed["profiles"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["name"] == "standard"))
+        .ok_or("standard entry")?;
+    assert_eq!(entry["validation"], "FAIL");
+    assert_eq!(entry["authorization"], "NOT_AUTHORIZED");
+    assert!(entry["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "CONTROLLER_EXCLUSIVITY_VIOLATION")
     }));
     Ok(())
 }

@@ -174,6 +174,9 @@ pub(crate) struct EffectiveConfig {
     pub(crate) fingerprint_input: String,
     pub(crate) fingerprint: String,
     pub(crate) authorization: &'static str,
+    /// Whether the final effective binding passed Schema §6 steps 1–10
+    /// (E1–E5 and M1–M10); record/authorization gate failures are separate.
+    pub(crate) validation_pass: bool,
     /// Unique contributing authorization record, if any. It is an envelope
     /// field and never enters `E` or its fingerprint.
     pub(crate) authorization_record: Option<RecordSummary>,
@@ -400,6 +403,30 @@ pub(crate) fn resolve_with_context(
             "roles.R7_SCIENTIFIC_ANALYST.fallbacks".to_string(),
         ));
     }
+    // Schema §8.1: primary bindings must be unique across authorized roles.
+    let mut primary_bindings = BTreeSet::new();
+    for slot in profile::AUTHORIZED_SLOTS {
+        let Some(role) = roles.get(slot) else {
+            continue;
+        };
+        if role.model == REDACTED_MODEL
+            || role.agent == REDACTED_AGENT
+            || role.provider == REDACTED_PROVIDER
+        {
+            continue;
+        }
+        let binding = (
+            role.agent.as_str(),
+            role.provider.as_str(),
+            role.model.as_str(),
+        );
+        if !primary_bindings.insert(binding) {
+            violations.push(violation(
+                "MODEL_DUPLICATE_BINDING",
+                format!("roles.{slot}.model"),
+            ));
+        }
+    }
     // Final fallback uniqueness: an override (or any future resolver input)
     // must not let the effective primary duplicate one of its own fallbacks.
     for (slot, role) in &roles {
@@ -563,6 +590,7 @@ pub(crate) fn resolve_with_context(
         fingerprint_input,
         fingerprint,
         authorization,
+        validation_pass,
         authorization_record: contributor,
         violations,
         provenance,
@@ -1120,6 +1148,15 @@ models:
     enabled: true
     fallback_eligible: false
     authorization_scope: [R3_PRIMARY_DEVELOPER, R4_SECONDARY_DEVELOPER]
+  opencode_glm_5_3_alt:
+    cli: opencode
+    provider: zhipuai-coding-plan
+    model_id: glm-5.3-alt
+    default_effort: medium
+    supported_efforts: [low, medium, high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R4_SECONDARY_DEVELOPER]
   opencode_controller_alt:
     cli: opencode
     provider: zhipuai-coding-plan
@@ -1818,7 +1855,7 @@ effort = "high"
             )
             .replace(
                 "model = \"opencode_glm_5_3_flash\"",
-                "model = \"opencode_glm_5_4_alt\"",
+                "model = \"opencode_glm_5_3_alt\"",
             )
     }
 
@@ -1901,6 +1938,7 @@ effort = "high"
             &crate::config::AuthorizationSettings {
                 dir: records.to_path_buf(),
                 xdg: None,
+                xdg_missing: false,
             },
             project,
         );
@@ -2128,6 +2166,31 @@ effort = "high"
         assert_eq!(result.authorization, "NOT_AUTHORIZED");
         assert!(codes(&result).contains(&"FALLBACK_DUPLICATE"));
         fs::remove_file(records.join("duplicate.toml")).expect("remove");
+
+        // Schema §8.1: primary bindings must be unique across roles.
+        let base_dev = dev_profile();
+        let duplicate_primary_profile = base_dev.replace(
+            "model = \"opencode_glm_5_3_alt\"",
+            "model = \"opencode_glm_5_4_alt\"",
+        );
+        assert_ne!(duplicate_primary_profile, base_dev);
+        let duplicate_primary_fp = profile::fingerprint(&profile(&duplicate_primary_profile));
+        write_test_record(
+            &records,
+            "duplicate-primary.toml",
+            "auth-m5-duplicate-primary",
+            &duplicate_primary_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let result = resolve_recorded(&duplicate_primary_profile, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"MODEL_DUPLICATE_BINDING"));
+        fs::remove_file(records.join("duplicate-primary.toml")).expect("remove");
 
         // M2/M4/M5/M6 on the recorded dev profile.
         let dev = dev_profile();
@@ -2413,6 +2476,7 @@ effort = "high"
                 &crate::config::AuthorizationSettings {
                     dir: dir.join("records"),
                     xdg: None,
+                    xdg_missing: false,
                 },
                 &project,
             );
@@ -2579,6 +2643,7 @@ effort = "high"
                 &crate::config::AuthorizationSettings {
                     dir: gv6.join(dir),
                     xdg: None,
+                    xdg_missing: false,
                 },
                 &project,
             );

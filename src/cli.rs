@@ -1046,7 +1046,11 @@ fn pipeline(
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "authorization");
         return (report, None);
     };
-    report.validation = "PASS";
+    report.validation = if resolved.validation_pass {
+        "PASS"
+    } else {
+        "FAIL"
+    };
     stage(&mut report, "AUTHORIZE", &["BIND"]);
     report.authorization = resolved.authorization;
     report.authorization_record = resolved.authorization_record.clone();
@@ -1218,6 +1222,11 @@ fn explain(
         report.state = "FAIL";
         report.validation = "FAIL";
         report.authorization = "NOT_AUTHORIZED";
+        report.effective = None;
+        report.fingerprint = None;
+        report.fingerprint_input = None;
+        report.authorization_record = None;
+        report.provenance = None;
         report.violations = vec![profile::Violation {
             code: "CONFIG_FIELD_UNKNOWN",
             path: "field".to_owned(),
@@ -1303,6 +1312,11 @@ fn listed_profile_entry(
                     authorization_context,
                 ) {
                     Ok(resolved) => {
+                        entry.validation = if resolved.validation_pass {
+                            "PASS"
+                        } else {
+                            "FAIL"
+                        };
                         entry.authorization = resolved.authorization;
                         entry.violations = resolved.violations;
                     }
@@ -1742,6 +1756,7 @@ mod tests {
             profiles: config::ProfileSettings {
                 dir: temp.path().join("profiles"),
                 xdg: None,
+                xdg_missing: false,
                 default: None,
                 project_selection: config::ProjectSelection::Deny,
                 allowed: Vec::new(),
@@ -1750,6 +1765,7 @@ mod tests {
             authorizations: config::AuthorizationSettings {
                 dir: temp.path().join("authorizations"),
                 xdg: None,
+                xdg_missing: false,
             },
             global_source: None,
         };
@@ -1790,6 +1806,7 @@ mod tests {
             profiles: config::ProfileSettings {
                 dir: profiles.clone(),
                 xdg: Some(xdg.clone()),
+                xdg_missing: false,
                 default: None,
                 project_selection: config::ProjectSelection::Allowlist,
                 allowed: vec!["standard".to_owned()],
@@ -1798,6 +1815,7 @@ mod tests {
             authorizations: config::AuthorizationSettings {
                 dir: temp.path().join("authorizations"),
                 xdg: None,
+                xdg_missing: false,
             },
             global_source: None,
         };
@@ -1921,6 +1939,7 @@ mod tests {
             profiles: config::ProfileSettings {
                 dir: profiles,
                 xdg: None,
+                xdg_missing: false,
                 default: None,
                 project_selection: config::ProjectSelection::Deny,
                 allowed: Vec::new(),
@@ -1929,6 +1948,7 @@ mod tests {
             authorizations: config::AuthorizationSettings {
                 dir: temp.path().join("authorizations"),
                 xdg: None,
+                xdg_missing: false,
             },
             global_source: None,
         };

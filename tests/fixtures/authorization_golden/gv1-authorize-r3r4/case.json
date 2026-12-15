@@ -43,13 +43,14 @@
     "opencode_controller_alt": "opencode",
     "opencode_deepseek_flash": "opencode",
     "opencode_gemini_4_hydrogen": "opencode",
+    "opencode_glm_5_3_alt": "opencode",
     "opencode_glm_5_3_flash": "opencode",
     "opencode_glm_5_4": "opencode",
     "opencode_glm_5_4_alt": "opencode"
   },
   "now": "2026-12-15T12:00:00Z",
   "policy_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "profile_fingerprint": "79f698b51ae297c5ff5e801df6a4ac0f1c22c2f8f72f87e34ab9631e376df52e",
+  "profile_fingerprint": "bd3e9887c0b5625179d9c98a0e4363bba79dc074d9b8681e671aa5a9e95b61c4",
   "project_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "roles": {
     "R0_CONTROLLER": {
@@ -80,7 +81,7 @@
         "opencode_gemini_4_hydrogen",
         "opencode_deepseek_flash"
       ],
-      "model": "opencode_glm_5_4_alt"
+      "model": "opencode_glm_5_3_alt"
     },
     "R7_SCIENTIFIC_ANALYST": {
       "agent": "agy",

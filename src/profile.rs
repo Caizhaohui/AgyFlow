@@ -303,18 +303,16 @@ pub(crate) fn load_in(
 /// Opens the configured Profiles directory and returns the descriptor plus the
 /// logical path prefix used in `sources[]`.
 fn open_profiles(settings: &ProfileSettings) -> Result<(OwnedFd, PathBuf), LoadError> {
-    if let Some(xdg_root) = &settings.xdg {
-        let canonical = match fs::canonicalize(xdg_root) {
-            Ok(root) => root,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(LoadError::Unknown);
-            }
-            Err(_) => return Err(LoadError::Path),
-        };
-        let root = open_directory(&canonical)?;
+    if settings.xdg_missing {
+        return Err(LoadError::Unknown);
+    }
+    if let Some(pinned_root) = &settings.xdg {
+        // The canonical root was pinned once by Config::load; walk it without
+        // re-canonicalising so a later symlink replacement cannot redirect us.
+        let root = open_pinned_directory(pinned_root)?;
         let agyflow = open_component(&root, "agyflow")?;
         let profiles = open_component(&agyflow, "profiles")?;
-        let path = canonical.join("agyflow").join("profiles");
+        let path = pinned_root.join("agyflow").join("profiles");
         return Ok((profiles, path));
     }
     let dir = &settings.dir;
@@ -326,6 +324,29 @@ fn open_profiles(settings: &ProfileSettings) -> Result<(OwnedFd, PathBuf), LoadE
         path.push(name);
     }
     Ok((current, path))
+}
+
+/// Opens an absolute canonical directory component-wise from `/` with
+/// `O_DIRECTORY|O_NOFOLLOW`, without re-resolving symlinks. Missing or
+/// replaced components fail closed as path defects.
+fn open_pinned_directory(path: &Path) -> Result<OwnedFd, LoadError> {
+    let components = custom_dir_components(path)?;
+    let mut current = open_directory(Path::new("/"))?;
+    for name in components {
+        current = open_component_strict(&current, name)?;
+    }
+    Ok(current)
+}
+
+fn open_component_strict(parent: impl AsFd, name: &std::ffi::OsStr) -> Result<OwnedFd, LoadError> {
+    use rustix::fs::{Mode, OFlags, openat};
+    openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|_| LoadError::Path)
 }
 
 /// Validates the raw path bytes before any filesystem I/O. `Path::components`
@@ -1276,6 +1297,7 @@ required_capabilities = ["model_call", "read_only"]
         let settings = ProfileSettings {
             dir: PathBuf::from("/nonexistent-profiles"),
             xdg: None,
+            xdg_missing: false,
             default: None,
             project_selection: crate::config::ProjectSelection::Deny,
             allowed: Vec::new(),

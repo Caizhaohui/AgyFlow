@@ -10,7 +10,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    fs, io,
+    fs,
     io::Read,
     os::fd::OwnedFd,
     os::unix::ffi::OsStrExt,
@@ -227,49 +227,35 @@ impl RecordSnapshot {
         let project_root = fs::canonicalize(&project.root)
             .map(|root| lexical_normalize(&root))
             .unwrap_or_else(|_| lexical_normalize(&project.root));
-        let directory = if let Some(xdg_root) = &settings.xdg {
-            match fs::canonicalize(xdg_root) {
-                Ok(canonical) => {
-                    let candidate = canonical.join("agyflow").join("authorizations");
-                    if lexical_normalize(&candidate).starts_with(&project_root) {
-                        return Self::invalid();
-                    }
-                    let root = match open_directory(&canonical) {
-                        Ok(fd) => fd,
-                        Err(()) => return Self::invalid(),
-                    };
-                    let Some(agyflow) = open_optional_component(&root, "agyflow") else {
-                        return Self::invalid();
-                    };
-                    let Some(agyflow) = agyflow else {
-                        return Self::empty();
-                    };
-                    let Some(authorizations) = open_optional_component(&agyflow, "authorizations")
-                    else {
-                        return Self::invalid();
-                    };
-                    let Some(authorizations) = authorizations else {
-                        return Self::empty();
-                    };
-                    authorizations
+        let directory = if let Some(pinned_root) = &settings.xdg {
+            if settings.xdg_missing {
+                let candidate = lexical_normalize(&settings.dir);
+                if candidate.starts_with(&project_root) {
+                    return Self::invalid();
                 }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    // A missing XDG root means an empty record set; a broken
-                    // or non-directory existing component must fail closed.
-                    match fs::symlink_metadata(xdg_root) {
-                        Err(metadata_error) if metadata_error.kind() == io::ErrorKind::NotFound => {
-                        }
-                        Ok(_) | Err(_) => return Self::invalid(),
-                    }
-                    let candidate =
-                        lexical_normalize(&xdg_root.join("agyflow").join("authorizations"));
-                    if candidate.starts_with(&project_root) {
-                        return Self::invalid();
-                    }
-                    return Self::empty();
-                }
-                Err(_) => return Self::invalid(),
+                return Self::empty();
             }
+            let candidate = pinned_root.join("agyflow").join("authorizations");
+            if lexical_normalize(&candidate).starts_with(&project_root) {
+                return Self::invalid();
+            }
+            let root = match open_pinned_directory(pinned_root) {
+                Ok(Some(fd)) => fd,
+                Ok(None) | Err(()) => return Self::invalid(),
+            };
+            let Some(agyflow) = open_optional_component(&root, "agyflow") else {
+                return Self::invalid();
+            };
+            let Some(agyflow) = agyflow else {
+                return Self::empty();
+            };
+            let Some(authorizations) = open_optional_component(&agyflow, "authorizations") else {
+                return Self::invalid();
+            };
+            let Some(authorizations) = authorizations else {
+                return Self::empty();
+            };
+            authorizations
         } else {
             let components = match custom_components(&settings.dir) {
                 Ok(components) => components,
@@ -428,6 +414,19 @@ fn open_optional_component(parent: &OwnedFd, name: &str) -> Option<Option<OwnedF
         Err(rustix::io::Errno::NOENT) => Some(None),
         Err(_) => None,
     }
+}
+
+fn open_pinned_directory(path: &Path) -> Result<Option<OwnedFd>, ()> {
+    let components = custom_components(path)?;
+    let mut current = open_directory(Path::new("/"))?;
+    for name in components {
+        match rustix::fs::openat(&current, name, DIR_FLAGS, rustix::fs::Mode::empty()) {
+            Ok(next) => current = next,
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(_) => return Err(()),
+        }
+    }
+    Ok(Some(current))
 }
 
 fn custom_components(dir: &Path) -> Result<Vec<&OsStr>, ()> {
@@ -937,6 +936,20 @@ fn reason_ok(value: &str) -> bool {
         "privatekey=",
         "credential=",
         "credentials=",
+        "password:",
+        "passwd:",
+        "pwd:",
+        "token:",
+        "secret:",
+        "api_key:",
+        "apikey:",
+        "api-key:",
+        "access_key:",
+        "accesskey:",
+        "private_key:",
+        "privatekey:",
+        "credential:",
+        "credentials:",
         "authorization:",
     ] {
         if compact.contains(assignment) {
@@ -1143,6 +1156,7 @@ mod tests {
             &AuthorizationSettings {
                 dir: dir.to_path_buf(),
                 xdg: None,
+                xdg_missing: false,
             },
             project,
         )
@@ -1267,6 +1281,10 @@ mod tests {
             (
                 "reason_credential_assignment_tight",
                 base.replace("golden fixture reason", "api_key=abc123"),
+            ),
+            (
+                "reason_credential_colon",
+                base.replace("golden fixture reason", "password: fixture-value"),
             ),
             (
                 "reason_unicode_line_separator",
@@ -1754,6 +1772,7 @@ mod tests {
                 &AuthorizationSettings {
                     dir: bad,
                     xdg: None,
+                    xdg_missing: false,
                 },
                 &project,
             );
@@ -1836,15 +1855,48 @@ mod tests {
             .expect("default record");
         let alias_root = temp.path().join("alias-xdg");
         symlink(&xdg_root, &alias_root).expect("xdg symlink");
+        let pinned_root = fs::canonicalize(&alias_root).expect("pinned root");
         let snapshot = RecordSnapshot::load(
             &AuthorizationSettings {
-                dir: alias_root.join("agyflow/authorizations"),
-                xdg: Some(alias_root.clone()),
+                dir: pinned_root.join("agyflow/authorizations"),
+                xdg: Some(pinned_root.clone()),
+                xdg_missing: false,
             },
             &project,
         );
         assert!(snapshot.set_ok);
         assert_eq!(snapshot.records.len(), 1);
+
+        // A pinned-missing root stays empty even if the alias appears later.
+        let snapshot = RecordSnapshot::load(
+            &AuthorizationSettings {
+                dir: alias_root.join("agyflow/authorizations"),
+                xdg: Some(pinned_root.clone()),
+                xdg_missing: true,
+            },
+            &project,
+        );
+        assert!(snapshot.set_ok);
+        assert!(snapshot.records.is_empty());
+
+        // Replacing the pinned canonical target itself with a symlink fails
+        // closed instead of re-resolving through the new link.
+        let moved_root = temp.path().join("moved-real-xdg");
+        fs::rename(&xdg_root, &moved_root).expect("move root");
+        let other_root = temp.path().join("other-xdg");
+        fs::create_dir_all(other_root.join("agyflow/authorizations")).expect("other root");
+        fs::write(other_root.join("agyflow/authorizations/valid.toml"), &valid)
+            .expect("other record");
+        symlink(&other_root, &xdg_root).expect("replace pinned root with symlink");
+        let snapshot = RecordSnapshot::load(
+            &AuthorizationSettings {
+                dir: pinned_root.join("agyflow/authorizations"),
+                xdg: Some(pinned_root),
+                xdg_missing: false,
+            },
+            &project,
+        );
+        assert!(!snapshot.set_ok);
 
         let linked_xdg = temp.path().join("linked-xdg");
         fs::create_dir_all(&linked_xdg).expect("linked xdg");
@@ -1853,6 +1905,7 @@ mod tests {
             &AuthorizationSettings {
                 dir: linked_xdg.join("agyflow/authorizations"),
                 xdg: Some(linked_xdg),
+                xdg_missing: false,
             },
             &project,
         );

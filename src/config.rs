@@ -90,6 +90,9 @@ pub struct ProfileSettings {
     /// location; the XDG root is canonicalised and the two path components are
     /// opened with `O_NOFOLLOW`. `None` for an explicit absolute `profiles.dir`.
     pub(crate) xdg: Option<PathBuf>,
+    /// The default XDG root was missing when this command pinned it; loaders
+    /// must keep treating it as missing and never re-resolve the alias.
+    pub(crate) xdg_missing: bool,
     pub default: Option<String>,
     pub project_selection: ProjectSelection,
     pub allowed: Vec<String>,
@@ -106,6 +109,8 @@ pub struct AuthorizationSettings {
     /// `authorizations/` are opened with `O_NOFOLLOW`. `None` for an explicit
     /// absolute `authorizations.dir`.
     pub(crate) xdg: Option<PathBuf>,
+    /// The default XDG root was missing when this command pinned it.
+    pub(crate) xdg_missing: bool,
 }
 
 pub struct Config {
@@ -145,6 +150,7 @@ impl Config {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(_) => return Err(Error::Path),
         };
+        let xdg_missing = pinned_xdg.is_none();
         let xdg_root = pinned_xdg.as_deref().unwrap_or(&xdg);
         let (global, global_source) = read_global(&xdg, pinned_xdg.as_deref())?;
         let Global {
@@ -180,12 +186,12 @@ impl Config {
         // defence in depth.
         let (profiles, authorizations) = match schema {
             1 if profiles.is_none() && authorizations.is_none() => (
-                default_profiles(&xdg, xdg_root),
-                default_authorizations(&xdg, xdg_root),
+                default_profiles(&xdg, xdg_root, xdg_missing),
+                default_authorizations(&xdg, xdg_root, xdg_missing),
             ),
             2 => (
-                profiles_settings(profiles, &xdg, xdg_root)?,
-                authorization_settings(authorizations, &xdg, xdg_root),
+                profiles_settings(profiles, &xdg, xdg_root, xdg_missing)?,
+                authorization_settings(authorizations, &xdg, xdg_root, xdg_missing),
             ),
             _ => return Err(Error::SchemaUnsupported),
         };
@@ -219,10 +225,11 @@ impl Config {
     }
 }
 
-fn default_profiles(xdg: &Path, xdg_root: &Path) -> ProfileSettings {
+fn default_profiles(xdg: &Path, xdg_root: &Path, xdg_missing: bool) -> ProfileSettings {
     ProfileSettings {
         dir: xdg.join("agyflow/profiles"),
         xdg: Some(xdg_root.to_path_buf()),
+        xdg_missing,
         default: None,
         project_selection: ProjectSelection::Deny,
         allowed: Vec::new(),
@@ -230,10 +237,11 @@ fn default_profiles(xdg: &Path, xdg_root: &Path) -> ProfileSettings {
     }
 }
 
-fn default_authorizations(xdg: &Path, xdg_root: &Path) -> AuthorizationSettings {
+fn default_authorizations(xdg: &Path, xdg_root: &Path, xdg_missing: bool) -> AuthorizationSettings {
     AuthorizationSettings {
         dir: xdg.join("agyflow/authorizations"),
         xdg: Some(xdg_root.to_path_buf()),
+        xdg_missing,
     }
 }
 
@@ -245,17 +253,23 @@ fn authorization_settings(
     authorizations: Option<Authorizations>,
     xdg: &Path,
     xdg_root: &Path,
+    xdg_missing: bool,
 ) -> AuthorizationSettings {
     let Some(Authorizations { dir: Some(dir) }) = authorizations else {
-        return default_authorizations(xdg, xdg_root);
+        return default_authorizations(xdg, xdg_root, xdg_missing);
     };
-    AuthorizationSettings { dir, xdg: None }
+    AuthorizationSettings {
+        dir,
+        xdg: None,
+        xdg_missing: false,
+    }
 }
 
 fn profiles_settings(
     profiles: Option<Profiles>,
     xdg: &Path,
     xdg_root: &Path,
+    xdg_missing: bool,
 ) -> Result<ProfileSettings, Error> {
     let Profiles {
         dir,
@@ -303,6 +317,7 @@ fn profiles_settings(
     Ok(ProfileSettings {
         dir,
         xdg: xdg_root,
+        xdg_missing,
         default,
         project_selection,
         allowed,
@@ -505,7 +520,7 @@ mod tests {
         let alias = temp.path().join("current");
         symlink(&first, &alias)?;
 
-        let config = Config::load_in(home, alias.clone(), None)?;
+        let config = Config::load_in(home.clone(), alias.clone(), None)?;
         let pinned = fs::canonicalize(&first)?;
         assert_eq!(config.authorizations.xdg.as_deref(), Some(pinned.as_path()));
         assert_eq!(config.profiles.xdg.as_deref(), Some(pinned.as_path()));
@@ -525,6 +540,29 @@ mod tests {
             revision: None,
         };
         let context = crate::authorization::Context::load(&config.authorizations, &project);
+        let evaluation = context.snapshot.evaluate(
+            "p",
+            "q",
+            "r",
+            &project.id,
+            &project.worktree_id,
+            0,
+            &BTreeSet::new(),
+        );
+        assert!(evaluation.violations.is_empty());
+        assert!(evaluation.record_gate_ok);
+
+        // An initially missing XDG root is pinned missing for the command.
+        let missing = temp.path().join("missing-xdg");
+        let missing_config = Config::load_in(home, missing.clone(), None)?;
+        assert!(missing_config.authorizations.xdg_missing);
+        assert!(missing_config.profiles.xdg_missing);
+        fs::create_dir_all(missing.join("agyflow/authorizations"))?;
+        fs::write(
+            missing.join("agyflow/authorizations/bad.toml"),
+            "schema = \"wrong\"\n",
+        )?;
+        let context = crate::authorization::Context::load(&missing_config.authorizations, &project);
         let evaluation = context.snapshot.evaluate(
             "p",
             "q",

@@ -63,11 +63,11 @@ RECORD_KEYS = {
     "roles",
     "reason",
 }
-HEX64 = re.compile(r"^[0-9a-f]{64}$")
-ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{7,63}$")
-ISSUER_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}$")
-REVIEW_RE = re.compile(r"^[A-Za-z0-9._/-]{7,64}$")
-TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{7,63}\Z")
+ISSUER_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}\Z")
+REVIEW_RE = re.compile(r"^[A-Za-z0-9._/-]{7,64}\Z")
+TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 
 PRIORITY = {
     "AUTHORIZATION_RECORD_INVALID": 1,
@@ -142,6 +142,20 @@ def reason_ok(value: object) -> bool:
         "privatekey=",
         "credential=",
         "credentials=",
+        "password:",
+        "passwd:",
+        "pwd:",
+        "token:",
+        "secret:",
+        "api_key:",
+        "apikey:",
+        "api-key:",
+        "access_key:",
+        "accesskey:",
+        "private_key:",
+        "privatekey:",
+        "credential:",
+        "credentials:",
         "authorization:",
     ):
         if assignment in compact:
@@ -197,7 +211,7 @@ def parse_record(text: str, raw: bytes) -> tuple[dict | None, list[tuple[str, st
         valid = False
     if root.get("schema") != "agyflow.profile-authorization":
         valid = False
-    if root.get("version") != 1:
+    if type(root.get("version")) is not int or root.get("version") != 1:
         valid = False
     if not id_hint:
         valid = False
@@ -366,6 +380,49 @@ def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str,
     return unique_records, revocations, violations, set_ok
 
 
+def derived_validation_codes(case: dict) -> list[str]:
+    """Independent check of the golden-vector M1/M2/M3/M7/M4/M5 rules Python
+    can derive from the case's final roles."""
+    roles = case["roles"]
+    codes: list[str] = []
+    controller = roles["R0_CONTROLLER"]
+    if controller["agent"] != "agy":
+        codes.append("CONTROLLER_EXCLUSIVITY_VIOLATION")
+    if controller["fallbacks"]:
+        codes.append("CONTROLLER_FALLBACK_FORBIDDEN")
+    if roles["R7_SCIENTIFIC_ANALYST"]["fallbacks"]:
+        codes.append("ESCALATION_FORBIDDEN")
+    reviewer = roles["R8_INDEPENDENT_REVIEWER"]
+    developer_agents = {
+        roles["R3_PRIMARY_DEVELOPER"]["agent"],
+        roles["R4_SECONDARY_DEVELOPER"]["agent"],
+    }
+    if reviewer["agent"] != "codex" or reviewer["agent"] in developer_agents:
+        codes.append("REVIEWER_NOT_INDEPENDENT")
+    for slot, effort in MANDATED_EFFORT.items():
+        if roles[slot]["effort"] != effort:
+            codes.append("EFFORT_CONSTRAINT_CONFLICT")
+    seen_primary: set[tuple[str, str]] = set()
+    for slot in AUTHORIZED_SLOTS:
+        role = roles[slot]
+        binding = (role["agent"], role["model"])
+        if binding in seen_primary:
+            codes.append("MODEL_DUPLICATE_BINDING")
+        seen_primary.add(binding)
+    for slot in AUTHORIZED_SLOTS:
+        role = roles[slot]
+        if (
+            role["model"] in role["fallbacks"]
+            or len(role["fallbacks"]) != len(set(role["fallbacks"]))
+        ):
+            codes.append("FALLBACK_DUPLICATE")
+        if role["fallbacks"] != case["baseline"][slot]["fallbacks"]:
+            codes.append("FALLBACK_UNAUTHORIZED")
+        if case["model_cli"].get(role["model"]) != role["agent"]:
+            codes.append("AGENT_CLI_MISMATCH")
+    return codes
+
+
 def evaluate(
     case: dict,
     records: list[dict],
@@ -380,7 +437,12 @@ def evaluate(
     def add(code: str, record_id: str = "", slot: str = "") -> None:
         violations.append((PRIORITY.get(code, 0), record_id, slot, code))
 
-    for code in case.get("validation_codes", []):
+    derived = derived_validation_codes(case)
+    if derived != case.get("validation_codes", []):
+        raise AssertionError(
+            f"validation_codes mismatch: derived={derived} case={case.get('validation_codes')}"
+        )
+    for code in derived:
         add(code)
     for code, record_id, slot in structural:
         add(code, record_id, slot)
@@ -453,7 +515,7 @@ def evaluate(
             role["model"] != baseline["primary"] and covers != 1
         ):
             all_slots_authorized = False
-    validation_pass = not case.get("validation_codes", [])
+    validation_pass = not derived
     authorized = validation_pass and record_gate_ok and all_slots_authorized
     if not authorized:
         add("PROFILE_NOT_AUTHORIZED")
@@ -550,6 +612,7 @@ class AuthorizationGoldenTests(unittest.TestCase):
             "line\u2029break",
             "sk-live-secret",
             "password = secret",
+            "password: fixture-value",
             "api_key=abc123",
             "Bearer token",
             "-----BEGIN PRIVATE KEY-----",

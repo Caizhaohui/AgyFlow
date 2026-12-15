@@ -34,7 +34,7 @@ model = "opencode_deepseek_flash"
 [roles.R4_SECONDARY_DEVELOPER]
 agent = "opencode"
 provider = "zhipuai-coding-plan"
-model = "opencode_glm_5_4_alt"
+model = "opencode_glm_5_3_alt"
 
 [[roles.R4_SECONDARY_DEVELOPER.fallbacks]]
 agent = "opencode"

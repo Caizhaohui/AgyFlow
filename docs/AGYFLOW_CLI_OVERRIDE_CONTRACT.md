@@ -199,7 +199,7 @@ Profile 名称解析优先级（4A-3.4 起）：
 ]}
 ```
 
-任一 Profile 解析失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2 的真实结果，不是占位值。4A-3.4 起 `selected` 来自项目选择或全局默认的解析结果，`allowed_for_project` 来自 `[profiles]` 允许列表；两者都是结构视图，不产生绑定，因此列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接（2）。
+任一 Profile 解析失败或最终有效绑定校验（Schema §6 第 1–10 步）失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2/记录谓词的真实结果，不是占位值。4A-3.4 起 `selected` 来自项目选择或全局默认的解析结果，`allowed_for_project` 来自 `[profiles]` 允许列表；两者都是结构视图，不产生绑定，因此列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接（2）。
 
 ### 8.2 `roles list`
 
@@ -223,7 +223,7 @@ Profile 名称解析优先级（4A-3.4 起）：
 
 执行完整流水线，输出 `validation`、`authorization`、`violations`、信封 `fingerprint`。退出码 0/2。`config show` 与 `config explain` 共用同一信封/覆盖/闩锁/选择语义；`config show` 文本模式打印 `effective` 而不打印 `provenance`，`config explain` 的 `--field` 只回答叶子字段。
 
-4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`。`dry_run` 在未请求覆盖时恒为 `true`（与 4A-3.3 输出逐字节一致）；请求了 `--role-model`/`--role-effort` 时等于是否声明了 `--dry-run`，因此只在该次运行中表达闩锁状态。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`；`stage = "RESOLVE"` 阶段失败（Registry/约束集/`PolicyRef`/resolver 求值）时为 `["AUTHORIZE","BIND"]`。四个 `list` 不选择 Profile：`stage = "STRUCTURE"`、`pending = []`，顶层 `authorization` 保持 `NOT_AUTHORIZED`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile`、且项目选择与全局默认都未给出名称时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
+4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 表示 Schema §6 第 1–10 步（文档/规范化、Registry/约束集、E1–E5 与最终有效绑定 M1–M10）；`authorization` 表示第 11 步授权谓词与记录集（`validation = FAIL` 时恒 `authorization = NOT_AUTHORIZED`；第 1–10 步通过但谓词/记录集失败时 `validation = PASS`、`authorization = NOT_AUTHORIZED`）；`binding` 恒为 `NOT_BOUND`。`dry_run` 在未请求覆盖时恒为 `true`（与 4A-3.3 输出逐字节一致）；请求了 `--role-model`/`--role-effort` 时等于是否声明了 `--dry-run`，因此只在该次运行中表达闩锁状态。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`；`stage = "RESOLVE"` 阶段失败（Registry/约束集/`PolicyRef`/resolver 求值）时为 `["AUTHORIZE","BIND"]`。四个 `list` 不选择 Profile：`stage = "STRUCTURE"`、`pending = []`，顶层 `authorization` 保持 `NOT_AUTHORIZED`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile`、且项目选择与全局默认都未给出名称时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
 
 文档层失败时只输出 `schema`、`version`、`command`、`state`、`stage = "STRUCTURE"`、`dry_run`、`sources`、`validation`、`authorization`、`binding`、`pending`、`violations`、`policy`；`profile`（未解析时省略该键，不写 `null`）、`constraints`、`effective`、`fingerprint`、`fingerprint_input`、`provenance`、`explain`、`next` 均缺失。调用方不得把缺键解释为通过。
 

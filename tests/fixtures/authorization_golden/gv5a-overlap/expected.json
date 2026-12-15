@@ -1,7 +1,7 @@
 {
   "authorization": "NOT_AUTHORIZED",
   "authorization_record": null,
-  "profile_fingerprint": "79f698b51ae297c5ff5e801df6a4ac0f1c22c2f8f72f87e34ab9631e376df52e",
+  "profile_fingerprint": "bd3e9887c0b5625179d9c98a0e4363bba79dc074d9b8681e671aa5a9e95b61c4",
   "violation_codes": [
     "AUTHORIZATION_RECORD_AMBIGUOUS",
     "AUTHORIZATION_RECORD_AMBIGUOUS",
