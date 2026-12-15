@@ -17,11 +17,11 @@ RUNTIME_INTEGRATION_BLOCKED
 | 4A-3.1 | Profile 文档解析、规范化指纹、`config validate` 结构阶段 | CLOSED（2 轮复审） | `608ec6b` | `3551919` |
 | 4A-3.2 | resolver：合并、provenance、E1–E5、§7.2 谓词 | CLOSED（5 轮复审，0 P2） | `b8b0387` | `3552725` |
 | 4A-3.3 | 命令层：`validate`/`show`/`explain`、四个 `list` | CLOSED（3 轮复审，0 P1/P2） | `5984036` + docs `c9c832a` | `3553349` |
-| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **REMEDIATION_VERIFIED / RE_REVIEW_PENDING**（A1 与第二轮复审 `AMEND_REQUIRED`；修复已完整 Slurm 验证，待第三轮独立重审） | `e516657`（实质修复 `8efb180`） | `3558606`（旧 `3558527`/`3558170`） |
+| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **REMEDIATION_VERIFIED / RE_REVIEW_PENDING**（A1、第二轮与第三轮复审 `AMEND_REQUIRED`；三轮修复均完整 Slurm 验证，待第四轮独立重审） | `7633e3e`（第三轮实质修复 `205086c`） | `3558666`（旧 `3558606`/`3558527`/`3558170`） |
 | 4A-4 | 授权记录格式、绑定矩阵、实施计划 | **DESIGNED / PENDING_APPROVAL** | 文档 | — |
 | 4B | Runtime 消费（契约 v2、dispatch 复核） | BLOCKED | — | — |
 
-4A-3.4 旧证据：`2e2fe6e`/`3558170` 为 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python，binary `17eaaea7…30eb`，manifest `b72dd233…15dd`。独立 Codex CLI 首轮复审 A1 判 `AMEND_REQUIRED`（0 P1、4 P2、3 P3），修复轮完整 Slurm 为 `ca965bf`/`3558527`：91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python，binary `7e0e572b…64a5`，manifest `f392a763…e5dd`；第二轮独立复审仍判 `AMEND_REQUIRED`（0 P1、4 P2、4 P3），第二轮修复与测试收尾由 `e516657`/`3558606` 完整验证：91 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python，binary `489ae82d…9306f`，manifest `9dcf7b4b…c82933`；快速迭代为 `3558469`/`3558470`，格式/编译/夹具失败中间作业 `3558512`/`3558591`/`3558595` 如实保留；第三轮独立重审待执行。
+4A-3.4 旧证据：`2e2fe6e`/`3558170` 为 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python，binary `17eaaea7…30eb`，manifest `b72dd233…15dd`。独立 Codex CLI 首轮复审 A1 判 `AMEND_REQUIRED`（0 P1、4 P2、3 P3），修复轮完整 Slurm 为 `ca965bf`/`3558527`：91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python，binary `7e0e572b…64a5`，manifest `f392a763…e5dd`；第二轮独立复审仍判 `AMEND_REQUIRED`（0 P1、4 P2、4 P3），第二轮修复与测试收尾由 `e516657`/`3558606` 完整验证：91 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python，binary `489ae82d…9306f`，manifest `9dcf7b4b…c82933`；第三轮独立复审仍判 `AMEND_REQUIRED`（0 P1；3 P2 + 3 P3），第三轮修复（`205086c`：Registry 检查结果复用、枚举前删除失败关闭、路径/负数 schema 负例、文档对齐、4A-4 归一化指纹与 B38）与 Clippy 收尾（`7633e3e`）由 `3558666` 完整验证：92 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python，binary `e94baac3…ffa6`，manifest `45557c92…f047`；快速迭代为 `3558469`/`3558470`，格式/编译/夹具/Clippy 失败中间作业 `3558512`/`3558591`/`3558595`/`3558654` 如实保留；第四轮独立重审待执行。
 
 ## 2. 4A-3.4 交付内容
 
@@ -37,6 +37,7 @@ RUNTIME_INTEGRATION_BLOCKED
 | 关闭的 3 个 P3 | `agents.<cli>` 分支单测、`binding_source` provenance、`RESOLVE`/越界下标断言 |
 | A1 修复轮 | `checked_profile` 缓存复用；全局配置/Profile 分量 `NOFOLLOW`；无覆盖基线 provenance 与原始声明归因；闩锁先于选择 I/O；Clap 文本/JSON 脱敏；全局配置错误与门禁/doctor 强断言 |
 | 第二轮修复轮 | `profiles_report` 选中行复用缓存；自定义 Profile 目录原始路径分量校验；非 UTF-8 映射 `PROFILE_SCHEMA_INVALID`；闩锁先于覆盖解析；前任 `5984036` 原始 stdout 夹具；4A-4 最终绑定 M1–M10、Runtime v2 全记录集复核/唯一 reason、共享 `worktree_id`、删除与 `REVOKED` 区分 |
+| 第三轮修复轮 | `Policy.checked_registry` 被解析/列表/模型列表复用；`profiles_report` 选中 Profile 枚举前删除失败关闭；中间 `/./` 与 `schema = -1` 负例；全局配置/doctor 文档对齐；4A-4 归一化指纹 `F(E_rec, A_req)` 与 B38 贡献记录存在性/`id`/`sha256` 绑定 |
 
 对应报告：[覆盖验证](AGYFLOW_CLI_OVERRIDE_VALIDATION_REPORT.md)、[选择验证](AGYFLOW_PROFILE_SELECTION_VALIDATION_REPORT.md)。
 
@@ -104,7 +105,7 @@ RUNTIME_INTEGRATION_BLOCKED
 
 ## 8. 建议的下一步
 
-1. 独立 Codex CLI 第三轮复审 4A-3.4（`e516657`/Slurm `3558606`）与 4A-4 规范/矩阵；修至 `ACCEPT*`。独立 OMA 隔离只读切片（`2052d3e`）亦待独立复审。**工作区子代理额度已阻断，不得视为已复审。**
+1. 独立 Codex CLI 第四轮复审 4A-3.4 与 4A-4 规范/矩阵（`7633e3e`/Slurm `3558666`）；修至 `ACCEPT*`。独立 OMA 隔离只读切片（`8ea7023`）亦待独立复审。**工作区子代理额度已阻断，不得视为已复审。**
 2. 批准 §4 的五个决策（尤其方案 B、全局前置条件/单记录贡献与七个追加码）。
 3. 实现授权记录（规范 §13 步骤 1–5），仍保持 `gate = DENY`。
 4. 在获得 `allow_oma_patch` 后推进 4B：契约 v2、dispatch 复核、conformance 逐角色 `MATCH`/`DRIFT`。
