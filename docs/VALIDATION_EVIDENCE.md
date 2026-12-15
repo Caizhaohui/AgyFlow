@@ -224,3 +224,15 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 5. P3：`config explain` 非法字段分支清空 `effective`/`fingerprint`/`fingerprint_input`/`authorization_record`/`provenance`，不再保留矛盾授权信封，并新增断言；Python oracle 用 `\Z` 锚点、严格 `type(version) is int` 校验、独立从最终 roles 推导 M1/M2/M3/M4/M7/MODEL_DUPLICATE/FALLBACK/agent 等 validation codes 并与 case 对照（AUTH-GV-3 不再仅抄 case JSON）；Schema §7.2 重写为含记录覆盖的唯一谓词公式并更新兼容说明。
 
 修复后完整 Slurm 作业 `3562051` 验证 revision `33896f206693f641d76621cf6d57cf6e3725ad1d`：Rust 105 单元 + 51 CLI + 3 exit-code，Python 37 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-1485592a4e7c4dca8d0fccf9031f2ee0/release/agyflow`，SHA-256 `31302103a2a5b5ca632549ab738b93898d03280edd00e02981d3874b3965db0b`；`MANIFEST.json` SHA-256 `69ee466d7cdd95aabaa9aad03c978994fa01d26d351f8d1be173901238b02540`，日志 `target/slurm-3562051.log`。当前待第三轮独立复审。
+
+### 4A-4 实现第三轮独立复审与修复
+
+第三轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `33896f2`/`be0592f`，日志/裁决 `/tmp/opencode/4a4_impl_round3_log.txt`、`/tmp/opencode/4a4_impl_round3_verdict.md`）判 `AMEND_REQUIRED`（0 P1；5 P2 + 3 P3），确认第二轮 pinned XDG/重复主绑定/冒号凭据/validation 透传/explain 清空/Schema §7.2 修复已生效：
+1. P2：M6 排除匹配未消费 Registry 显式 `provider` 字段（`provider: cursor` + 不同 `model_id` 前缀可绕过）；修复 `registry::is_excluded` 同时比对显式 provider（精确匹配、`provider/*` 无后缀与带后缀模式），新增 registry 单测与 effective M6 显式 provider 排除记录用例。
+2. P2：全局配置仍整路径 `open` 仅在末段 `NOFOLLOW`（祖先替换可重定向），记录包含检查重新 canonicalize `Project.root` 可与 worktree_id 分叉；修复 `Config::read_global` 对固定 canonical XDG 根按 `/` 逐分量 `O_DIRECTORY|O_NOFOLLOW` 打开，记录包含检查直接 `lexical_normalize(Project.root)` 不重解析。
+3. P2：不同 Registry key 同原始 `(CLI, Provider, model_id)` 可作为不同角色主绑定，及主模型 key 别名自身回退；修复 resolver 以 Registry 执行身份 `(cli, provider, model_id)` 检查跨角色主绑定唯一性与角色内主/回退唯一性（`MODEL_DUPLICATE_BINDING`/`FALLBACK_DUPLICATE`），policy 亦要求所有 enabled 模型执行身份唯一；新增不同 key 同 model_id 主绑定拒绝与主/回退别名拒绝用例。
+4. P2：`profiles list` 在 Registry/约束集/PolicyRef 不可用时仍报 `validation=PASS` 且空 violations；修复列表行按流水线顺序返回 `validation=FAIL` 与 `PROFILE_NOT_AUTHORIZED`（registry/constraints/policy 路径），新增/更新单元与 CLI 断言。
+5. P2：reason 凭据检查仍放过带引号赋值 `{"password":"fixture-value"}` 与 URL userinfo `https://user:fixture-value@example.com/path`；Rust/Python 同时剥离引号归一化赋值键、检测 URL userinfo 冒号密码并加入正反负例测试。
+6. P3：Python 撤销版本仍接受 bool/float；改为严格 `type(version) is int` 与 `==1`，新增严格类型与 `\Z` 锚点测试；GV6 新增共享 `baseline/` 前后记录集夹具（初始空集 `AUTHORIZED`、重叠/重复记录集 `NOT_AUTHORIZED` + AMBIGUOUS/DUPLICATE），Rust/Python 双实现加载比较并保留 Runtime v2 `BLOCKED` 映射标记；CLI 契约示例同步 `validation = FAIL` 与授权记录实现后语义，Schema/CLI §8.6 一致。
+
+修复后完整 Slurm 作业 `3562092` 验证 revision `78e671d7c8897b512a4e79b53c96bbd1c4af369e`：Rust 105 单元 + 51 CLI + 3 exit-code，Python 38 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-f77039ce1cfe44c2a47d8c6179e9fde9/release/agyflow`，SHA-256 `3c69c026fd900884fbf110fe660007cc3bb5a78f903dc5ab045c30065f0b12fd`；`MANIFEST.json` SHA-256 `c24faea73c7b7ca2b5320364ae79556d6cc27ba5c9b3272caaaf6e9f3f6d8c3d`，日志 `target/slurm-3562092.log`。当前待第四轮独立复审。

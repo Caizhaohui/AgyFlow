@@ -11,7 +11,7 @@ and the independent Python validator (`tests/test_authorization_golden.py`).
 | `gv4-invalid-role` | AUTH-GV-4 | `AUTHORIZATION_RECORD_INVALID` + `ROLE_NOT_AUTHORIZED`, no envelope |
 | `gv5a-overlap` | AUTH-GV-5 | two active overlapping records → `AUTHORIZATION_RECORD_AMBIGUOUS`, no envelope |
 | `gv5b-split` | AUTH-GV-5 | two non-overlapping active records jointly covering R3/R4 → `AUTHORIZATION_RECORD_AMBIGUOUS`, no envelope |
-| `gv6-toctou-runtime-v2` | AUTH-GV-6 | AgyFlow raw-byte digest fixture; Runtime v2 unique-reason mapping is `BLOCKED` on contract v2 |
+| `gv6-toctou-runtime-v2` | AUTH-GV-6 | AgyFlow raw-byte digest fixture (`records_initial`/`records_changed`) plus `baseline/` before/after record sets (`records_initial` empty, `records_overlap`, `records_duplicate`); Runtime v2 unique-reason mapping is `BLOCKED` on contract v2 |
 
 Each active case has a TOML `profile.toml`, a `records/` directory, `case.json`
 with the fixed clock/project/final-binding context, and `expected.json`.
