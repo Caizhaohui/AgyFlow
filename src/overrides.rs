@@ -129,11 +129,7 @@ impl Overrides {
     /// caller input, and are attributed to the CLI override as well. An
     /// unknown key changes only `model`, so the resolver reports `MODEL_UNKNOWN`
     /// and redacts the value.
-    pub(crate) fn apply(
-        &self,
-        profile: &mut Profile,
-        registry: &Registry,
-    ) -> AppliedOverrides {
+    pub(crate) fn apply(&self, profile: &mut Profile, registry: &Registry) -> AppliedOverrides {
         let mut applied = AppliedOverrides::default();
         for entry in &self.entries {
             let Some(binding) = profile.roles.get_mut(entry.slot) else {

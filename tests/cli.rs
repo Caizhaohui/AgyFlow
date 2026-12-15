@@ -2118,7 +2118,10 @@ fn diagnostic_overrides_require_the_dry_run_latch() -> Result<(), Box<dyn std::e
     ])?;
     assert_eq!(output.status.code(), Some(2));
     let value: Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["effort"], "low");
+    assert_eq!(
+        value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["effort"],
+        "low"
+    );
     assert_eq!(
         value["provenance"]["roles.R3_PRIMARY_DEVELOPER.effort"]["winner"],
         "CLI_OVERRIDE"
@@ -2593,10 +2596,7 @@ fn global_schema_two_is_structured_and_fail_closed() -> Result<(), Box<dyn std::
             "schema = 2\n[profiles]\nproject_selection = \"ALLOWLIST\"\nallowed = [\"standard\", \"standard\"]\n",
             "CONFIG_SOURCE_CONFLICT",
         ),
-        (
-            "schema = 2\nschema = 1\n",
-            "CONFIG_SOURCE_CONFLICT",
-        ),
+        ("schema = 2\nschema = 1\n", "CONFIG_SOURCE_CONFLICT"),
         (
             "schema = 2\n[cli]\nbogus = \"/bin/true\"\n",
             "PROFILE_UNKNOWN_FIELD",
@@ -2819,7 +2819,10 @@ fn config_paths_refuse_symlinked_components_and_accept_a_symlinked_xdg_root()
     let real_xdg = f.temp.path().join("real-xdg");
     fs::create_dir_all(real_xdg.join("agyflow/profiles"))?;
     fs::write(real_xdg.join("agyflow/config.toml"), "schema = 2\n")?;
-    fs::write(real_xdg.join("agyflow/profiles/standard.toml"), VALID_PROFILE)?;
+    fs::write(
+        real_xdg.join("agyflow/profiles/standard.toml"),
+        VALID_PROFILE,
+    )?;
     fs::remove_dir_all(&f.xdg)?;
     symlink(&real_xdg, &f.xdg)?;
     let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;

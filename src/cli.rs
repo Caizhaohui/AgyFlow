@@ -863,7 +863,6 @@ fn policy_summary(policy: &Policy) -> PolicySummary {
     }
 }
 
-
 enum ProfileLoadFailure {
     Invalid(Vec<profile::Violation>),
     Unknown,
@@ -880,9 +879,7 @@ fn load_selected_profile(
     name: &str,
 ) -> Result<(profile::Profile, String), ProfileLoadFailure> {
     let cached = match selection {
-        Ok(selected) if selected.name.as_deref() == Some(name) => {
-            selected.checked_profile.clone()
-        }
+        Ok(selected) if selected.name.as_deref() == Some(name) => selected.checked_profile.clone(),
         _ => None,
     };
     if let Some(loaded) = cached {
@@ -1720,8 +1717,11 @@ mod tests {
 
         // Replace then remove the Profile after selection: the resolver must
         // use the checked bytes, not reopen the file.
-        fs::write(&profile_path, crate::profile::tests::DOC.replace("baseline", "changed"))
-            .expect("replace profile");
+        fs::write(
+            &profile_path,
+            crate::profile::tests::DOC.replace("baseline", "changed"),
+        )
+        .expect("replace profile");
         let (reused, _) = load_selected_profile(&config, &Ok(selection.clone()), "standard")
             .unwrap_or_else(|_| panic!("cached profile must be reused"));
         assert_eq!(profile::fingerprint(&reused), expected_fingerprint);
