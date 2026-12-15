@@ -308,3 +308,16 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 7. P3：新增 Python 临时目录测试硬编码 `/tmp/opencode` 绕过 Slurm 隔离临时根选择；改用默认 `tempfile.TemporaryDirectory()` 继承验证器 `TMPDIR`。
 
 修复后完整 Slurm 作业 `3562851` 验证 revision `5d336d21de130d1d9c5406ceb6474900d44dba63`：Rust 118 单元 + 52 CLI + 3 exit-code，Python 45 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-403843eaf10f43abbf23366f7abec21d/release/agyflow`，SHA-256 `1fcc8c0fece8f962f5e4164108b9430a741a8e505d70c929c646a52ceab9dfd5`；`MANIFEST.json` SHA-256 `6a98c6970607a71fbaa2610e20605a05c75abe446db4bd15f17322f68308ff24`，日志 `target/slurm-3562851.log`。当前待第十轮独立复审。
+
+### 4A-4 实现第十轮独立复审与修复
+
+第十轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `5d336d2`/`2623e1a`，日志/裁决 `/tmp/opencode/4a4_impl_round10_log.txt`、`/tmp/opencode/4a4_impl_round10_verdict.md`）判 `AMEND_REQUIRED`（0 P1；1 P2 + 6 P3），确认第九轮 `authorization=` 赋值、闰秒/多行数组方言、Python 结构诊断身份、单回退伴随码去重、直接悬空 XDG 别名、未解析显式 Profile 折叠 blocker 与 `TMPDIR` 修复均生效：
+1. P2：记录/撤销 reason 仍接受独立 HTTP Basic 凭据（如 `Basic ...` 字段值）；Rust/Python 凭据前缀表加入 `basic`，新增独立 Basic 方案负例与记录字段负例。
+2. P3：悬空 XDG 别名为 `<existing>/../<dangling-link>` 时 `has_dangling_symlink` 遇 `ParentDir` 提前返回，误判缺失；逐分量检测改为保留 `.`/`..` 继续用 `symlink_metadata`/`metadata` 探测，新增配置单测覆盖 `ParentDir` 悬空别名。
+3. P3：TOML 值范围方言仍不一致——`issued_at = 0000-01-01` Rust 解析后走字段校验并追加角色 companion 而 Python 解析拒绝，未引号大整数 `9223372036854775808` 则方向相反（Python 接受大整数进入字段校验、Rust 解析拒绝）；Rust 解析后递归拒绝 year 0000 日期值与越界整数，Python 递归值检查拒绝超出 `i64` 的整数且在字段/ companion 前返回单条 `INVALID`；新增共享夹具 `dialect_year_zero_date.toml`、`dialect_big_integer.toml` 双语言断言仅单条 `INVALID`。
+4. P3：Python 验证器在坏目录分量（`NotADirectoryError`）或非 UTF-8 文件名（排序编码错误）上抛出异常；`load_records` 捕获枚举 `OSError` 返回 Rust 同形 `INVALID` 结构失败，改用 `os.fsencode` 原始字节过滤/排序目录项（非 `.toml` 后缀直接忽略），新增坏目录组件与原始字节文件名测试。
+5. P3：非 UTF-8 工作树根在 `gate --json` 中因 `PathBuf` serde 拒绝导致部分输出/输出错误；项目与 gate/Runtime 状态路径字段改用 lossy JSON 序列化（原始字节仍用于 `worktree_id` 与所有路径比较），新增非 UTF-8 工作树 `gate --json` 完整 DENY 响应测试。
+6. P3：可解析 Profile 遇策略指纹不匹配且授权目录畸形时 `config validate/show/explain` 在加载记录前返回，`profiles list` 行也漏掉记录结构失败；`authorization::RecordSnapshot` 暴露结构诊断，pipeline 提前加载记录上下文并在 registry/constraints/policy/resolve 失败分支追加记录结构诊断，列表行各预解析失败分支同样附加记录结构失败；新增 CLI 测试覆盖三命令与 `profiles list` 行。
+7. P3：`DEVELOPMENT_STATE` 当前树验证行把 revision `5d336d2` 与历史作业 `3558666`（绑定 `7633e3e`）混写；改为当前作业 `3562858` 开头并单独标注历史基线作业。
+
+修复后完整 Slurm 作业 `3562858` 验证 revision `8337e7502deda8feb3dbef3c90033f9d39b12844`：Rust 119 单元 + 54 CLI + 3 exit-code，Python 46 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-4f843fd6b3d842218d3db730f8c820a3/release/agyflow`，SHA-256 `a9a949486d3592b716e13769332014ba78285f04df2465296147894885c26143`；`MANIFEST.json` SHA-256 `543883e0d43dd2230f4f5096f6628c22087665ea8340c99a4377647d608c1ca0`，日志 `target/slurm-3562858.log`。当前待第十一轮独立复审。

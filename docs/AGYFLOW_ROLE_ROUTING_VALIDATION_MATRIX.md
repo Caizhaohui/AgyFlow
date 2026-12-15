@@ -376,3 +376,5 @@
 | 4A-4 实现第八轮（Codex CLI，`3dc4cc9`/`355bc62`/Slurm `3562837`） | `AMEND_REQUIRED`（0 P1；1 P2 + 4 P3） | P2：前导句点遮蔽凭据前缀；P3：TOML 1.1 无秒时间方言、双畸形文件 INVALID 计数、回退禁用候选缺 `FALLBACK_UNAUTHORIZED`、Profile Schema §6 与记录规范 §11 文档不一致。修复 `619b99c` 已由 Slurm `3562843` 验证（115 单元 / 51 CLI / 3 exit-code / 44 Python，binary `9639f6e5…eae8`，manifest `ee473f8e…5ec1`），待第九轮独立复审 |
 
 | 4A-4 实现第九轮（Codex CLI，`619b99c`/`e3f5b3d`/Slurm `3562843`） | `AMEND_REQUIRED`（0 P1；1 P2 + 6 P3） | P2：遗漏 `authorization=` 凭据赋值；P3：TOML 闰秒时间与 inline table 内数组换行诊断差异、Python 不同结构失败路径合并、单回退重复 `FALLBACK_UNAUTHORIZED`、悬空 XDG 根误判缺失、未解析显式 Profile 跳过全局记录集 blocker、Python 测试硬编码 `/tmp/opencode`。修复 `5d336d2` 已由 Slurm `3562851` 验证（118 单元 / 52 CLI / 3 exit-code / 45 Python，binary `1fcc8c0f…dfd5`，manifest `6a98c697…ff24`），待第十轮独立复审 |
+
+| 4A-4 实现第十轮（Codex CLI，`5d336d2`/`2623e1a`/Slurm `3562851`） | `AMEND_REQUIRED`（0 P1；1 P2 + 6 P3） | P2：独立 `Basic` 方案凭据漏检；P3：`..` 悬空 XDG 别名误判缺失、TOML year 0000/大整数值范围顺序差异、Python 坏目录/非 UTF-8 文件名异常、非 UTF-8 工作树根 gate JSON 不完整、策略失败漏记录诊断及列表行、当前树验证行混写历史作业 `3558666`。修复 `8337e75` 已由 Slurm `3562858` 验证（119 单元 / 54 CLI / 3 exit-code / 46 Python，binary `a9a94948…6143`，manifest `543883e0…1ca0`），待第十一轮独立复审 |
