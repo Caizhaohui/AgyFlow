@@ -358,3 +358,5 @@
 | 4A-2 收尾（`d882056`） | `ACCEPT`（0 个 P1/P2；1 个措辞 P3） | 文法对齐与上限、注释、断言防呆闭合；措辞由 `c97b047` 修正（job `3551672`） |
 
 | 4A-4 实现首轮（Codex CLI，`7983010`/`0820eec`/Slurm `3561921`） | `AMEND_REQUIRED`（0 P1；5 P2 + 3 P3） | P2：R8 pinned Reviewer Agent、最终绑定主模型/回退重复、默认 XDG 根单命令解析两次、坏自定义授权目录顶层错误绕过 gate 折叠、reason 凭据/行分隔符及 Python 校验缺失；P3：no-scope 策略测试位置/断言、GV6 未比对实际信封摘要、`Project.worktree_id` 改变无 Profile 输出。修复 `01a314f`/`58ac743` 已由 Slurm `3561980` 验证（105 单元 / 50 CLI / 3 exit-code / 37 Python，binary `0c88fb27…ad68`，manifest `e3f7829b…3cca`），待第二轮独立复审 |
+
+| 4A-4 实现第二轮（Codex CLI，`58ac743`/`3f37590`/Slurm `3561980`） | `AMEND_REQUIRED`（0 P1；4 P2 + 3 P3） | P2：默认 XDG 根重解析、跨角色主绑定重复/GV1 同模型、reason `:` 凭据、最终绑定失败仍 `validation=PASS`；P3：Python oracle 严格类型/独立 M1、explain 错误矛盾信封、Schema §7.2 旧谓词。修复 `33896f2` 已由 Slurm `3562051` 验证（105 单元 / 51 CLI / 3 exit-code / 37 Python，binary `31302103…db0b`，manifest `69ee466d…2540`），待第三轮独立复审 |
