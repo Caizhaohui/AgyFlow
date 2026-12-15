@@ -167,7 +167,7 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 
 ## 7. 测试
 
-单元测试（`src/selection.rs`）：`selection_document_rejects_unsupported_sections`（禁止段 → `PROFILE_UNKNOWN_FIELD`，最小文档通过）、`fingerprint_requires_lowercase_hex`（pin 语法只接受 64 位小写十六进制）。缺 pin 与 schema/version 错误由集成测试的 `global_schema_two_is_structured_and_fail_closed` 与 `parse_document` 的结构化分支覆盖。
+单元测试（`src/selection.rs`，3 项）：`selection_document_rejects_unsupported_sections`（禁止段 → `PROFILE_UNKNOWN_FIELD`，最小文档通过）、`selection_name_grammar_is_enforced_before_any_path`（`../standard` → `PROFILE_NAME_INVALID`）、`fingerprint_requires_lowercase_hex`（pin 语法只接受 64 位小写十六进制）。缺 pin 与 schema/version 错误由集成测试 `global_schema_two_is_structured_and_fail_closed` 与 `parse_document` 的结构化分支覆盖。
 
 集成测试（`tests/cli.rs`）：
 
@@ -194,5 +194,5 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 |---|---|
 | 代码提交 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中 4A-3.4 条目 |
 | Slurm 作业 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中 4A-3.4 条目 |
-| 测试计数 | 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python |
+| 测试计数 | 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python = 168 |
 | 生产状态影响 | 无；所有用例在隔离 fixture（独立 HOME、XDG、策略目录、Git 工作树）中运行 |

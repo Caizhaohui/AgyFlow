@@ -85,6 +85,7 @@
 | qfree / vnode1 | 3557890 | `273bd2e`，Slurm COMPLETED / 0:0；89 单元 + 42 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `5f3f2450…a53f`，manifest `d2f66eba…0a44` |
 | qfree / vnode1 | 3557894 | 未提交工作树（`273bd2e` + 重复允许列表项），`cargo test`：89 单元 + 42 CLI + 3 exit-code PASS |
 | qfree / vnode1 | 3557895 | `7563295`，Slurm COMPLETED / 0:0；89 单元 + 42 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `5155ea83…d02f`，manifest `173364be…0121` |
+| qfree / vnode1 | 3558167 | 未提交工作树（`7563295` + `doctor --profile` 判定），`cargo test`：89 单元 + 42 CLI + 3 exit-code PASS |
 | qfree / vnode1 | 3558170 | `2e2fe6e`，Slurm COMPLETED / 0:0；89 单元 + 42 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `17eaaea7…30eb`，manifest `b72dd233…15dd` |
 
 作业 `3551742` 验证 4A-3 增量 3.1（Profile 文档解析与规范化指纹）：`src/profile.rs` 严格 TOML 文档解析、关闭字段集、64 KiB 上限、`$XDG_CONFIG_HOME/agyflow/profiles` 的逐分量 `NOFOLLOW` 读取、违规路径脱敏、Schema §7.1 规范化 JSON 与 `agyflow/profile/v1` 域分离指纹。`agyflow config validate --profile <name>` 仅报告结构阶段（`stage = "STRUCTURE"`、`authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`、`pending = RESOLVE/AUTHORIZE/BIND`），有效来源返回 0；未知、缺失、穿越、符号链接、超限与编码来源均失败关闭（退出码 2）。单元测试由 41 增至 54，CLI 由 18 增至 21。发布二进制 SHA-256 为 `0209b8f23c3fdc3b1598ca4e23502d1094138d37a0cbbfaee24c9eceaf444d44`，`MANIFEST.json` SHA-256 为 `c656e9302124d7548730de55a693f0974e2c278268069e127c68995099aa1dcd`，日志为 `target/slurm-3551742.log`。三个失败作业（Clippy 3 处、TOML 值/文档解析混淆、缺失 Profile 被误报为路径缺陷）如实保留；`3551717`、`3551722` 与 `3551732` 均未产生可用产物，退出码均为 `101:0`。
