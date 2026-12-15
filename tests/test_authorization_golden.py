@@ -126,7 +126,18 @@ def reason_ok(value: object) -> bool:
         return False
     if "-----BEGIN" in value:
         return False
-    compact = "".join(ch for ch in value if not ch.isspace()).lower()
+    if "://" in value:
+        for segment in value.split("://")[1:]:
+            authority = re.split(r"[\s\"'<>(),;]", segment, maxsplit=1)[0]
+            before_path = authority.split("/", 1)[0]
+            if "@" in before_path:
+                userinfo, _host = before_path.rsplit("@", 1)
+                if ":" in userinfo:
+                    return False
+    compact = (
+        "".join(ch for ch in value if not ch.isspace() and ch not in "'\"")
+        .lower()
+    )
     for assignment in (
         "password=",
         "passwd=",
@@ -301,9 +312,11 @@ def parse_revocations(text: str) -> tuple[set[str], bool]:
         return set(), False
     if any(key not in {"schema", "version", "revoked"} for key in root):
         return set(), False
-    if root.get("schema") != "agyflow.authorization-revocations" or root.get(
-        "version"
-    ) != 1:
+    if (
+        root.get("schema") != "agyflow.authorization-revocations"
+        or type(root.get("version")) is not int
+        or root.get("version") != 1
+    ):
         return set(), False
     entries = root.get("revoked", [])
     if not isinstance(entries, list):
@@ -603,6 +616,48 @@ class AuthorizationGoldenTests(unittest.TestCase):
             digests.append(contributor["sha256"])
         self.assertNotEqual(digests[0], digests[1])
 
+        baseline = json.loads(
+            (directory / expected["runtime_v2"]["baseline_overlap_or_duplicate_added"]["baseline_case"]).read_text()
+        )
+        for key, expected_auth, expected_code in (
+            ("records_initial", "AUTHORIZED", None),
+            (
+                "records_overlap",
+                "NOT_AUTHORIZED",
+                "AUTHORIZATION_RECORD_AMBIGUOUS",
+            ),
+            (
+                "records_duplicate",
+                "NOT_AUTHORIZED",
+                "AUTHORIZATION_RECORD_DUPLICATE",
+            ),
+        ):
+            relative = expected["runtime_v2"]["baseline_overlap_or_duplicate_added"][key]
+            records, revocations, structural, set_ok = load_records(directory / relative)
+            authorization, contributor, codes = evaluate(
+                baseline, records, revocations, structural, set_ok
+            )
+            self.assertEqual(authorization, expected_auth, key)
+            if expected_code is not None:
+                self.assertIn(expected_code, codes, key)
+                self.assertIsNone(contributor, key)
+
+    def test_strict_toml_integer_and_regex_anchors(self) -> None:
+        for version in ("true", "1.0"):
+            text = (
+                'schema = "agyflow.authorization-revocations"\n'
+                f"version = {version}\n"
+            )
+            _ids, ok = parse_revocations(text)
+            self.assertFalse(ok, version)
+            record = (
+                'schema = "agyflow.profile-authorization"\n'
+                f"version = {version}\n"
+            )
+            parsed, _violations = parse_record(record, record.encode())
+            self.assertIsNone(parsed, version)
+        self.assertIsNone(ID_RE.match("auth-good-id\n"))
+
     def test_reason_rejects_credentials_and_unicode_line_separators(self) -> None:
         self.assertTrue(reason_ok("golden fixture authorization"))
         self.assertTrue(reason_ok("本项目需使用已授权的 GLM 主路由"))
@@ -613,6 +668,8 @@ class AuthorizationGoldenTests(unittest.TestCase):
             "sk-live-secret",
             "password = secret",
             "password: fixture-value",
+            '{"password":"fixture-value"}',
+            "see https://user:fixture-value@example.com/path",
             "api_key=abc123",
             "Bearer token",
             "-----BEGIN PRIVATE KEY-----",

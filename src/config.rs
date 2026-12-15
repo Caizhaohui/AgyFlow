@@ -405,7 +405,7 @@ fn parse_global(data: &str) -> Result<Global, Error> {
 }
 
 fn read_global(xdg: &Path, canonical: Option<&Path>) -> Result<(Global, GlobalSource), Error> {
-    use rustix::fs::{Mode, OFlags, open, openat};
+    use rustix::fs::{Mode, OFlags, openat};
     use rustix::io::Errno;
 
     const DIR_FLAGS: OFlags = OFlags::RDONLY
@@ -420,7 +420,7 @@ fn read_global(xdg: &Path, canonical: Option<&Path>) -> Result<(Global, GlobalSo
     let Some(canonical) = canonical else {
         return Ok(default_global());
     };
-    let root = open(canonical, DIR_FLAGS, Mode::empty()).map_err(|_| Error::Path)?;
+    let root = open_canonical_directory(canonical)?;
     for component in ["agyflow", "agy-collab"] {
         let dir = match openat(&root, component, DIR_FLAGS, Mode::empty()) {
             Ok(dir) => dir,
@@ -445,6 +445,40 @@ fn read_global(xdg: &Path, canonical: Option<&Path>) -> Result<(Global, GlobalSo
 /// content failures: a regular file that is not valid UTF-8 is a document
 /// schema error (`PROFILE_SCHEMA_INVALID`), while a non-regular, unreadable
 /// or oversized file is a path/config failure (`PROFILE_CONFIG_INVALID`).
+fn open_canonical_directory(path: &Path) -> Result<std::os::fd::OwnedFd, Error> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    use std::{
+        ffi::OsStr,
+        os::{fd::OwnedFd, unix::ffi::OsStrExt},
+    };
+    const DIR_FLAGS: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::CLOEXEC);
+    let raw = path.as_os_str().as_bytes();
+    if raw.first() != Some(&b'/') {
+        return Err(Error::Path);
+    }
+    let mut current: OwnedFd =
+        open(Path::new("/"), DIR_FLAGS, Mode::empty()).map_err(|_| Error::Path)?;
+    for segment in raw.split(|byte| *byte == b'/').skip(1) {
+        if segment.is_empty() {
+            continue;
+        }
+        if segment == b"." || segment == b".." {
+            return Err(Error::Path);
+        }
+        current = openat(
+            &current,
+            OsStr::from_bytes(segment),
+            DIR_FLAGS,
+            Mode::empty(),
+        )
+        .map_err(|_| Error::Path)?;
+    }
+    Ok(current)
+}
+
 fn read_global_text(file: fs::File) -> Result<String, Error> {
     const MAX_BYTES: u64 = 1024 * 1024;
     let metadata = file.metadata().map_err(|_| Error::Read)?;

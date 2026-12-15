@@ -164,19 +164,22 @@ impl Registry {
     /// Whether an exclusion entry names this model's CLI, model id or provider
     /// pattern. Entries are matched exactly and against `provider/*` forms.
     pub(crate) fn is_excluded(&self, model: &Model) -> bool {
+        let explicit_provider = model.provider.as_deref();
+        let local_model_id = model
+            .model_id
+            .split_once('/')
+            .map_or(model.model_id.as_str(), |(_, local)| local);
         self.excluded_providers.iter().any(|excluded| {
             excluded.segments().any(|entry| {
                 entry == model.cli
                     || entry == model.model_id
-                    || entry
-                        .strip_suffix("/*")
-                        .is_some_and(|provider| has_provider(model, provider))
+                    || explicit_provider.is_some_and(|provider| entry == provider)
+                    || entry.strip_suffix("/*").is_some_and(|provider| {
+                        has_provider(model, provider) || explicit_provider == Some(provider)
+                    })
                     || entry.split_once("/*").is_some_and(|(provider, suffix)| {
-                        has_provider(model, provider)
-                            && model
-                                .model_id
-                                .split_once('/')
-                                .is_some_and(|(_, local)| local.ends_with(suffix))
+                        (has_provider(model, provider) || explicit_provider == Some(provider))
+                            && local_model_id.ends_with(suffix)
                     })
             })
         })
@@ -355,6 +358,12 @@ excluded_providers:
         assert!(registry.is_excluded(&model("opencode", "omo/foo-free")));
         assert!(!registry.is_excluded(&model("opencode", "omo/foo-paid")));
         assert!(!registry.is_excluded(&model("opencode", "google/gemini-4")));
+        let mut explicit = model("opencode", "fixture/example");
+        explicit.provider = Some("cursor".to_string());
+        assert!(registry.is_excluded(&explicit));
+        let mut explicit_suffix = model("opencode", "fixture/example-free");
+        explicit_suffix.provider = Some("omo".to_string());
+        assert!(registry.is_excluded(&explicit_suffix));
     }
 
     #[test]

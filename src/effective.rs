@@ -403,7 +403,9 @@ pub(crate) fn resolve_with_context(
             "roles.R7_SCIENTIFIC_ANALYST.fallbacks".to_string(),
         ));
     }
-    // Schema §8.1: primary bindings must be unique across authorized roles.
+    // Schema §8.1: primary bindings must be unique across authorized roles,
+    // judged by the Registry execution identity (CLI, provider, raw model_id)
+    // rather than only the Registry key so aliases cannot duplicate a route.
     let mut primary_bindings = BTreeSet::new();
     for slot in profile::AUTHORIZED_SLOTS {
         let Some(role) = roles.get(slot) else {
@@ -415,11 +417,9 @@ pub(crate) fn resolve_with_context(
         {
             continue;
         }
-        let binding = (
-            role.agent.as_str(),
-            role.provider.as_str(),
-            role.model.as_str(),
-        );
+        let Some(binding) = execution_binding(registry, &role.model) else {
+            continue;
+        };
         if !primary_bindings.insert(binding) {
             violations.push(violation(
                 "MODEL_DUPLICATE_BINDING",
@@ -427,14 +427,17 @@ pub(crate) fn resolve_with_context(
             ));
         }
     }
-    // Final fallback uniqueness: an override (or any future resolver input)
-    // must not let the effective primary duplicate one of its own fallbacks.
+    // Final fallback uniqueness by execution identity: an override, record, or
+    // Registry alias must not duplicate the primary or another fallback.
     for (slot, role) in &roles {
+        let primary = execution_binding(registry, &role.model);
         let mut seen = BTreeSet::new();
-        let duplicate = role
-            .fallbacks
-            .iter()
-            .any(|fallback| fallback.model == role.model || !seen.insert(fallback.model.as_str()));
+        let duplicate = role.fallbacks.iter().any(|fallback| {
+            let Some(identity) = execution_binding(registry, &fallback.model) else {
+                return false;
+            };
+            Some(identity) == primary || !seen.insert(identity)
+        });
         if duplicate {
             violations.push(violation(
                 "FALLBACK_DUPLICATE",
@@ -914,6 +917,16 @@ fn policy_permits(
     })
 }
 
+fn execution_binding<'a>(registry: &'a Registry, key: &str) -> Option<(&'a str, &'a str, &'a str)> {
+    registry.model(key).map(|model| {
+        (
+            model.cli.as_str(),
+            model.provider.as_deref().unwrap_or(""),
+            model.model_id.as_str(),
+        )
+    })
+}
+
 fn source(declared: bool) -> Provenance {
     if declared {
         Provenance {
@@ -1157,6 +1170,24 @@ models:
     enabled: true
     fallback_eligible: false
     authorization_scope: [R4_SECONDARY_DEVELOPER]
+  opencode_glm_5_4_alias:
+    cli: opencode
+    provider: zhipuai-coding-plan
+    model_id: glm-5.4-alt
+    default_effort: medium
+    supported_efforts: [low, medium, high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R4_SECONDARY_DEVELOPER]
+  opencode_fallback_alias:
+    cli: opencode
+    provider: google
+    model_id: gemini-4-hydrogen
+    default_effort: medium
+    supported_efforts: [low, medium, high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R3_PRIMARY_DEVELOPER]
   opencode_controller_alt:
     cli: opencode
     provider: zhipuai-coding-plan
@@ -2192,6 +2223,57 @@ effort = "high"
         assert!(codes(&result).contains(&"MODEL_DUPLICATE_BINDING"));
         fs::remove_file(records.join("duplicate-primary.toml")).expect("remove");
 
+        // Different Registry keys with the same execution identity are still
+        // duplicate primary bindings.
+        let alias_base = dev_profile();
+        let alias_profile = alias_base.replace(
+            "model = \"opencode_glm_5_3_alt\"",
+            "model = \"opencode_glm_5_4_alias\"",
+        );
+        assert_ne!(alias_profile, alias_base);
+        let alias_fp = profile::fingerprint(&profile(&alias_profile));
+        write_test_record(
+            &records,
+            "alias-primary.toml",
+            "auth-m5-alias-primary",
+            &alias_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let result = resolve_recorded(&alias_profile, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"MODEL_DUPLICATE_BINDING"));
+        fs::remove_file(records.join("alias-primary.toml")).expect("remove");
+
+        // A primary key aliasing its own fallback execution identity is still
+        // FALLBACK_DUPLICATE.
+        let fallback_alias = PROFILE
+            .replace(
+                "[roles.R3_PRIMARY_DEVELOPER]\nagent = \"opencode\"\nprovider = \"zhipuai-coding-plan\"\nmodel = \"opencode_glm_5_4\"",
+                "[roles.R3_PRIMARY_DEVELOPER]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"opencode_fallback_alias\"",
+            );
+        let fallback_alias_fp = profile::fingerprint(&profile(&fallback_alias));
+        write_test_record(
+            &records,
+            "fallback-alias.toml",
+            "auth-m4-fallback-alias",
+            &fallback_alias_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let result = resolve_recorded(&fallback_alias, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"FALLBACK_DUPLICATE"));
+        fs::remove_file(records.join("fallback-alias.toml")).expect("remove");
+
         // M2/M4/M5/M6 on the recorded dev profile.
         let dev = dev_profile();
         let dev_fp = profile::fingerprint(&profile(&dev));
@@ -2261,6 +2343,35 @@ effort = "high"
         )
         .expect("excluded registry");
         let result = resolve_recorded(&dev, &excluded, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"PROVIDER_EXCLUDED"));
+
+        // M6 must match the Registry's explicit provider field, not only the
+        // model_id prefix/CLI/model_id spellings.
+        let provider_excluded = registry::parse(
+            &REGISTRY
+                .replace(
+                    "  opencode_glm_5_3_alt:\n    cli: opencode\n    provider: zhipuai-coding-plan\n    model_id: glm-5.3-alt",
+                    "  opencode_glm_5_3_alt:\n    cli: opencode\n    provider: cursor\n    model_id: fixture/example",
+                ),
+        )
+        .expect("provider-excluded registry");
+        let mut profile_with_cursor = dev_profile();
+        // Replace only R4's provider/model pair to match the Registry entry.
+        profile_with_cursor = profile_with_cursor.replace(
+            "[roles.R4_SECONDARY_DEVELOPER]\nagent = \"opencode\"\nprovider = \"zhipuai-coding-plan\"\nmodel = \"opencode_glm_5_3_alt\"",
+            "[roles.R4_SECONDARY_DEVELOPER]\nagent = \"opencode\"\nprovider = \"cursor\"\nmodel = \"opencode_glm_5_3_alt\"",
+        );
+        assert_ne!(profile_with_cursor, dev_profile());
+        let cursor_fp = profile::fingerprint(&profile(&profile_with_cursor));
+        fs::write(
+            records.join("dev.toml"),
+            fs::read_to_string(records.join("dev.toml"))
+                .expect("read")
+                .replace(&dev_fp, &cursor_fp),
+        )
+        .expect("rewrite");
+        let result = resolve_recorded(&profile_with_cursor, &provider_excluded, &project, &records);
         assert_eq!(result.authorization, "NOT_AUTHORIZED");
         assert!(codes(&result).contains(&"PROVIDER_EXCLUDED"));
     }
@@ -2670,6 +2781,101 @@ effort = "high"
             digests.push(record.sha256);
         }
         assert_ne!(digests[0], digests[1]);
+
+        // GV6 baseline mutation fixture: initial empty record set authorizes
+        // the baseline Profile; records added after validation make the full
+        // record-set gate fail closed (overlap or duplicate id).
+        let baseline_case: serde_json::Value = serde_json::from_slice(
+            &fs::read(gv6.join("baseline/case.json")).expect("baseline case"),
+        )
+        .expect("baseline case json");
+        let baseline_profile =
+            fs::read_to_string(gv6.join("baseline/profile.toml")).expect("baseline profile");
+        let baseline_parsed = profile(&baseline_profile);
+        let baseline_project = crate::project::Project {
+            id: baseline_case["project_id"]
+                .as_str()
+                .expect("baseline project")
+                .to_owned(),
+            worktree_id: baseline_case["worktree_id"]
+                .as_str()
+                .expect("baseline worktree")
+                .to_owned(),
+            root: PathBuf::from("/tmp/agyflow-golden-worktree"),
+            git_common_dir: None,
+            revision: None,
+        };
+        let baseline_policy = validated_policy(
+            baseline_case["policy_fingerprint"]
+                .as_str()
+                .expect("baseline policy"),
+        );
+        let baseline_now = crate::authorization::parse_timestamp(
+            baseline_case["now"].as_str().expect("baseline now"),
+        )
+        .expect("baseline now");
+        for (directory, expected_authorization, expected_code) in [
+            ("records_initial", "AUTHORIZED", None),
+            (
+                "records_overlap",
+                "NOT_AUTHORIZED",
+                Some("AUTHORIZATION_RECORD_AMBIGUOUS"),
+            ),
+            (
+                "records_duplicate",
+                "NOT_AUTHORIZED",
+                Some("AUTHORIZATION_RECORD_DUPLICATE"),
+            ),
+        ] {
+            let snapshot = RecordSnapshot::load(
+                &crate::config::AuthorizationSettings {
+                    dir: gv6.join("baseline").join(directory),
+                    xdg: None,
+                    xdg_missing: false,
+                },
+                &baseline_project,
+            );
+            let context = Context {
+                snapshot,
+                project_id: baseline_project.id.clone(),
+                worktree_id: baseline_project.worktree_id.clone(),
+                now: baseline_now,
+            };
+            let resolved = resolve_with_context(
+                &baseline_parsed,
+                &registry,
+                &constraints,
+                validate(&baseline_policy),
+                EffectiveOrigin::File,
+                &BTreeSet::new(),
+                &BTreeMap::new(),
+                Some(&context),
+            )
+            .expect("resolve baseline mutation");
+            assert_eq!(
+                resolved.authorization, expected_authorization,
+                "{directory}"
+            );
+            if let Some(code) = expected_code {
+                assert!(
+                    resolved
+                        .violations
+                        .iter()
+                        .any(|violation| violation.code == code),
+                    "{directory}: {:?}",
+                    resolved.violations
+                );
+                assert!(resolved.authorization_record.is_none(), "{directory}");
+            }
+        }
+        assert_eq!(
+            blocked["runtime_v2"]["baseline_overlap_or_duplicate_added"]["records_overlap"],
+            "baseline/records_overlap"
+        );
+        assert_eq!(
+            blocked["runtime_v2"]["baseline_overlap_or_duplicate_added"]["records_duplicate"],
+            "baseline/records_duplicate"
+        );
     }
     #[test]
     fn overlapping_active_records_fail_even_for_identity_profiles() {

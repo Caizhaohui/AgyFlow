@@ -410,6 +410,15 @@ impl Contract {
                 || !model.model_id.starts_with("deepseek/")
                 || model.model_id == "deepseek/deepseek-flash"
         });
+        let mut enabled_bindings = BTreeSet::new();
+        let every_enabled_binding_is_unique = registry.models.values().all(|model| {
+            !model.enabled
+                || enabled_bindings.insert((
+                    model.cli.as_str(),
+                    model.provider.as_deref().unwrap_or(""),
+                    model.model_id.as_str(),
+                ))
+        });
         let unique = {
             let mut distinct = BTreeSet::new();
             [
@@ -436,6 +445,7 @@ impl Contract {
             && unique
             && every_enabled_model_is_authorized
             && no_unauthorized_deepseek_is_enabled
+            && every_enabled_binding_is_unique
             && [
                 (&self.controller, false),
                 (&self.complex_developer, false),

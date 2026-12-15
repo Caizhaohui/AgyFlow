@@ -1301,32 +1301,53 @@ fn listed_profile_entry(
                 authorization: "NOT_AUTHORIZED",
                 violations: Vec::new(),
             };
-            if let (Some(registry), Some(constraints), Some(policy_ref)) =
-                (registry, constraints, policy_ref)
-            {
-                match effective::resolve_authorized(
-                    &parsed,
-                    registry,
-                    constraints,
-                    policy_ref,
-                    authorization_context,
-                ) {
-                    Ok(resolved) => {
-                        entry.validation = if resolved.validation_pass {
-                            "PASS"
-                        } else {
-                            "FAIL"
-                        };
-                        entry.authorization = resolved.authorization;
-                        entry.violations = resolved.violations;
+            match (registry, constraints, policy_ref) {
+                (Some(registry), Some(constraints), Some(policy_ref)) => {
+                    match effective::resolve_authorized(
+                        &parsed,
+                        registry,
+                        constraints,
+                        policy_ref,
+                        authorization_context,
+                    ) {
+                        Ok(resolved) => {
+                            entry.validation = if resolved.validation_pass {
+                                "PASS"
+                            } else {
+                                "FAIL"
+                            };
+                            entry.authorization = resolved.authorization;
+                            entry.violations = resolved.violations;
+                        }
+                        Err(_) => {
+                            entry.validation = "FAIL";
+                            entry.violations = vec![profile::Violation {
+                                code: "PROFILE_NOT_AUTHORIZED",
+                                path: "authorization".to_owned(),
+                            }];
+                        }
                     }
-                    Err(_) => {
-                        entry.validation = "FAIL";
-                        entry.violations = vec![profile::Violation {
-                            code: "PROFILE_NOT_AUTHORIZED",
-                            path: "authorization".to_owned(),
-                        }];
-                    }
+                }
+                (None, _, _) => {
+                    entry.validation = "FAIL";
+                    entry.violations = vec![profile::Violation {
+                        code: "PROFILE_NOT_AUTHORIZED",
+                        path: "registry".to_owned(),
+                    }];
+                }
+                (_, None, _) => {
+                    entry.validation = "FAIL";
+                    entry.violations = vec![profile::Violation {
+                        code: "PROFILE_NOT_AUTHORIZED",
+                        path: "constraints".to_owned(),
+                    }];
+                }
+                (_, _, None) => {
+                    entry.validation = "FAIL";
+                    entry.violations = vec![profile::Violation {
+                        code: "PROFILE_NOT_AUTHORIZED",
+                        path: "policy".to_owned(),
+                    }];
                 }
             }
             entry
@@ -1883,7 +1904,10 @@ mod tests {
             listed.fingerprint.as_deref(),
             Some(changed_fingerprint.as_str())
         );
-        assert_eq!(listed.validation, "PASS");
+        assert_eq!(listed.validation, "FAIL");
+        assert!(listed.violations.iter().any(|violation| {
+            violation.code == "PROFILE_NOT_AUTHORIZED" && violation.path == "registry"
+        }));
 
         fs::remove_file(&profile_path).expect("remove profile");
         let (reused, _) = load_selected_profile(&config, &Ok(selection.clone()), "standard")
@@ -1989,9 +2013,11 @@ mod tests {
             .as_ref()
             .and_then(|entries| entries.iter().find(|entry| entry.name == "standard"))
             .unwrap_or_else(|| panic!("standard entry"));
-        assert_eq!(entry.validation, "PASS");
+        assert_eq!(entry.validation, "FAIL");
         assert_eq!(entry.authorization, "NOT_AUTHORIZED");
-        assert!(entry.violations.is_empty());
+        assert!(entry.violations.iter().any(|violation| {
+            violation.code == "PROFILE_NOT_AUTHORIZED" && violation.path == "registry"
+        }));
 
         // Conversely a Registry carried by inspection is used even if the
         // on-disk copy is replaced: both callers reach authorization instead

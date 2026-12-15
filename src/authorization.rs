@@ -224,9 +224,10 @@ impl RecordSnapshot {
     }
 
     pub(crate) fn load(settings: &AuthorizationSettings, project: &Project) -> Self {
-        let project_root = fs::canonicalize(&project.root)
-            .map(|root| lexical_normalize(&root))
-            .unwrap_or_else(|_| lexical_normalize(&project.root));
+        // Project.root is already the canonical worktree root from
+        // Project::discover; do not re-resolve it here or the containment check
+        // could diverge from the worktree_id used for record binding.
+        let project_root = lexical_normalize(&project.root);
         let directory = if let Some(pinned_root) = &settings.xdg {
             if settings.xdg_missing {
                 let candidate = lexical_normalize(&settings.dir);
@@ -916,9 +917,26 @@ fn reason_ok(value: &str) -> bool {
     if value.contains("-----BEGIN") {
         return false;
     }
+    if value.contains("://") {
+        for segment in value.split("://").skip(1) {
+            let authority = segment
+                .split(|character: char| {
+                    character.is_whitespace()
+                        || matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
+                })
+                .next()
+                .unwrap_or("");
+            let before_path = authority.split('/').next().unwrap_or(authority);
+            if let Some((userinfo, _host)) = before_path.rsplit_once('@')
+                && userinfo.contains(':')
+            {
+                return false;
+            }
+        }
+    }
     let compact = value
         .chars()
-        .filter(|character| !character.is_whitespace())
+        .filter(|character| !character.is_whitespace() && !matches!(character, '"' | '\''))
         .collect::<String>()
         .to_ascii_lowercase();
     for assignment in [
@@ -1285,6 +1303,17 @@ mod tests {
             (
                 "reason_credential_colon",
                 base.replace("golden fixture reason", "password: fixture-value"),
+            ),
+            (
+                "reason_credential_quoted",
+                base.replace("golden fixture reason", "{\"password\":\"fixture-value\"}"),
+            ),
+            (
+                "reason_credential_url",
+                base.replace(
+                    "golden fixture reason",
+                    "see https://user:fixture-value@example.com/path",
+                ),
             ),
             (
                 "reason_unicode_line_separator",

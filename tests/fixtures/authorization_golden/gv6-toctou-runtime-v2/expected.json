@@ -1,7 +1,17 @@
 {
   "runtime_v2": {
     "baseline_overlap_or_duplicate_added": {
-      "reason": "ROUTE_UNAUTHORIZED"
+      "baseline_case": "baseline/case.json",
+      "baseline_profile": "baseline/profile.toml",
+      "duplicate_code": "AUTHORIZATION_RECORD_DUPLICATE",
+      "expected_duplicate_authorization": "NOT_AUTHORIZED",
+      "expected_initial_authorization": "AUTHORIZED",
+      "expected_overlap_authorization": "NOT_AUTHORIZED",
+      "overlap_code": "AUTHORIZATION_RECORD_AMBIGUOUS",
+      "reason": "ROUTE_UNAUTHORIZED",
+      "records_duplicate": "baseline/records_duplicate",
+      "records_initial": "baseline/records_initial",
+      "records_overlap": "baseline/records_overlap"
     },
     "record_bytes_changed": {
       "reason": "EFFECTIVE_CONFIG_MISMATCH"
