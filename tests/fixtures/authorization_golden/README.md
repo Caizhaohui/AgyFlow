@@ -16,3 +16,6 @@ and the independent Python validator (`tests/test_authorization_golden.py`).
 Each active case has a TOML `profile.toml`, a `records/` directory, `case.json`
 with the fixed clock/project/final-binding context, and `expected.json`.
 `worktree_id` is derived as §4.2 `sha256("agy-collab/worktree/v1\0" || "/tmp/agyflow-golden-worktree")`.
+
+`dialect_short_hex_escape.toml` is the shared TOML 1.0 dialect fixture: both the Rust
+and Python parsers must reject its `\xHH` short hexadecimal escape.

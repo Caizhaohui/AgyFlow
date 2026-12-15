@@ -258,3 +258,17 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 4. P3：CLI §6 退出码表仍把“任意违规/未绑定”列为退出 2；更新为阻断性失败才为 2，`validation=PASS`+`authorization=AUTHORIZED` 的 `config validate/show/explain` 返回 0（不要求 `binding`；非阻断记录生命周期诊断不改变退出码）。
 
 修复后完整 Slurm 作业 `3562180` 验证 revision `839f940568af1547f6d01cb9801464d86151c70b`：Rust 107 单元 + 51 CLI + 3 exit-code，Python 38 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-3e52b0a5c98f4fa4a205ed6b5dc4efb8/release/agyflow`，SHA-256 `751c4a9e0fc78148465b02c8d880121da7f560feb04f723894bbc3848d00980a`；`MANIFEST.json` SHA-256 `f859da29c616663ee749f8da864b725d334110820164c4812b3d83923932a66f`，日志 `target/slurm-3562180.log`。当前待第六轮独立复审。
+
+### 4A-4 实现第六轮独立复审与修复
+
+第六轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `839f940`/`433b4c7`，日志/裁决 `/tmp/opencode/4a4_impl_round6_log.txt`、`/tmp/opencode/4a4_impl_round6_verdict.md`；首次启动遇 exit 137 OOM 后顺序重试成功）判 `AMEND_REQUIRED`（0 P1；3 P2 + 5 P3），确认第五轮 Flash 保留回退/URL 括号撇号凭据/非法撤销与 year 0000/CLI §6 退出码表修复均已生效：
+1. P2：M6 裸排除条目（如 `opencode-go`）只检查显式 provider 字段，未匹配原始限定 `model_id` 的 provider 前缀；修复 `registry::is_excluded` 对精确/裸条目调用 `has_provider(model, entry)`，新增裸排除原始前缀单测。
+2. P2：自定义授权目录原始字节含 NUL 时，若更早分量缺失会在遍历到 NUL 前返回空记录集（基线 Profile 得到 `AUTHORIZED`）；修复 `custom_components` 初始原始扫描拒绝 NUL 字节并新增前段缺失+NUL 负例。
+3. P2：凭据检查遗漏 GitHub fine-grained PAT 前缀 `github_pat_`；Rust/Python 前缀列表加入并补负例。
+4. P3：URL authority 扫描包含 `?`/`#` 查询片段导致无凭据链接（端口+查询中 email）被误判；Rust/Python authority 截止 `/`、`?`、`#` 或空白前，新增合法审计链接正例。
+5. P3：Python 对重复 id 记录输出两条 `AUTHORIZATION_RECORD_DUPLICATE` 而 Rust 输出一条，GV6 仅断言存在未比对完整有序诊断；统一 Python 每个重复 id 一条诊断，GV6 baseline 预期 JSON 增加初始/重叠/重复完整有序码数组，Rust/Python 双实现逐项断言。
+6. P3：Rust pinned TOML 1.1 解析器接受短十六进制字符串转义 `\xHH` 而 Python tomllib (TOML 1.0) 拒绝；定义共享 TOML 1.0 方言，在记录/撤销解析前做字符串字面量扫描拒绝 `\xHH`/`\e` 扩展，新增共享夹具 `dialect_short_hex_escape.toml` 由 Rust/Python 双方验证拒绝，Schema §实现约束注明 TOML 1.0 方言。
+7. P3：回退候选能力下限失败只报 `CAPABILITY_UNVERIFIED`/`CAPABILITY_MISSING`，缺少 Schema §3.6.1 规定的 `FALLBACK_UNAUTHORIZED`；修复 resolver 在回退能力失败时同时登记 `FALLBACK_UNAUTHORIZED`，新增单测与路由验证矩阵 CFG-FB-05。
+8. P3：CLI 契约 §6 正文/§8.1/§10 仍误述退出码、选择/枚举级失败与未选择 Profile 时 malformed 记录集折叠 `PROFILE_NOT_AUTHORIZED`；文档对齐实现并保留兼容性例外说明。
+
+修复后完整 Slurm 作业 `3562255` 验证 revision `f713afd2ad27e87859e660fc55d5b13e4db47807`：Rust 110 单元 + 51 CLI + 3 exit-code，Python 39 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-9c4471780fc84ec88ab5b11b747688bc/release/agyflow`，SHA-256 `9e9941fa0ff1931577eb4375cc1cd469f08dfc2db487550f7a8d37e20a643903`；`MANIFEST.json` SHA-256 `ea6a7d083448e35e9d771434e77f883a6c584ae7cd5cd96644d28cbae7a8311b`，日志 `target/slurm-3562255.log`。当前待第七轮独立复审。
