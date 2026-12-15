@@ -1,6 +1,6 @@
 # Profile 选择验证报告（Batch 4A-3.4）
 
-本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED / RE_REVIEW_PENDING`（首轮、第二轮与第三轮复审的 P2/P3 已修复并通过完整 Slurm `7633e3e`/`3558666`；第四至第十二轮复审 `AMEND_REQUIRED` 仅涉及 4A-4 文档与本报告状态，已完成各轮修订（第十轮规范修复 `a957b85`，第十一轮规范提交 `22d4923` 与 4B 台账 `f8dced1`，第十二轮强制共享密封挂载域/跨挂载视图与挂载注入及台账补齐），待第十三轮独立复审，证据见 [验证记录](VALIDATION_EVIDENCE.md)）。
+本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED / RE_REVIEW_PENDING`（首轮、第二轮与第三轮复审的 P2/P3 已修复并通过完整 Slurm `7633e3e`/`3558666`；第四至第十三轮复审 `AMEND_REQUIRED` 仅涉及 4A-4 文档与本报告状态（0 个 P1；第四轮 2 P2 + 1 P3、第五轮 2 P2 + 2 P3、第六轮 3 P2 + 1 P3、第七轮 2 P2 + 1 P3、第八轮 2 P2、第九轮 1 P2 + 1 P3、第十轮 1 P2 + 2 P3、第十一轮 1 P2 + 1 P3、第十二轮 1 P2 + 1 P3、第十三轮 1 P2 + 2 P3），已完成各轮修订（第十轮规范修复 `a957b85`，第十一轮规范提交 `22d4923` 与 4B 台账 `f8dced1`，第十二轮强制共享密封挂载域/跨挂载视图与挂载注入及台账补齐提交 `28f961a`，第十三轮递归私有挂载传播校验/结果分类对齐、B38 `(d3-iv)` 与台账计数补齐），待第十四轮独立复审，证据见 [验证记录](VALIDATION_EVIDENCE.md)）。
 
 ## 1. 结论
 
