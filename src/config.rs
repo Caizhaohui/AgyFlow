@@ -343,19 +343,32 @@ fn read_global(xdg: &Path) -> Result<(Global, GlobalSource), Error> {
             Err(Errno::NOENT) => continue,
             Err(_) => return Err(Error::Path),
         };
-        let data = read_file(file).map_err(|error| {
-            if error.kind() == io::ErrorKind::InvalidData {
-                Error::Path
-            } else {
-                Error::Read
-            }
-        })?;
+        let data = read_global_text(file)?;
         let global = parse_global(&data)?;
         let sha256 = format!("{:x}", Sha256::digest(data.as_bytes()));
         let candidate = xdg.join(component).join("config.toml");
         return Ok((global, Some((candidate, sha256))));
     }
     Ok(default_global())
+}
+
+/// Reads the global configuration with path/size failures kept distinct from
+/// content failures: a regular file that is not valid UTF-8 is a document
+/// schema error (`PROFILE_SCHEMA_INVALID`), while a non-regular, unreadable
+/// or oversized file is a path/config failure (`PROFILE_CONFIG_INVALID`).
+fn read_global_text(file: fs::File) -> Result<String, Error> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    let metadata = file.metadata().map_err(|_| Error::Read)?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        return Err(Error::Path);
+    }
+    let mut bytes = Vec::new();
+    let mut handle = file.take(MAX_BYTES + 1);
+    handle.read_to_end(&mut bytes).map_err(|_| Error::Read)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(Error::Path);
+    }
+    String::from_utf8(bytes).map_err(|_| Error::Schema)
 }
 
 fn default_global() -> (Global, GlobalSource) {

@@ -1,6 +1,6 @@
 # Profile 选择验证报告（Batch 4A-3.4）
 
-本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED`（首轮独立复审的 3 个相关 P2/P3 已修复并通过完整 Slurm `ca965bf`/`3558527`，独立复审待重跑）。
+本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED`（首轮与第二轮复审的相关 P2/P3 已修复；Slurm 验证与独立复审证据见 [验证记录](VALIDATION_EVIDENCE.md)）。
 
 ## 1. 结论
 
@@ -12,9 +12,9 @@
 | 选择优先级 | **IMPLEMENTED**：`--profile` > 项目选择 > 全局默认 > 未解析 |
 | 指纹固定（pin） | **IMPLEMENTED**：与 Profile 规范化内容指纹比较，不一致即失败 |
 | 安全打开 | **IMPLEMENTED**：全局配置与 Profile 目录/文件均用组件级 `O_NOFOLLOW` dirfd 读取，拒绝符号链接分量/叶子与大于 64 KiB 的文档；受信 `$XDG_CONFIG_HOME` 根自身可为符号链接（canonicalize 后作为根） |
-| 同一次读取复用 | **IMPLEMENTED**：选择校验得到的 `checked_profile` 直接交给解析，显式 `--profile` 同名时也复用，不在校验后重读文件 |
+| 同一次读取复用 | **IMPLEMENTED**：选择校验得到的 `checked_profile` 直接交给解析，显式 `--profile` 同名与 `profiles list` 选中行也复用，不在校验后重读文件 |
 | 失败关闭 | **IMPLEMENTED**：选择缺陷不会被 `--profile` 掩盖，也不会被降级为「未选择」 |
-| `profiles list` 选择视图 | **IMPLEMENTED**：`selected`、`allowed_for_project` 为真实解析结果；列表仍不产生绑定 |
+| `profiles list` 选择视图 | **IMPLEMENTED**：`selected`、`allowed_for_project` 为真实解析结果；选中行复用 `checked_profile`，即使文件在校验后被替换也报告固定时的指纹与路径；列表仍不产生绑定 |
 | 授权命令 | **IMPLEMENTED**：`gate` 追加 `PROFILE_UNBOUND` / `PROFILE_NOT_AUTHORIZED`，决策仍为 `DENY` |
 | Runtime 绑定 | **BLOCKED**：需要 4A-4 授权记录格式与 Runtime 契约 v2 |
 
@@ -26,7 +26,7 @@
 
 | 键 | 类型 | 默认 | 规则 |
 |---|---|---|---|
-| `profiles.dir` | 绝对路径 | `$XDG_CONFIG_HOME/agyflow/profiles` | 必须是绝对路径；目录可以不存在（表示「没有 Profile」） |
+| `profiles.dir` | 绝对路径 | `$XDG_CONFIG_HOME/agyflow/profiles` | 必须是绝对路径，按原始路径字节在任何文件系统 I/O 前拒绝 `.`/`..` 分量（含中间/尾部 `.` 与缺失分量后出现的 `..`）；目录可以不存在（表示「没有 Profile」） |
 | `profiles.default` | 名称 | 无 | 必须符合 `[a-z0-9][a-z0-9._-]{0,63}` |
 | `profiles.project_selection` | `"DENY"` \| `"ALLOWLIST"` | `DENY` | 大小写敏感 |
 | `profiles.allowed` | 名称数组 | 空 | 每项独立做名称语法校验 |
@@ -46,7 +46,7 @@
 
 ### 2.3 兼容性
 
-`schema` 缺省仍按 1 处理。`Config::load` 在 schema 1 下的 `ProfileSettings` 与 4A-3.3 的常量完全一致，因此既有测试（`global_xdg_config_wins_and_unknown_values_are_not_echoed`、`legacy_xdg_config_is_read_only_fallback`）的断言不变。当前二进制同时接受 `schema = 1` 与 `2`；旧二进制读取 `schema = 2` 时必须结构化拒绝，不得忽略 `[profiles]` 后继续。
+没有 `config.toml` 文件时使用内置默认设置（等价于 schema 1 的 `ProfileSettings` 常量），因此既有测试（`global_xdg_config_wins_and_unknown_values_are_not_echoed`、`legacy_xdg_config_is_read_only_fallback`）的断言不变；**已存在的** `config.toml` 省略 `schema` 则失败关闭为 `PROFILE_SCHEMA_INVALID`，不默认按 1 解析。当前二进制同时接受 `schema = 1` 与 `2`；旧二进制（`5984036`）读取 `schema = 2` 时以退出码 2 返回通用 JSON 错误 `{"error":"global configuration has an invalid schema or path","state":"FAIL"}`（无 `error_code`），仍 fail closed、不忽略 `[profiles]` 继续。
 
 ## 3. 项目选择文件
 
@@ -71,11 +71,11 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 | 打开 `.agyflow` | `openat(root, ".agyflow", …NOFOLLOW)` | 符号链接 → `PROFILE_PATH_INVALID` |
 | 打开 `profile.toml` | `openat(dir, "profile.toml", …NOFOLLOW\|NONBLOCK)` | 符号链接 → `PROFILE_PATH_INVALID` |
 | 元数据与大小 | 必须是常规文件且 ≤ 64 KiB | `PROFILE_PATH_INVALID` |
-| UTF-8 与 BOM | 拒绝非 UTF-8 与 BOM | `PROFILE_SCHEMA_INVALID`（`path = "document"`） |
+| UTF-8 与 BOM | 拒绝非 UTF-8 与 BOM；全局配置非 UTF-8 同样映射 `PROFILE_SCHEMA_INVALID`，路径/可读性错误才是 `PROFILE_CONFIG_INVALID` | `PROFILE_SCHEMA_INVALID`（`path = "document"`） |
 | TOML 解析 | 解析失败即失败 | `PROFILE_SCHEMA_INVALID` |
 | 摘要 | `sha256(原始字节)` 作为 `sources[].sha256` | — |
 
-读取使用 dirfd 相对打开，因此 `.agyflow` 或叶子在检查后被替换为符号链接也不会让读取逃逸工作树；`O_NONBLOCK` 防止 FIFO 阻塞。选择校验得到的已解析 `Profile` 会缓存在 `Selection.checked_profile` 中，后续解析同名 Profile（包括显式 `--profile` 复述）直接复用该对象，不重新打开文件，因此选择校验与解析指纹始终来自同一次读取；单元测试 `cli::tests::project_selection_profile_is_reused_without_reopening_the_file` 验证替换/删除文件后仍使用原检查结果，且无缓存时对照路径报 `PROFILE_UNKNOWN`。
+读取使用 dirfd 相对打开，因此 `.agyflow` 或叶子在检查后被替换为符号链接也不会让读取逃逸工作树；`O_NONBLOCK` 防止 FIFO 阻塞。选择校验得到的已解析 `Profile` 会缓存在 `Selection.checked_profile` 中，后续解析同名 Profile（包括显式 `--profile` 复述）与 `profiles list` 选中行都直接复用该对象，不重新打开文件，因此选择校验、解析与列表指纹始终来自同一次读取；单元测试 `cli::tests::project_selection_profile_is_reused_without_reopening_the_file` 把文件替换成语义不同的文档（指纹确实变化）后验证解析与生产 `profiles_report` 列表路径仍使用原指纹，删除后缓存仍可复用，且无缓存时对照路径报 `PROFILE_UNKNOWN`。
 
 ### 3.3 校验顺序
 
@@ -154,10 +154,10 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 |---|---|
 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 全局 `schema` 整数不是 1/2（含 `schema = 3`） |
 | `PROFILE_UNKNOWN_FIELD` | schema 1 带 `[profiles]`、顶层/`[profiles]`/`[cli]` 未知键、选择文件出现选择之外的键 |
-| `PROFILE_SCHEMA_INVALID` | 全局/Profile/选择文档的类型、schema、version 错误、非 UTF-8、BOM、相对 `profiles.dir`、未知 `project_selection` |
+| `PROFILE_SCHEMA_INVALID` | 全局/Profile/选择文档的类型、schema、version 错误、全局文件缺 `schema`、非 UTF-8、BOM、相对 `profiles.dir`、未知 `project_selection` |
 | `CONFIG_SOURCE_CONFLICT` | TOML 重复键、`allowed` 重复名称、同槽位同字段重复覆盖 |
 | `PROFILE_NAME_INVALID` | 名称语法不合规（含大写、`..`、路径分隔） |
-| `PROFILE_CONFIG_INVALID` | 自相矛盾配置（`ALLOWLIST` 为空、`require_project_fingerprint = false`），或全局配置路径分量断言/符号链接/不可读/超限 |
+| `PROFILE_CONFIG_INVALID` | 自相矛盾配置（`ALLOWLIST` 为空、`require_project_fingerprint = false`），或全局配置路径断言/符号链接/不可读/超限（不含非 UTF-8） |
 | `PROFILE_PATH_INVALID` | Profile/项目文件符号链接、非常规文件、超过大小上限、目录枚举失败 |
 | `PROFILE_UNKNOWN` | 选定的 Profile 不存在 |
 | `PROJECT_NOT_INITIALIZED` | 选择文件存在但项目未初始化 |
@@ -177,12 +177,13 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 |---|---|
 | `project_profile_selection_is_validated` | CFG-CFG-08/09/10/12/14；`PROJECT` 来源摘要、pin 不一致（含 `--profile` 不掩盖）、未列入允许列表、禁止键、未初始化项目、符号链接叶子与符号链接 `.agyflow` |
 | `project_selection_deny_and_global_default` | `DENY` 拒绝项目选择；无选择时全局默认生效且不写 `PROJECT` 来源 |
-| `global_schema_two_is_structured_and_fail_closed` | schema 2 接受；12 个拒绝用例（不支持的 schema、未知 `[profiles]`/`[cli]` 键、schema 1 `[profiles]`、空 `ALLOWLIST`、`false` 固定开关、非法名称、重复键/重复 allowed、相对 `dir`）的 `error_code` 与不回显 |
+| `global_schema_two_is_structured_and_fail_closed` | schema 2 接受；13 个拒绝用例（现有文件缺 `schema`、不支持的 schema、未知 `[profiles]`/`[cli]` 键、schema 1 `[profiles]`、空 `ALLOWLIST`、`false` 固定开关、非法名称、重复键/重复 allowed、相对 `dir`）的 `error_code` 与不回显；全局非 UTF-8 → `PROFILE_SCHEMA_INVALID` |
+| `cli::tests::project_selection_profile_is_reused_without_reopening_the_file` | 替换为不同语义文档后解析与 `profiles_report` 选中行仍使用固定指纹；删除后缓存仍复用；无缓存对照 `PROFILE_UNKNOWN` |
 | `profiles_list_reports_selection_state` | `selected` / `allowed_for_project` / 逐条 `authorization`；列表不声称授权 |
 | `selected_profile_is_bound_only_diagnostically` | `PROFILE_UNBOUND` 追加、`PROFILE_NOT_RESOLVED`、`PROFILE_OVERRIDE_NOT_ALLOWED`、缺陷选择失败关闭 |
 | `doctor_reports_a_profile_as_diagnostic_only` | 三个键的 opt-in 语义、缺失 Profile 的 `UNRESOLVED`/退出 2 |
 | `config_paths_refuse_symlinked_components_and_accept_a_symlinked_xdg_root` | 全局配置与 Profile 分量的 `NOFOLLOW`、符号链接 XDG 根正例 |
-| `custom_profile_directories_are_absolute_and_symlink_free` | 自定义绝对 `profiles.dir` 的正常、链接叶子/中间分量与缺失目录 |
+| `custom_profile_directories_are_absolute_and_symlink_free` | 自定义绝对 `profiles.dir` 的正常、链接叶子/中间分量、尾部 `.`、缺失分量后接 `..`（原始字节在 I/O 前拒为 `PROFILE_PATH_INVALID`）与缺失目录 |
 
 ## 8. 限制
 

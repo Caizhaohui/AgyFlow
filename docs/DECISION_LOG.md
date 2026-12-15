@@ -48,7 +48,7 @@
 | `PROFILE_UNBOUND` 只在已解析 Profile 时追加 | 未选择 Profile 时 `gate.blockers` 必须逐字节不变，避免破坏既有契约 |
 | v1 并发收紧为 1、timeout 上限 1800 | 未取证 Runtime `--max-concurrent` 默认值，先取更紧的声明上限；放宽需证据与复审 |
 | 错误码以 Schema §8 为唯一词表 | 其他文档只能引用；Runtime v2 新码单列并同步契约，避免实现期各自发明 |
-| 全局 `schema = 2` 才引入 `[profiles]` | schema 1 保持逐字节兼容；旧二进制读 schema 2 结构化拒绝，避免静默忽略选择策略 |
+| 全局 `schema = 2` 才引入 `[profiles]` | schema 1 保持逐字节兼容；旧二进制（`5984036`）读 schema 2 以退出 2 的通用 JSON 错误 fail closed（无 `error_code`），避免静默忽略选择策略 |
 | 项目选择文件只允许四个键 | 项目只能「选择」已授权 Profile，不能声明角色、默认值或策略目录；任何其它键都是 `PROFILE_UNKNOWN_FIELD` |
 | 项目选择固定指纹而非接受任意版本 | 指纹变化必须伴随提交的文件变化，使 Profile 轮换在 diff 中可见 |
 | 选择缺陷不被 `--profile` 掩盖 | `--profile` 只替换名称；掩盖缺陷等于把失败关闭降级为静默回退 |

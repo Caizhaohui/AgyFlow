@@ -1,0 +1,113 @@
+{
+  "schema": "agy-collab.gate",
+  "version": 1,
+  "decision": "DENY",
+  "role": "R3_PRIMARY_DEVELOPER",
+  "revision": "{{REVISION}}",
+  "blockers": [
+    "RUNTIME_PROJECT_UNVERIFIED",
+    "RUNTIME_OWNERSHIP_UNVERIFIED",
+    "RUNTIME_SESSION_UNVERIFIED",
+    "RUNTIME_CONFORMANCE_UNVERIFIED",
+    "RUNTIME_COMPATIBILITY_UNVERIFIED",
+    "RUNTIME_CONTRACT_UNIMPLEMENTED"
+  ],
+  "policy": {
+    "version": "4.2",
+    "validation": "PASS",
+    "fingerprint": "3841d9bf78c2138a476c5660a1c00056d163c65074e9a4ad5fd0937c5da67ea7",
+    "roles": [
+      "R0_CONTROLLER",
+      "R2_ARCHITECT",
+      "R3_PRIMARY_DEVELOPER",
+      "R4_SECONDARY_DEVELOPER",
+      "R7_SCIENTIFIC_ANALYST",
+      "R8_INDEPENDENT_REVIEWER"
+    ]
+  },
+  "project": {
+    "id": "{{PROJECT_ID}}",
+    "root": "{{PROJECT_ROOT}}",
+    "initialized": true,
+    "revision": "{{REVISION}}"
+  },
+  "runtime": {
+    "binding": "PASS",
+    "compatibility": {
+      "state": "UNVERIFIED",
+      "controller_cli": null,
+      "reason": "CONTROLLER_COMPATIBILITY_UNNEGOTIATED"
+    },
+    "contract": {
+      "state": "UNIMPLEMENTED",
+      "negotiated_version": null,
+      "missing_capabilities": [
+        "project_status",
+        "ownership_status",
+        "ownership_acquire",
+        "ownership_release",
+        "session_verify",
+        "session_bind",
+        "conformance_report"
+      ],
+      "reason": "RUNTIME_CONTRACT_ENDPOINT_UNAVAILABLE"
+    },
+    "project": {
+      "state": "UNVERIFIED",
+      "project_id": null,
+      "root": null,
+      "observed_revision": null,
+      "tasks_total": 0,
+      "tasks_active": 0,
+      "reason": "PROJECT_SCOPED_READ_ONLY_CONTRACT_MISSING"
+    },
+    "ownership": {
+      "state": "UNVERIFIED",
+      "project_id": null,
+      "worktree": null,
+      "controller_cli": null,
+      "session_ref": null,
+      "lease_id": null,
+      "fencing_token_present": false,
+      "heartbeat_age_s": null,
+      "revision": null,
+      "policy_fingerprint": null,
+      "reason": "PROJECT_SCOPED_OWNERSHIP_CONTRACT_MISSING"
+    },
+    "session": {
+      "state": "UNVERIFIED",
+      "project_id": null,
+      "worktree": null,
+      "session_ref": null,
+      "lease_id": null,
+      "revision": null,
+      "policy_fingerprint": null,
+      "reason": "SESSION_BINDING_CONTRACT_MISSING"
+    },
+    "conformance": {
+      "state": "UNVERIFIED",
+      "project_id": null,
+      "deployed_runtime_path": null,
+      "runtime_revision": null,
+      "audited_code_revision": null,
+      "policy_fingerprint": null,
+      "issues": [],
+      "reason": "RUNTIME_CONFORMANCE_CONTRACT_MISSING"
+    }
+  },
+  "contract": {
+    "schema": "agy-collab.runtime-contract",
+    "version": 1,
+    "status": "UNIMPLEMENTED",
+    "negotiated_version": null,
+    "missing_capabilities": [
+      "project_status",
+      "ownership_status",
+      "ownership_acquire",
+      "ownership_release",
+      "session_verify",
+      "session_bind",
+      "conformance_report"
+    ]
+  }
+}

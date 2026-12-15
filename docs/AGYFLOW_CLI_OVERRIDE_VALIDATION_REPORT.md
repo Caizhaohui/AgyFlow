@@ -101,7 +101,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 ## 8. 信封与退出码
 
 - 覆盖类失败发生在 STRUCTURE 阶段：`state = FAIL`、`validation = FAIL`、`authorization = NOT_AUTHORIZED`、`stage = STRUCTURE`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`、`binding = NOT_BOUND`，`profile`/`constraints`/`effective`/`fingerprint`/`provenance` 缺键（不写 `null`）。
-- 缺失 `--dry-run` 的闩锁检查先于选择文件/Profile I/O；即使同时存在缺陷选择文件，也只报 `DRY_RUN_REQUIRED_FOR_OVERRIDE`。
+- 缺失 `--dry-run` 的闩锁检查先于覆盖值解析与选择文件/Profile I/O；即使同时存在畸形覆盖值或缺陷选择文件，也只报 `DRY_RUN_REQUIRED_FOR_OVERRIDE` 且不回显原值。
 - 原始被拒绝的覆盖输入不回显；但**已识别并进入 resolver 的值**（如 `--role-effort reviewer=low` 的 `low`）按既有契约原样保留在 `effective` 并以专用码上报，这两条脱敏规则不同。
 - 文本模式 Clap 解析错误固定输出 `error: invalid command line\n`（不回显参数、路径或控制字节）；`--json` 请求时输出 `{"state":"FAIL","error":"invalid command line"}`，两者退出码 2。`--help`/`--version` 正常输出且退出 0。
 - `dry_run` 反映闩锁声明：使用覆盖时等于 `--dry-run` 是否传入；未使用覆盖的只读诊断命令恒为 `true`。
@@ -135,13 +135,13 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 | 测试 | 覆盖 |
 |---|---|
-| `diagnostic_overrides_require_the_dry_run_latch` | CFG-CLI-05/08/10；等值覆盖的 `origin`、`binding_source`、`provenance`、指纹差异；无覆盖基线 `PROFILE`/无 `binding_source` provenance；模型覆盖三字段 `CLI_OVERRIDE` 与原始声明 `shadowed`；effort 覆盖 omitted `BUILTIN` 遮蔽；未授权键不放大授权 |
+| `diagnostic_overrides_require_the_dry_run_latch` | CFG-CLI-05/08/10；等值覆盖的 `origin`、`binding_source`、`provenance`、指纹差异；无覆盖基线 `PROFILE`/无 `binding_source` provenance；模型覆盖三字段 `CLI_OVERRIDE` 与原始声明 `shadowed`；effort 覆盖 omitted `BUILTIN` 遮蔽；未授权键不放大授权；畸形覆盖值在畸形闩锁先报闩锁 |
 | `diagnostic_overrides_use_one_error_vocabulary` | CFG-CLI-06/07；8 个用例的码、阶段与不回显 |
 | `overrides_cannot_bypass_mandatory_constraints` | CFG-CFG-03；E3 冲突保留原值 |
 | `authorization_commands_never_accept_overrides` | CFG-CLI-01/02/03/04；四个命令的阻断码与 `BLOCKED` 文本；未选择时完整基线 `blockers` 字节稳定 |
 | `selected_profile_is_bound_only_diagnostically` | CFG-RT-01；`PROFILE_UNBOUND` 追加与未选择时的字节一致 |
 | `doctor_reports_a_profile_as_diagnostic_only` | `doctor --profile` 的 `DIAGNOSTIC_ONLY`/`UNRESOLVED` 与 `launch = BLOCKED` |
-| `override_latch_precedes_selection_io_and_clap_errors_are_redacted` | 缺陷选择 + 缺闩锁只报闩锁；文本/JSON Clap 错误脱敏；help/version 正常 |
+| `override_latch_precedes_selection_io_and_clap_errors_are_redacted` | 缺陷选择 + 缺闩锁只报闩锁；畸形覆盖值 + 缺闩锁只报闩锁且不回显；文本/JSON Clap 错误脱敏；help/version 正常 |
 | `doctor_with_healthy_probes_still_requires_profile_authorization` | 健康探针下已授权 Profile 退出 0，未授权/缺失退出 2 |
 | `config_paths_refuse_symlinked_components_and_accept_a_symlinked_xdg_root` | 全局配置/Profile 路径的 `NOFOLLOW` 分量与可接受符号链接 XDG 根 |
 | `custom_profile_directories_are_absolute_and_symlink_free` | 自定义绝对目录的正常/链接/缺失路径 |

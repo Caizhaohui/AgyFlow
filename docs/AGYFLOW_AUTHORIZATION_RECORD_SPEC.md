@@ -2,7 +2,7 @@
 
 本文件定义 Profile 授权记录的**格式、判定谓词、生命周期与验证矩阵**，供独立复审与批准。本批次**不创建**任何授权记录，**不修改**授权入口，**不新增**二进制或数据库。AgyFlow 只校验记录，不签发记录。
 
-状态：`DESIGNED / PENDING_APPROVAL`。本次修订补齐强制 validation 门、全局重复/歧义前置条件、单记录贡献规则、七码完整词表、优先级与 Runtime 兼容映射；批准前不得实现。
+状态：`DESIGNED / PENDING_APPROVAL`。本次修订补齐最终有效绑定上的 M1–M10 强制 validation 门、全局重复/歧义前置条件、单记录贡献规则、共享 `worktree_id` 派生、七码完整词表、单码优先级，以及 Runtime v2 全记录集复核与唯一 reason 映射；批准前不得实现。
 
 ## 1. 问题与范围
 
@@ -27,7 +27,7 @@
 |---|---|
 | 默认目录 | `$XDG_CONFIG_HOME/agyflow/authorizations/`（与 Profiles 同级，不随项目） |
 | 覆盖 | 允许 `[authorizations] dir = "<绝对路径>"`（全局 schema 2 的 append-only 新段；默认即上表路径） |
-| 自定义目录约束 | 必须是绝对路径，不含 `.`/`..`/前缀；从 `/` 逐分量 `O_DIRECTORY|O_NOFOLLOW` 打开，任何分量为符号链接或非常规目录均失败关闭 |
+| 自定义目录约束 | 必须是绝对路径，按原始路径字节在任何文件系统 I/O 前拒绝 `.`/`..` 分量（包括中间/尾部 `.` 与缺失分量之后才出现的 `..`）；从 `/` 逐分量 `O_DIRECTORY|O_NOFOLLOW` 打开，任何分量为符号链接或非常规目录均失败关闭 |
 | 文件 | 目录内所有 `*.toml` 均为授权记录，**唯一例外**是固定名撤销文件 `revoked.toml`（不当作记录解析）；常规文件，≤ 16 KiB，UTF-8，无 BOM |
 | 打开 | 默认目录先 `canonicalize($XDG_CONFIG_HOME)`（根可为符号链接），其下 `agyflow/`、`authorizations/` 用 `O_DIRECTORY|O_NOFOLLOW` 逐分量打开；文件用 `O_NOFOLLOW\|NONBLOCK\|CLOEXEC`、dirfd 相对打开；自定义目录从 `/` 逐分量 `O_NOFOLLOW` |
 | 项目内记录 | 位于**当前项目工作树内**（规范化后路径落在 `project.root` 下）或配置目录本身位于工作树内的记录**一律不读取、不生效** → `AUTHORIZATION_RECORD_INVALID`；项目不能给自己授权 |
@@ -60,7 +60,7 @@ issued_at = "2026-12-15T00:00:00Z"
 not_before = "2026-12-15T00:00:00Z"
 expires_at = "2027-03-15T00:00:00Z"    # 必填，≤ 90 天
 project_id = "65adb1be5ed473321d199f8608c3460d6935cb247f0d7ee5084e9c5d2a2700d0"
-worktree_id = "wt-01"                  # 可选；缺省表示该项目所有工作树
+worktree_id = "4c1b0e6a4c1b0e6a4c1b0e6a4c1b0e6a4c1b0e6a4c1b0e6a4c1b0e6a4c1b0e6a"  # 可选；按 §4.2 派生；缺省表示该项目所有工作树
 profile_fingerprint = "<64 hex>"       # Profile 文档指纹
 policy_fingerprint = "16b73f3e…"       # 活动 V4.2 策略指纹
 constraints_fingerprint = "948fcf23…"  # 约束集指纹
@@ -81,7 +81,7 @@ reason = "本项目需使用已授权的 GLM 主路由，保持评审独立性�
 | `not_before` | 是 | 同上；`≥ issued_at` | `AUTHORIZATION_RECORD_INVALID` |
 | `expires_at` | 是 | 同上；`> not_before`；`≤ not_before + 90 天` | `AUTHORIZATION_RECORD_INVALID` |
 | `project_id` | 是 | 64 位小写十六进制；**不接受通配符** | `AUTHORIZATION_RECORD_INVALID` |
-| `worktree_id` | 否 | 1–64 字符，`[A-Za-z0-9._-]`；**缺省与出现语义显式区分**：缺省只在该项目内对所有工作树生效，绝不跨项目；出现时只精确匹配同一 `project_id` 下该 worktree，不匹配其他 worktree，也不产生隐式跨 worktree 授权 | `AUTHORIZATION_RECORD_INVALID` |
+| `worktree_id` | 否 | 64 位小写十六进制，值为 §4.2 的共享派生值；**缺省与出现语义显式区分**：缺省只在该项目内对所有工作树生效，绝不跨项目；出现时只精确匹配同一 `project_id` 下该 worktree，不匹配其他 worktree，也不产生隐式跨 worktree 授权；语法不符或不是派生形态 → `INVALID`，语法合法但与当前工作树派生值不同 → `MISMATCH` | `AUTHORIZATION_RECORD_INVALID` / `AUTHORIZATION_RECORD_MISMATCH` |
 | `profile_fingerprint` | 是 | 64 位小写十六进制 | `AUTHORIZATION_RECORD_INVALID` |
 | `policy_fingerprint` | 是 | 同上 | `AUTHORIZATION_RECORD_INVALID` |
 | `constraints_fingerprint` | 是 | 同上 | `AUTHORIZATION_RECORD_INVALID` |
@@ -91,6 +91,24 @@ reason = "本项目需使用已授权的 GLM 主路由，保持评审独立性�
 未知键、`[roles]`/`[profiles]` 等段、嵌套表一律 `AUTHORIZATION_RECORD_INVALID`，不回显原始键名。
 
 **禁止自指**：记录内不得出现 `sha256`、`digest`、`fingerprint`（除三个已声明的语义指纹）、`signature` 等字段。记录的审计身份是**文件原始字节的 SHA-256**，由校验方在信封中回显，永不写回记录。因此不存在「记录包含自身摘要」的循环，也不需要新增指纹域。
+
+### 4.2 `worktree_id` 的共享派生（AgyFlow 与 Runtime v2 必须逐字节一致）
+
+`worktree_id` 不是任意标签，而是由规范工作树根目录派生的项目内工作树身份：
+
+```text
+worktree_id = lowercase_hex(
+    SHA-256(
+        "agy-collab/worktree/v1\0"
+        || raw_bytes(canonical_worktree_root)
+    )
+)
+```
+
+- `canonical_worktree_root` 是工作树顶层根目录的规范绝对路径（realpath、解析符号链接、无尾部 `/`，根目录 `/` 本身保留为单字节 `/`）；路径字节按宿主文件系统字节序列编码（Unix 上为 `OsStr` 原始字节，不添加 NUL 或换行）。
+- AgyFlow 侧：`Project.root` 已经是 `git rev-parse --show-toplevel` 后的 canonical 路径（非 Git 目录使用 canonical 目录），直接对其字节做上述域分隔哈希；同一工作树的任意子目录得到同一 `worktree_id`，同一 `project_id` 下的 linked worktree 因根路径不同得到不同 `worktree_id`。
+- Runtime v2 侧：在派发事务内对请求的 `worktree` 先执行等价 realpath 规范化，再对同一域分隔字节串做 SHA-256；不得用目录 basename、`git-common-dir` 或未经解析的请求字符串代替。`worktree` 不可规范化、缺失或不是绝对路径时失败关闭，不推导猜测值。
+- 该值仅是工作树身份标签，不是记录内容指纹，也不改变 §5 的摘要规则。
 
 ## 5. 规范化与摘要
 
@@ -103,6 +121,14 @@ reason = "本项目需使用已授权的 GLM 主路由，保持评审独立性�
 定义（`t` 为同一次命令读取的 UTC 时间，`R` 为目录内全部结构合法的记录）：
 
 ```text
+validation(E) = PASS ⇔
+    [文档/schema/Registry/约束集检查全部通过]
+  ∧ [E1–E5 在最终 E.roles 上全部通过]
+  ∧ [M1–M10 在最终 E.roles 上全部通过（含记录覆盖后的主模型绑定）]
+    # 特别注意：M3 的 Reviewer/Developer 独立性、M1 Controller 独占、
+    # M2 强制 effort、M4 回退链、M5 Registry 授权、M6 Provider 排除等
+    # 都针对最终有效 E 重新求值，绝不沿用 ROUTING 原始路由的旧结论。
+
 binding_match(r, E) ⇔
     r.profile_fingerprint      == E.profile.fingerprint
   ∧ r.policy_fingerprint       == E.policy.fingerprint
@@ -157,9 +183,9 @@ E.authorization = AUTHORIZED ⇔
 
 要点：
 
-1. **validation 是全局前置条件**：任何 E1–E5 / M1–M10 / 文档 / 约束失败时，即使记录与指纹逐项匹配也必须 `NOT_AUTHORIZED`；记录不能把 `validation = FAIL` 的结果改写成授权。
-2. **记录集是全局前置条件**：目录/文件结构错误、重复 `id`、重叠生效记录、需要多条记录才能覆盖偏离槽位，都在进入逐槽位判断前使整体 `NOT_AUTHORIZED`；不允许「先到先得」，也不允许基线匹配短路重叠歧义。
-3. **至多一条生效记录贡献**：`contributors` 至多 1。信封只携带一条 `authorization_record`（`id` 与 `sha256`），因此禁止用两条不重叠记录分别授权不同槽位，否则单摘要无法绑定全部贡献记录。无任何槽位偏离时不产生贡献记录，信封不出现 `authorization_record`。
+1. **validation 是最终有效绑定上的全局前置条件**：判定前先把 Profile/覆盖解析为最终候选 `E`，对其 `E.roles` 完整执行文档、E1–E5 与 M1–M10；任何失败时，即使记录与指纹逐项匹配也必须 `NOT_AUTHORIZED`。记录只替换主模型等值要求，不能把 `validation = FAIL` 改写成授权；若最终绑定违反独立性、Controller 独占、effort、回退链、Registry 授权或 Provider 排除，记录无权修复。
+2. **记录集是全局前置条件**：目录/文件结构错误、重复 `id`、重叠生效记录、需要多条记录才能覆盖偏离槽位，都在进入逐槽位判断前使整体 `NOT_AUTHORIZED`；不允许「先到先得」，也不允许基线匹配短路重叠歧义。`record_gate` 与 `validation(E)` 在逐槽位判断之前求值，即使全部槽位都等于 `ROUTING.primary` 也必须执行。
+3. **至多一条生效记录贡献**：`contributors` 至多 1。信封只携带一条 `authorization_record`（`id` 与 `sha256`），因此禁止用两条不重叠记录分别授权不同槽位，否则单摘要无法绑定全部贡献记录。无任何槽位偏离时不产生贡献记录，信封不出现 `authorization_record`；但 Runtime v2 仍必须复核完整记录集（见 §9.1），不能因信封无摘要而跳过全局结构/重复/歧义检查。
 4. **逐槽位**替换，不是整体替换。记录只覆盖它列出的槽位；未列出的槽位主模型仍必须与 `ROUTING.yaml` 相等。
 5. 记录只替换**主模型等值**（`model == ROUTING.primary`）。回退 key 序列（M4）、强制 effort（M2/E3）与 Agent/Registry CLI 等式（M5）在有无记录时都执行。因此记录不能借回退链、effort 或 Agent 偏离获得新路由。
 6. 记录覆盖的槽位仍必须通过 E1–E5 与 M1–M10（§7）；主模型必须是 Registry 中 enabled、未被排除、且 `authorization_scope` 覆盖该槽位的 key。
@@ -188,12 +214,13 @@ E.authorization = AUTHORIZED ⇔
 |---|---|
 | 新增 | 提交新记录文件，需独立复审（`review_ref` 指向复审提交） |
 | 到期 | `t ≥ expires_at + 60s` 自动失效；不自动续期 |
-| 撤销 | 在 `authorizations/revoked.toml` 追加 `{id, revoked_at, reason}`，或删除记录文件；两者等价 |
-| 撤销的不可逆性 | 撤销条目不可删除；`id` 到期/撤销后不得复用，重新授权必须使用新 `id` |
+| 撤销 | 在 `authorizations/revoked.toml` 追加 `{id, revoked_at, reason}`；记录文件仍存在且 `project_id` 匹配时诊断 `AUTHORIZATION_RECORD_REVOKED`，槽位退回基线 |
+| 删除 | 删除记录文件后该记录不再属于 `R`：覆盖丢失、槽位退回基线，但因没有可识别记录，**不产生** `AUTHORIZATION_RECORD_REVOKED`（授权效果与撤销相同，诊断不同） |
+| 撤销的不可逆性 | 撤销条目不可删除；`id` 到期/撤销后不得复用，重新授权必须使用新 `id`。`revoked.toml` 中指向不存在记录文件的条目保持惰性审计/禁复用作用，不产生记录违规码 |
 | Profile 变更 | Profile 指纹变化 → 所有相关记录自动失效（必须重新复审并签发） |
 | 策略/约束集变更 | 指纹变化 → 所有记录自动失效 |
 | 项目迁移 | `project_id` 变化（重新 `init`）→ 记录失效 |
-| 工作树 | 记录不含 `worktree_id` 时对该 `project_id` 下所有工作树生效；含则只精确匹配该工作树；不存在隐式跨项目或跨工作树授权 |
+| 工作树 | 记录不含 `worktree_id` 时对该 `project_id` 下所有工作树生效；含则只精确匹配 §4.2 派生的同一工作树；不存在隐式跨项目或跨工作树授权 |
 
 `revoked.toml` 的格式：
 
@@ -224,6 +251,24 @@ reason = "复审发现绑定与预期不符"
 | 记录目录被替换 | 默认根 canonicalize 后其下逐分量 `O_NOFOLLOW`；自定义目录从 `/` 逐分量 `O_NOFOLLOW`；每文件 `O_NOFOLLOW` |
 | 记录内容泄漏 | 信封只回显 `id`、`sha256`、`expires_at`、`roles`；`issuer`/`review_ref`/`reason` 只在 `config authorize show` 中回显，且 `reason` 做敏感词过滤 |
 
+### 9.1 Runtime v2 派发事务内完整复核与唯一 reason 映射
+
+Runtime 契约 v2 必须在派发决策的同一事务内执行以下复核，且不得只重读信封中的贡献记录：
+
+1. **完整记录集**：重新枚举 `authorizations/` 下全部 `*.toml` 与 `revoked.toml`，重新执行结构/编码/大小/符号链接、全目录 `id` 唯一、全局 `overlapping`/`contributors`/重复与歧义检查，并重新判定全部槽位。即使 Profile 完全等于 ROUTING 基线、信封没有 `authorization_record`，也必须执行完整记录集检查，以发现校验后新增的重叠、歧义或重复记录；只重读贡献记录会漏掉这些情况。
+2. **最终绑定复核**：按 §6 在最终有效绑定上重新执行 M1–M10 validation，重算 `effective_config_fingerprint`，并与请求携带的指纹比对。
+3. **贡献记录复核**：若信封存在 `authorization_record`，按 `id` 重读该记录原始字节比对 `sha256`，并重新检查其生命周期、撤销、`project_id`、`worktree_id` 与三个指纹；同时仍必须执行第 1 步的完整集合检查。
+
+失败时只输出**一个** v2 reason，按以下固定优先级判定：
+
+| 优先级 | 条件 | 唯一 reason |
+|---|---|---|
+| 1 | 信封 `authorization_record.sha256` 与重读记录字节不一致，或重算的 `effective_config_fingerprint` 与请求不一致 | `EFFECTIVE_CONFIG_MISMATCH` |
+| 2 | 无优先级 1 失败；记录结构/重复/歧义/生命周期/撤销/项目/三个指纹均无失败，但记录出现的 `worktree_id` 不等于当前工作树派生值，或请求 `worktree` 与有效配置绑定的 worktree 不一致 | `WORKTREE_CONFIG_MISMATCH` |
+| 3 | 其余任何记录集或路由失败（`INVALID` / `DUPLICATE` / `AMBIGUOUS` / `REVOKED` / `NOT_YET_VALID` / `EXPIRED` / 指纹或项目 `MISMATCH` / 多贡献 / 路由未授权） | `ROUTE_UNAUTHORIZED` |
+
+例如：贡献记录字节被篡改只能是 `EFFECTIVE_CONFIG_MISMATCH`（不能同时报 `ROUTE_UNAUTHORIZED`）；基线 Profile 校验后新增一条与现有记录重叠或重复 `id` 的记录只能是 `ROUTE_UNAUTHORIZED`；仅 `worktree_id` 不匹配只能是 `WORKTREE_CONFIG_MISMATCH`。
+
 跨机器重放（同一策略、同一 Profile、同一 `project_id`）在设计上**无法**阻止，因为记录没有签名；这属于 §3 已声明的信任边界，不是实现缺陷。
 
 ## 10. 信封与命令面（计划，未实现）
@@ -243,7 +288,7 @@ reason = "复审发现绑定与预期不符"
 - 只在存在**唯一贡献记录**时出现；无记录或恒等 Profile 不对应贡献记录时键缺失（不写 `null`）。因为 §6 禁止多记录贡献，信封永远只绑定一条记录的 `sha256`。
 - `binding` 仍恒为 `NOT_BOUND`：记录不创建 Runtime 绑定，`gate` 仍为 `DENY` 并追加 `PROFILE_UNBOUND`。
 - `authorization` 是 `E` 的字段（Schema §7.3），因此**记录改变判定就必然改变 `effective_fingerprint`**：同一 Profile、同一策略，有记录时为 `AUTHORIZED`，无记录时为 `NOT_AUTHORIZED`，两者指纹不同。这是正确的绑定方向——指纹必须编码授权结论。
-- 记录本身的 `id`/`sha256` **不进入** `E`：因此两条不同的生效记录只要产生相同判定（且都满足单记录贡献），指纹就相同；记录身份由信封 `authorization_record.sha256` 单独绑定，Runtime 必须比对它，不能只看指纹。这样既避免自指，也不会把可撤销文件内容混入配置指纹。
+- 记录本身的 `id`/`sha256` **不进入** `E`：因此两条不同的生效记录只要产生相同判定（且都满足单记录贡献），指纹就相同；记录身份由信封 `authorization_record.sha256` 单独绑定，Runtime 必须比对它，不能只看指纹；同时 Runtime v2 必须复核完整记录集（§9.1），摘要只绑定贡献记录，不替代全局记录集检查。这样既避免自指，也不会把可撤销文件内容混入配置指纹。
 - 授权命令仍拒绝 `--role-model` / `--role-effort`；记录不能替代命令行覆盖禁令。
 - 诊断命令的 `--dry-run` 闩锁不变。
 
@@ -265,7 +310,7 @@ reason = "复审发现绑定与预期不符"
 
 1. 先执行目录/文件/记录结构校验（`INVALID`），再校验全目录 `id` 唯一（`DUPLICATE`），再执行全局 `overlapping`/`contributors`（`AMBIGUOUS`）。这些全局失败使整体 `NOT_AUTHORIZED`，与槽位是否恰好等于基线无关。
 2. 对结构合法且 `project_id` 不匹配当前项目的记录：视为其他项目的记录，**忽略**（不产生 `MISMATCH`、不参与覆盖，也不参与本项目歧义判定）。
-3. 对 `project_id` 匹配当前项目的记录，按上表优先级判定单条状态：先看是否撤销、是否未生效、是否过期，再判断 `worktree_id`/三个指纹是否匹配（`MISMATCH`）；绑定全部匹配且生命周期有效的记录才是 `active` 候选。时间和撤销状态优先于 `MISMATCH`，输出稳定。
+3. 对 `project_id` 匹配当前项目的记录，按上表优先级判定单条状态：先看是否撤销、是否未生效、是否过期，再判断 `worktree_id`/三个指纹是否匹配（`MISMATCH`）；绑定全部匹配且生命周期有效的记录才是 `active` 候选。时间和撤销状态优先于 `MISMATCH`，输出稳定。`REVOKED` 只适用于目录中仍存在的结构合法记录；记录文件已删除时不产生该码（见 §8），`revoked.toml` 中指向不存在记录的条目只保持禁复用作用。
 4. `INVALID`/`DUPLICATE`/`AMBIGUOUS` 使整体 `NOT_AUTHORIZED`；`REVOKED`/`NOT_YET_VALID`/`EXPIRED`/`MISMATCH` 只使该记录不贡献覆盖，槽位退回基线路径，基线本身仍可授权其它未偏离槽位。`MISMATCH` 仅针对 `project_id` 匹配当前项目的记录；不同 `project_id` 的记录既不产生 `MISMATCH`，也不参与本项目覆盖或歧义判定（但结构非法与全目录 `id` 重复仍按全局规则失败关闭）。
 5. 违规输出按「优先级 → 记录 `id` → 槽位」稳定排序；同一记录不在不同优先级重复登记。
 
@@ -273,7 +318,7 @@ reason = "复审发现绑定与预期不符"
 
 - 七个 `AUTHORIZATION_RECORD_*` 是 **AgyFlow 诊断词表**，不是 Runtime 错误码；向 Runtime 契约 v1 的封闭 `error_codes` **不添加**这些码。批准后它们只追加到 Schema §8.1 AgyFlow 词表。
 - AgyFlow 门禁词表仍封闭：被记录拒绝的槽位在 `gate.blockers[]` 中恒折叠为既有 `PROFILE_NOT_AUTHORIZED`；授权通过但 Runtime 未绑定时为 `PROFILE_UNBOUND`；明细只在 `config validate` / `config authorize show` 的 `violations[]` 中出现。
-- 契约 v1 不消费 `authorization_record` 回显；Runtime 侧仍以 `RUNTIME_*` 阻断、`launch = BLOCKED`、`binding = NOT_BOUND` 表示。只有在批准的契约 v2 中，Runtime 事务内复核失败才映射到既有 v2 reason code：记录指纹/项目/worktree 不匹配 → `ROUTE_UNAUTHORIZED`；记录缺失/撤销/过期/未生效/歧义/重复/无效 → `ROUTE_UNAUTHORIZED`；回显的 `authorization_record.sha256` 与文件字节不一致或 `effective_config_fingerprint` 不一致 → `EFFECTIVE_CONFIG_MISMATCH`；worktree 绑定不一致 → `WORKTREE_CONFIG_MISMATCH`。对应 AgyFlow 门禁前缀仍为 `RUNTIME_*`，两者不得混用。Runtime v1 的兼容验证结论是：在 v2 生效前，记录码不会泄漏进门禁词表，Runtime 仍拒绝派发。
+- 契约 v1 不消费 `authorization_record` 回显；Runtime 侧仍以 `RUNTIME_*` 阻断、`launch = BLOCKED`、`binding = NOT_BOUND` 表示。只有在批准的契约 v2 中，Runtime 事务内完整复核失败才按 §9.1 的唯一优先级映射到**恰好一个**既有 v2 reason：摘要/有效指纹不一致 → `EFFECTIVE_CONFIG_MISMATCH`；仅 worktree 绑定不一致 → `WORKTREE_CONFIG_MISMATCH`；其余全部记录集/路由失败 → `ROUTE_UNAUTHORIZED`。同一失败不得同时映射两个 reason，测试需逐用例断言唯一期望码。对应 AgyFlow 门禁前缀仍为 `RUNTIME_*`，两者不得混用。Runtime v1 的兼容验证结论是：在 v2 生效前，记录码不会泄漏进门禁词表，Runtime 仍拒绝派发。
 
 ## 12. 跨语言黄金向量（计划）
 
@@ -286,7 +331,7 @@ reason = "复审发现绑定与预期不符"
 | `AUTH-GV-3` | 记录覆盖 R0 且 Profile 的 R0 `agent = "opencode"`（且 validation FAIL） | `NOT_AUTHORIZED`，`CONTROLLER_EXCLUSIVITY_VIOLATION`（记录不放宽 M1，且 validation 是全局门） |
 | `AUTH-GV-4` | 记录 `roles` 含 `R9_FINAL_AUDITOR` | 整体 `NOT_AUTHORIZED`，`AUTHORIZATION_RECORD_INVALID` + `ROLE_NOT_AUTHORIZED` |
 | `AUTH-GV-5` | 两条生效记录重叠覆盖 R3（另一组为两条不重叠记录分别授权 R3/R4） | 两者均 `AUTHORIZATION_RECORD_AMBIGUOUS`，整体 `NOT_AUTHORIZED`，无 `authorization_record` |
-| `AUTH-GV-6` | 记录字节在校验后被改动（模拟 TOCTOU） | 信封 `sha256` 与文件不一致，Runtime 侧拒绝（契约 v2 用例，标记 BLOCKED） |
+| `AUTH-GV-6` | 记录字节在校验后被改动（模拟 TOCTOU）；另含基线 Profile 校验后新增重叠/重复记录 | 字节摘要不一致 → 信封 `sha256` 与文件不一致，Runtime v2 唯一拒绝 reason `EFFECTIVE_CONFIG_MISMATCH`；新增重叠/重复记录 → 唯一 `ROUTE_UNAUTHORIZED`（契约 v2 用例，标记 BLOCKED） |
 
 这些向量的 TOML 夹具与期望 JSON 在实现批次加入 `tests/`，并同步 `docs/VALIDATION_EVIDENCE.md`。
 
@@ -311,6 +356,8 @@ reason = "复审发现绑定与预期不符"
 3. 记录 `roles` 允许是实际偏离槽位的超集；只有实际偏离且被记录覆盖的槽位需要贡献记录，且全局仍受「至多一条生效记录贡献」约束。
 4. v1 **不允许**记录替换回退链：M4 要求与 `ROUTING.yaml` 逐项相等；任何放宽需要另行安全论证与规范修订。
 5. `revoked.toml` 固定在记录目录内，不随策略目录迁移；策略目录变化通过 `policy_fingerprint` 使旧记录失效。
+6. `worktree_id` 由 §4.2 的域分隔 SHA-256 从 canonical worktree root 派生，AgyFlow 与 Runtime v2 必须共享该算法；记录缺省表示项目内所有工作树，出现则精确匹配同一派生值。
+7. Runtime v2 必须在派发事务内复核完整记录集（含基线 Profile 无摘要路径），并按 §9.1 为每个失败输出唯一 reason。
 
 ### 14.2 待批准/实现批次决定
 

@@ -2,7 +2,10 @@
 
 use std::{
     env, fs, io,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, PermissionsExt, symlink},
+    },
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -2567,6 +2570,7 @@ fn global_schema_two_is_structured_and_fail_closed() -> Result<(), Box<dyn std::
     assert!(f.run(&["status", "--json"])?.status.success());
 
     for (text, code) in [
+        ("policy_dir = \"/tmp/policy\"\n", "PROFILE_SCHEMA_INVALID"),
         ("schema = 3\n", "GLOBAL_CONFIG_SCHEMA_UNSUPPORTED"),
         (
             "schema = 2\n[profiles]\nbogus = 1\n",
@@ -2619,6 +2623,12 @@ fn global_schema_two_is_structured_and_fail_closed() -> Result<(), Box<dyn std::
         assert_eq!(value["error_code"], code, "{text}");
         assert!(!body.contains("bogus"), "{text} must not echo a raw key");
     }
+    // Global invalid UTF-8 is a document schema defect, not a path defect.
+    fs::write(f.xdg.join("agyflow/config.toml"), [0xff, 0xfe])?;
+    let output = f.run(&["status", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["error_code"], "PROFILE_SCHEMA_INVALID");
     Ok(())
 }
 
@@ -2897,6 +2907,35 @@ fn custom_profile_directories_are_absolute_and_symlink_free()
             .any(|item| item["code"] == "PROFILE_PATH_INVALID")
     }));
 
+    // Dot segments are validated from the raw path bytes before any I/O, so
+    // interior/trailing `.` and a missing component before a later `..` are
+    // path defects rather than being silently stripped or reported unknown.
+    for raw_dir in [
+        custom.join("."),
+        f.temp
+            .path()
+            .join("absent-parent")
+            .join("..")
+            .join("custom-profiles"),
+    ] {
+        f.global(&format!(
+            "schema = 2\n[profiles]\ndir = {}\n",
+            quoted_path(&raw_dir)?
+        ))?;
+        let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+        assert_eq!(output.status.code(), Some(2), "{}", raw_dir.display());
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert!(
+            value["violations"].as_array().is_some_and(|violations| {
+                violations
+                    .iter()
+                    .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+            }),
+            "{} must be a path defect, not PROFILE_UNKNOWN",
+            raw_dir.display()
+        );
+    }
+
     // An absent custom directory reads as unknown, not as a path error.
     f.global(&format!(
         "schema = 2\n[profiles]\ndir = {}\n",
@@ -2953,6 +2992,26 @@ fn override_latch_precedes_selection_io_and_clap_errors_are_redacted()
     assert_eq!(violations.len(), 1);
     assert_eq!(violations[0]["code"], "DRY_RUN_REQUIRED_FOR_OVERRIDE");
 
+    // A malformed override value without the latch still reports only the
+    // latch, never a syntax violation that would leak or displace it.
+    for flag in ["--role-model", "--role-effort"] {
+        let output = f.run(&[
+            "config",
+            "validate",
+            "--profile",
+            "standard",
+            flag,
+            "malformed-value",
+            "--json",
+        ])?;
+        assert_eq!(output.status.code(), Some(2));
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        let violations = value["violations"].as_array().ok_or("violations")?;
+        assert_eq!(violations.len(), 1, "{flag}");
+        assert_eq!(violations[0]["code"], "DRY_RUN_REQUIRED_FOR_OVERRIDE");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("malformed-value"));
+    }
+
     // Text-mode Clap diagnostics never echo raw arguments or control bytes.
     let secret = "DO_NOT_PRINT_SECRET\u{1b}[31m";
     let flag = format!("--unexpected={secret}");
@@ -2986,6 +3045,56 @@ fn override_latch_precedes_selection_io_and_clap_errors_are_redacted()
         );
         assert!(combined.contains("agyflow"), "{argument}");
     }
+    Ok(())
+}
+
+#[test]
+fn predecessor_gate_stdout_is_byte_compatible() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.init_git()?;
+    fs::write(f.project.join("README.md"), "fixture\n")?;
+    let added = f.git(&f.project, &["add", "README.md"])?;
+    assert!(added.status.success(), "fixture git add");
+    let committed = f.git(
+        &f.project,
+        &[
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "user.name=Fixture",
+            "commit",
+            "-q",
+            "-m",
+            "fixture",
+        ],
+    )?;
+    assert!(committed.status.success(), "fixture git commit");
+    let output = f.run(&["init"])?;
+    assert!(output.status.success(), "fixture init");
+
+    let revision = f.git(&f.project, &["rev-parse", "--verify", "HEAD"])?;
+    assert!(revision.status.success(), "fixture revision");
+    let revision = String::from_utf8(revision.stdout)?.trim().to_owned();
+    let root = fs::canonicalize(&f.project)?;
+    let common = fs::canonicalize(f.project.join(".git"))?;
+    let mut digest = Sha256::new();
+    digest.update(b"agy-collab/project/v1\0");
+    digest.update(b"git");
+    digest.update(b"\0");
+    digest.update(common.as_os_str().as_bytes());
+    let project_id = format!("{:x}", digest.finalize());
+
+    let output = f.run(&["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let expected = include_str!("fixtures/predecessor_gate_5984036.json.tmpl")
+        .replace("{{PROJECT_ROOT}}", &root.to_string_lossy())
+        .replace("{{PROJECT_ID}}", &project_id)
+        .replace("{{REVISION}}", &revision);
+    assert_eq!(
+        String::from_utf8(output.stdout)?,
+        expected,
+        "gate stdout must match the predecessor 5984036 fixture byte for byte"
+    );
     Ok(())
 }
 

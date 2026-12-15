@@ -8,9 +8,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     fs, io,
     os::fd::{AsFd, OwnedFd},
-    path::{Component, Path, PathBuf},
+    os::unix::ffi::OsStrExt,
+    path::{Path, PathBuf},
 };
 
 use serde::Serialize;
@@ -316,24 +318,38 @@ fn open_profiles(settings: &ProfileSettings) -> Result<(OwnedFd, PathBuf), LoadE
         return Ok((profiles, path));
     }
     let dir = &settings.dir;
-    if !dir.is_absolute() {
-        return Err(LoadError::Path);
-    }
+    let components = custom_dir_components(dir)?;
     let mut path = PathBuf::from("/");
     let mut current = open_directory(Path::new("/"))?;
-    for component in dir.components() {
-        match component {
-            Component::RootDir => {}
-            Component::Normal(name) => {
-                current = open_component_os(&current, name)?;
-                path.push(name);
-            }
-            Component::CurDir | Component::ParentDir | Component::Prefix(_) => {
-                return Err(LoadError::Path);
-            }
-        }
+    for name in components {
+        current = open_component_os(&current, name)?;
+        path.push(name);
     }
     Ok((current, path))
+}
+
+/// Validates the raw path bytes before any filesystem I/O. `Path::components`
+/// silently drops interior/trailing `.` and can only be inspected while
+/// walking, which used to turn an earlier missing component into
+/// `PROFILE_UNKNOWN` before a later `..` was ever seen. Custom Profile
+/// directories are absolute and may contain neither `.` nor `..`; repeated or
+/// trailing slashes are ignored the same way `Path::components` does.
+fn custom_dir_components(dir: &Path) -> Result<Vec<&OsStr>, LoadError> {
+    let raw = dir.as_os_str().as_bytes();
+    if raw.first() != Some(&b'/') {
+        return Err(LoadError::Path);
+    }
+    let mut components = Vec::new();
+    for segment in raw.split(|byte| *byte == b'/').skip(1) {
+        if segment.is_empty() {
+            continue;
+        }
+        if segment == b"." || segment == b".." {
+            return Err(LoadError::Path);
+        }
+        components.push(OsStr::from_bytes(segment));
+    }
+    Ok(components)
 }
 
 /// Canonical JSON `P` from Schema §7.1: the parsed document with the

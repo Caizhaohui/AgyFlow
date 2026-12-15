@@ -57,7 +57,7 @@
 | linked worktree 配置分歧 | 同项目不同有效配置 | 绑定必须含 worktree 与有效配置指纹 |
 | Runtime 逐调用配置缺失 | CLI 覆盖无法生效 | 授权命令拒绝覆盖；诊断命令强制 `--dry-run` |
 | OpenCode effort 未验证 | 可能伪造 reasoning 控制 | 能力三态；未验证即不得声明 |
-| 旧二进制读取 `schema = 2` | 静默忽略新配置 | 结构化拒绝 |
+| 旧二进制（`5984036`）读取 `schema = 2` | 静默忽略新配置 | 退出 2 的通用 JSON 错误（无 `error_code`），fail closed、不忽略新段 |
 
 ## 5. 验收条件（全局）
 

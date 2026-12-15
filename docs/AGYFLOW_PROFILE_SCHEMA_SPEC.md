@@ -60,7 +60,7 @@ require_project_fingerprint = true
 | 字段 | 类型 | 必需 | 默认 | 约束 |
 |---|---|---|---|---|
 | `schema` | 整数 | 是 | 无 | `1` 或 `2`；缺失/类型错误/其它值有明确错误码（见下表） |
-| `profiles.dir` | 字符串 | 否 | XDG 路径 | 绝对路径，不含 `.`/`..`/前缀；默认 XDG 路径与自定义目录均按 §6.1 逐分量 `O_NOFOLLOW` 读取并拒绝符号链接；目录可以不存在（表示没有 Profile） |
+| `profiles.dir` | 字符串 | 否 | XDG 路径 | 绝对路径，按原始路径字节在任何文件系统 I/O 前拒绝 `.`/`..` 分量（含中间/尾部 `.` 与缺失分量后的 `..`）；默认 XDG 路径与自定义目录均按 §6.1 逐分量 `O_NOFOLLOW` 读取并拒绝符号链接；目录可以不存在（表示没有 Profile） |
 | `profiles.default` | 字符串 | 否 | 无 | 合法 Profile 名 |
 | `profiles.project_selection` | 字符串 | 否 | `DENY` | `DENY` \| `ALLOWLIST` |
 | `profiles.allowed` | 字符串数组 | 否 | `[]` | 合法 Profile 名；重复项即 `CONFIG_SOURCE_CONFLICT`；`ALLOWLIST` 时非空 |
@@ -70,7 +70,7 @@ require_project_fingerprint = true
 
 | 条件 | 错误码 |
 |---|---|
-| `schema` 缺失、类型错误、为负数等结构错误 | `PROFILE_SCHEMA_INVALID` |
+| `schema` 缺失、类型错误、为负数、文件非 UTF-8 等结构/文档错误 | `PROFILE_SCHEMA_INVALID` |
 | `schema` 是整数但不是 `1`/`2`（含 `schema = 3`） | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` |
 | schema 1 出现 `[profiles]`；顶层、`[profiles]` 或 `[cli]` 出现未知键/段 | `PROFILE_UNKNOWN_FIELD` |
 | TOML 重复键；`profiles.allowed` 重复项 | `CONFIG_SOURCE_CONFLICT` |
@@ -81,7 +81,7 @@ require_project_fingerprint = true
 
 `project_selection = "ALLOWLIST"` 且 `allowed` 为空属于 `PROFILE_CONFIG_INVALID`。受支持 schema 内出现未知段/未知键一律 `PROFILE_UNKNOWN_FIELD`（包括 schema 1 的 `[profiles]` 与 schema 1/2 的未知 `[cli]` 键）。同一 TOML 文档内重复键不是静默覆盖，而是 `CONFIG_SOURCE_CONFLICT`。
 
-`schema = 1` 行为保持不变；当前二进制同时接受 `schema = 1` 与 `schema = 2`。旧二进制读取 `schema = 2` 无法解析 `[profiles]` 时仍必须结构化拒绝，不得忽略 `[profiles]` 后继续；当前二进制对不支持的整数 schema 返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`。
+`schema = 1` 行为保持不变；当前二进制同时接受 `schema = 1` 与 `schema = 2`。旧二进制（`5984036`）读取 `schema = 2` 时以退出码 2 返回通用 JSON 错误 `{"error":"global configuration has an invalid schema or path","state":"FAIL"}`（无 `error_code`），仍 fail closed、不忽略 `[profiles]` 后继续；当前二进制对不支持的整数 schema 返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`。
 
 ## 3. Profile 文档
 
@@ -425,7 +425,7 @@ bytes = read_file(file, limit = 64 KiB)
 - 任何 `ELOOP`、`ENOTDIR`、非常规文件、超过上限 → `PROFILE_PATH_INVALID`（Profile/项目文件）或 `PROFILE_CONFIG_INVALID`（全局配置）。
 - 工作树根本身可以是符号链接入口（例如用户给出的路径），因此先 `canonicalize`，再以 `NOFOLLOW` 打开其中的元数据目录。
 - 全局配置已实现同一规则：先 `canonicalize($XDG_CONFIG_HOME)` 作为根（根不存在时按默认无配置处理，根自身是符号链接时按其 canonicalize 结果**接受**），再以 `DIRECTORY|NOFOLLOW` 打开 `agyflow/`（不存在时按顺序回退到只读旧目录 `agy-collab/`），以 `NOFOLLOW|NONBLOCK|CLOEXEC` 打开 `config.toml`。其下分量（`agyflow/`、`agy-collab/`、`config.toml`）为符号链接、错误类型或不可读时返回 `PROFILE_CONFIG_INVALID`，不当作「无配置」。
-- Profile 目录：默认 `$XDG_CONFIG_HOME/agyflow/profiles` 与全局配置相同，先 canonicalize 受信 XDG 根，再以 `O_DIRECTORY|O_NOFOLLOW` 依次打开 `agyflow/`、`profiles/`，文件用 `O_NOFOLLOW|NONBLOCK|CLOEXEC` 打开；显式 `profiles.dir` 必须是绝对路径，从 `/` 逐分量 `O_DIRECTORY|O_NOFOLLOW` 走过（拒绝 `.`/`..`/前缀与任何符号链接分量）。目录不存在返回 `PROFILE_UNKNOWN`（Profile）或空列表（`profiles list`）；其它路径错误返回 `PROFILE_PATH_INVALID`。
+- Profile 目录：默认 `$XDG_CONFIG_HOME/agyflow/profiles` 与全局配置相同，先 canonicalize 受信 XDG 根，再以 `O_DIRECTORY|O_NOFOLLOW` 依次打开 `agyflow/`、`profiles/`，文件用 `O_NOFOLLOW|NONBLOCK|CLOEXEC` 打开；显式 `profiles.dir` 必须是绝对路径，先按原始路径字节在任何 I/O 前拒绝任何位置的 `.`/`..` 分量（`Path::components` 会静默丢弃中间/尾部 `.`，因此不得用它代替原始字节检查；缺失分量之后出现的 `..` 也必须在打开前判为路径错误），再从 `/` 逐分量 `O_DIRECTORY|O_NOFOLLOW` 走过并拒绝任何符号链接分量。目录不存在返回 `PROFILE_UNKNOWN`（Profile）或空列表（`profiles list`）；其它路径错误返回 `PROFILE_PATH_INVALID`。
 - 目录读取与列表共用上述打开原语；`profiles list` 枚举失败不解释为「没有 Profile」，而是 `PROFILE_PATH_INVALID`、退出码 2。
 
 ### 6.2 未知字段的路径归一化
@@ -513,7 +513,7 @@ AUTHORIZED(profile) ⇔
 
 | 错误码 | 触发 | 强制点 |
 |---|---|---|
-| `PROFILE_SCHEMA_INVALID` | Profile/选择文件：schema/version/类型错误、解析失败、必需字段缺失、非 UTF-8 或带 BOM；全局配置：结构/数值/相对路径错误 | A |
+| `PROFILE_SCHEMA_INVALID` | Profile/选择文件：schema/version/类型错误、解析失败、必需字段缺失、非 UTF-8 或带 BOM；全局配置：结构/数值/缺 `schema`/非 UTF-8/相对路径错误 | A |
 | `PROFILE_UNKNOWN_FIELD` | Profile/选择文件未知段或键、禁止字段；全局配置未知顶层/`[profiles]`/`[cli]` 键 | A |
 | `PROFILE_NAME_INVALID` | 名称不合规（含路径分隔、`..`、大写、超长）或与文件名不一致；名称在构造任何路径之前即被拒绝 | A |
 | `PROFILE_PATH_INVALID` | Profile/项目文件符号链接、非常规文件、目录逃逸、超过大小上限 | A |
@@ -522,8 +522,8 @@ AUTHORIZED(profile) ⇔
 | `PROJECT_PROFILE_NOT_ALLOWED` | 全局禁止项目选择 | A |
 | `PROJECT_NOT_INITIALIZED` | 项目选择文件存在但项目未初始化 | A |
 | `PROFILE_FINGERPRINT_MISMATCH` | 固定指纹与规范化内容指纹不一致 | A |
-| `PROFILE_CONFIG_INVALID` | 全局配置自相矛盾（含 `ALLOWLIST` 为空、`require_project_fingerprint = false`），或全局配置路径中断言、符号链接分量、不可读/超限 | A |
-| `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 全局配置整数 `schema` 不受支持（当前二进制接受 1/2；旧二进制读取 `schema = 2` 同样必须结构化拒绝） | A |
+| `PROFILE_CONFIG_INVALID` | 全局配置自相矛盾（含 `ALLOWLIST` 为空、`require_project_fingerprint = false`），或全局配置路径中断言、符号链接分量、不可读/超限（不含非 UTF-8） | A |
+| `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 全局配置整数 `schema` 不是 1/2（当前二进制接受 1/2；旧二进制 `5984036` 读取 `schema = 2` 为退出 2 的通用 JSON 错误，无 `error_code`，仍 fail closed） | A |
 | `CONFIG_SOURCE_CONFLICT` | 同优先级重复声明、TOML 重复键、`profiles.allowed` 重复项、覆盖同槽位同字段重复 | A |
 | `CONFIG_FIELD_UNKNOWN` | `config explain --field` 路径不存在、为对象/子树，或数组下标越界（4A-3.3 起） | A |
 | `ROLE_UNKNOWN` / `ROLE_NOT_AUTHORIZED` | 槽位未知 / 已知未授权 | A |
@@ -596,7 +596,8 @@ AgyFlow 门禁阻断码（`gate.blockers[]`）：
 - Profile `version = 1` 为本规格。新增可选字段需要 `version` 升版；删除或收紧语义同样升版。
 - 未知 `version` → `PROFILE_SCHEMA_INVALID`，不得按最新版猜测解析。
 - 全局配置 `schema = 1` 永远按当前行为解析；`schema = 2` 才启用 `[profiles]`。
-- 当前二进制解析全局配置时先按 schema 选择已知键集：`schema` 不是 1/2 的整数返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`（退出码 2）；未知段/键返回 `PROFILE_UNKNOWN_FIELD`；重复 TOML 键与重复 `allowed` 返回 `CONFIG_SOURCE_CONFLICT`；类型/相对路径等结构错误返回 `PROFILE_SCHEMA_INVALID`。这些分支均有 `tests/cli.rs::global_schema_two_is_structured_and_fail_closed` 与路径用例覆盖。
-- 旧二进制读取 `schema = 2` 时不认识 `[profiles]`，必须结构化拒绝（不得忽略新段后继续）；这是回滚兼容边界。
+- 当前二进制解析全局配置时先按 schema 选择已知键集：`schema` 不是 1/2 的整数返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`（退出码 2）；未知段/键返回 `PROFILE_UNKNOWN_FIELD`；重复 TOML 键与重复 `allowed` 返回 `CONFIG_SOURCE_CONFLICT`；类型/相对路径/缺 `schema`/非 UTF-8 等结构或文档错误返回 `PROFILE_SCHEMA_INVALID`（只有路径/符号链接/不可读/超限映射 `PROFILE_CONFIG_INVALID`）。这些分支均有 `tests/cli.rs::global_schema_two_is_structured_and_fail_closed` 与路径用例覆盖。
+- 没有 `config.toml` 文件时使用内置默认设置（schema 1 等价）；已存在的文件省略 `schema` 不是默认 schema 1，而是 `PROFILE_SCHEMA_INVALID`。
+- 旧二进制（`5984036`）读取 `schema = 2` 时不认识 `[profiles]`，以退出码 2 返回通用 JSON 错误 `{"error":"global configuration has an invalid schema or path","state":"FAIL"}`（无 `error_code`），fail closed、不忽略新段继续；这是回滚兼容边界。
 - 回滚需要同时降级二进制与配置文件；只降级二进制的旧二进制会拒绝 `schema = 2`（fail closed）。操作步骤见 `docs/INSTALLATION_AND_ROLLBACK.md`。
 - 本文档冻结后，任何字段命名或错误码变更都需要一次独立复审并更新 [验证矩阵](AGYFLOW_ROLE_ROUTING_VALIDATION_MATRIX.md)。

@@ -88,7 +88,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - 覆盖不改变 Profile 指纹；但它改变 `effective_fingerprint`，被覆盖字段的 `provenance` 获胜者为 `CLI_OVERRIDE`，`shadowed` 依据**文件原始声明**与 Registry 派生来源生成：Profile 原本声明该字段时列 `[PROFILE, BUILTIN]`，原本缺失时只列 `[BUILTIN]`。模型覆盖同时改写该角色的 `model` 与 Registry 派生的 `agent`/`provider`，三者 provenance 都为 `CLI_OVERRIDE`；`roles.<slot>.binding_source` 同样为 `CLI_OVERRIDE`（只在被覆盖角色上写入该 provenance 条目）。
 - **无覆盖基线不变**：文件解析结果的 `provenance` 不含任何 `roles.<slot>.binding_source` 条目，`effective.roles.<slot>.binding_source` 仍为 `PROFILE`，`config explain` 对 resolver 自有字段（含 `binding_source`）仍回退 `BUILTIN`；`dry_run = true` 且信封与 4A-3.3 逐字节一致。
 - 规范化输入包含 `origin = "CLI_OVERRIDE"`（文件解析为 `"FILE"`）。因此即使覆盖值与文件值完全相同，`effective_fingerprint` 也必然不同；覆盖结果不能冒充文件授权。
-- `--dry-run` 不参与指纹：它是安全闩锁，不是配置值。有覆盖却缺失闩锁时，命令在任何项目选择或 Profile 文件 I/O 之前失败（`DRY_RUN_REQUIRED_FOR_OVERRIDE`），不产生可消费输出，也不报告选择文件缺陷；该失败信封停在 `stage = STRUCTURE`。
+- `--dry-run` 不参与指纹：它是安全闩锁，不是配置值。有覆盖却缺失闩锁时，命令在解析覆盖值、任何项目选择或 Profile 文件 I/O 之前失败（`DRY_RUN_REQUIRED_FOR_OVERRIDE`），畸形覆盖值也不得先产生语法违规或回显；不产生可消费输出，也不报告选择文件缺陷；该失败信封停在 `stage = STRUCTURE`。
 
 Profile 名称解析优先级（4A-3.4 起）：
 
@@ -282,7 +282,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 | `--policy-dir` 边界 | 不变：`gate`/`start`/`resume` 拒绝 |
 | 未配置 Profile | 解析结果等于当前 `v4.2-contract.toml` 绑定，`gate` 的 `blockers` 逐字节不变 |
 | CLI 覆盖指纹 | 覆盖结果必带 `origin=CLI_OVERRIDE`，指纹与等值文件不同，不能冒充授权配置 |
-| 旧二进制 + `schema = 2` | 结构化拒绝（`GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`），不静默忽略 |
+| 旧二进制（`5984036`）+ `schema = 2` | 退出码 2 的通用 JSON 错误（无 `error_code`），fail closed、不静默忽略 `[profiles]`；当前二进制接受 `schema = 2`，仅对其它整数 schema 报 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` |
 | 文本输出 | 沿用扁平分栏；不引入表格对齐 |
 
 ## 11. 实现顺序与测试

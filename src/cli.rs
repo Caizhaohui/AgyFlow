@@ -1065,16 +1065,20 @@ fn diagnostic_overrides(
     // keeps reporting `dry_run = true`. With one, the envelope reports the
     // declared latch instead, because that latch is what makes the output
     // non-consumable as a stable configuration.
-    if !models.is_empty() || !efforts.is_empty() {
+    let overrides_requested = !models.is_empty() || !efforts.is_empty();
+    if overrides_requested {
         report.dry_run = dry_run;
     }
+    // The latch is checked before parsing override values: a malformed value
+    // without `--dry-run` must not displace the latch rejection and leak a
+    // syntax diagnostic (or echo pathological input) ahead of it.
+    if overrides_requested && !dry_run {
+        report.dry_run = false;
+        fail(&mut report, "DRY_RUN_REQUIRED_FOR_OVERRIDE", "dry_run");
+        return Err(Box::new(report));
+    }
     match Overrides::parse(models, efforts) {
-        Ok(overrides) if overrides.is_empty() || dry_run => Ok(overrides),
-        Ok(_) => {
-            report.dry_run = false;
-            fail(&mut report, "DRY_RUN_REQUIRED_FOR_OVERRIDE", "dry_run");
-            Err(Box::new(report))
-        }
+        Ok(overrides) => Ok(overrides),
         Err(violations) => {
             report.state = "FAIL";
             report.validation = "FAIL";
@@ -1221,12 +1225,111 @@ fn lookup_path<'a>(value: &'a serde_json::Value, field: &str) -> Option<&'a serd
     })
 }
 
+/// Builds one `profiles list` entry. The selected row reuses the Profile that
+/// selection already loaded and pin-checked, so replacing or deleting the file
+/// after selection cannot split the row's fingerprint from the `PROJECT`
+/// source bytes.
+fn listed_profile_entry(
+    config: &Config,
+    selection: &SelectionResult,
+    registry: Option<&registry::Registry>,
+    constraints: Option<&constraints::Constraints>,
+    policy_ref: Option<PolicyRef<'_>>,
+    name: String,
+    path: String,
+) -> ProfileEntry {
+    let allowed_for_project = selection::allowed_for_project(config, &name);
+    let is_selected = matches!(
+        selection,
+        Ok(selected) if selected.name.as_deref() == Some(name.as_str())
+    );
+    match load_selected_profile(config, selection, &name) {
+        Ok((parsed, cached_path)) => {
+            let mut entry = ProfileEntry {
+                name,
+                path: if is_selected { cached_path } else { path },
+                fingerprint: Some(profile::fingerprint(&parsed)),
+                selected: is_selected,
+                allowed_for_project,
+                validation: "PASS",
+                authorization: "NOT_AUTHORIZED",
+                violations: Vec::new(),
+            };
+            if let (Some(registry), Some(constraints), Some(policy_ref)) =
+                (registry, constraints, policy_ref)
+            {
+                match effective::resolve(&parsed, registry, constraints, policy_ref) {
+                    Ok(resolved) => {
+                        entry.authorization = resolved.authorization;
+                        entry.violations = resolved.violations;
+                    }
+                    Err(_) => {
+                        entry.validation = "FAIL";
+                        entry.violations = vec![profile::Violation {
+                            code: "PROFILE_NOT_AUTHORIZED",
+                            path: "authorization".to_owned(),
+                        }];
+                    }
+                }
+            }
+            entry
+        }
+        Err(ProfileLoadFailure::Invalid(violations)) => ProfileEntry {
+            name,
+            path,
+            fingerprint: None,
+            selected: is_selected,
+            allowed_for_project,
+            validation: "FAIL",
+            authorization: "NOT_AUTHORIZED",
+            violations,
+        },
+        Err(ProfileLoadFailure::Unknown) => ProfileEntry {
+            name,
+            path,
+            fingerprint: None,
+            selected: is_selected,
+            allowed_for_project,
+            validation: "FAIL",
+            authorization: "NOT_AUTHORIZED",
+            violations: vec![profile::Violation {
+                code: "PROFILE_UNKNOWN",
+                path: "profile".to_owned(),
+            }],
+        },
+        Err(ProfileLoadFailure::Path) => ProfileEntry {
+            name,
+            path,
+            fingerprint: None,
+            selected: is_selected,
+            allowed_for_project,
+            validation: "FAIL",
+            authorization: "NOT_AUTHORIZED",
+            violations: vec![profile::Violation {
+                code: "PROFILE_PATH_INVALID",
+                path: "profile".to_owned(),
+            }],
+        },
+    }
+}
+
 fn profiles_list(
     config: &Config,
     policy: &Policy,
     selection: &SelectionResult,
     json: bool,
 ) -> Result<u8, Error> {
+    let (report, code) = profiles_report(config, policy, selection)?;
+    emit(&report, json, code)
+}
+
+/// Builds the `profiles list` report without writing it, so the cached-row
+/// contract can be verified against the production listing path.
+fn profiles_report(
+    config: &Config,
+    policy: &Policy,
+    selection: &SelectionResult,
+) -> Result<(ConfigReport, u8), Error> {
     let mut report = empty_report("profiles.list");
     report.stage = "STRUCTURE";
     report.pending = Vec::new();
@@ -1250,22 +1353,18 @@ fn profiles_list(
             sha256: project.sha256.clone(),
         });
     }
-    let selected = match selection {
-        Ok(selection) => selection.name.clone(),
-        Err(violations) => {
-            report.state = "FAIL";
-            report.validation = "FAIL";
-            report.violations = violations.clone();
-            None
-        }
-    };
+    if let Err(violations) = selection {
+        report.state = "FAIL";
+        report.validation = "FAIL";
+        report.violations = violations.clone();
+    }
     let names = match profile::list_in(&config.profiles) {
         Ok(names) => names,
         // Enumeration is all-or-nothing: any failure would otherwise read as
         // "no Profiles" and pass.
         Err(_) => {
             fail(&mut report, "PROFILE_PATH_INVALID", "profiles");
-            return emit(&report, json, 2);
+            return Ok((report, 2));
         }
     };
     // Resolve every parseable Profile so `authorization` is the resolver's
@@ -1281,80 +1380,19 @@ fn profiles_list(
     let policy_ref = PolicyRef::new(policy);
     let mut profiles = Vec::new();
     for (name, path) in names {
-        let allowed_for_project = selection::allowed_for_project(config, &name);
-        let is_selected = selected.as_deref() == Some(name.as_str());
-        match profile::load_in(&config.profiles, &name) {
-            Ok((parsed, _)) => {
-                let mut entry = ProfileEntry {
-                    name,
-                    path,
-                    fingerprint: Some(profile::fingerprint(&parsed)),
-                    selected: is_selected,
-                    allowed_for_project,
-                    validation: "PASS",
-                    authorization: "NOT_AUTHORIZED",
-                    violations: Vec::new(),
-                };
-                if let (Some(registry), Some(constraints), Some(policy_ref)) =
-                    (&registry, &constraints, policy_ref)
-                {
-                    match effective::resolve(&parsed, registry, constraints, policy_ref) {
-                        Ok(resolved) => {
-                            entry.authorization = resolved.authorization;
-                            entry.violations = resolved.violations;
-                        }
-                        Err(_) => {
-                            entry.validation = "FAIL";
-                            entry.violations = vec![profile::Violation {
-                                code: "PROFILE_NOT_AUTHORIZED",
-                                path: "authorization".to_owned(),
-                            }];
-                        }
-                    }
-                }
-                profiles.push(entry);
-            }
-            Err(profile::LoadError::Invalid(violations)) => profiles.push(ProfileEntry {
-                name,
-                path,
-                fingerprint: None,
-                selected: is_selected,
-                allowed_for_project,
-                validation: "FAIL",
-                authorization: "NOT_AUTHORIZED",
-                violations,
-            }),
-            Err(profile::LoadError::Unknown) => profiles.push(ProfileEntry {
-                name,
-                path,
-                fingerprint: None,
-                selected: is_selected,
-                allowed_for_project,
-                validation: "FAIL",
-                authorization: "NOT_AUTHORIZED",
-                violations: vec![profile::Violation {
-                    code: "PROFILE_UNKNOWN",
-                    path: "profile".to_owned(),
-                }],
-            }),
-            Err(profile::LoadError::Path) => profiles.push(ProfileEntry {
-                name,
-                path,
-                fingerprint: None,
-                selected: is_selected,
-                allowed_for_project,
-                validation: "FAIL",
-                authorization: "NOT_AUTHORIZED",
-                violations: vec![profile::Violation {
-                    code: "PROFILE_PATH_INVALID",
-                    path: "profile".to_owned(),
-                }],
-            }),
-        }
+        profiles.push(listed_profile_entry(
+            config,
+            selection,
+            registry.as_ref(),
+            constraints.as_ref(),
+            policy_ref,
+            name,
+            path,
+        ));
     }
     report.profiles = Some(profiles);
     let code = if report.validation == "PASS" { 0 } else { 2 };
-    emit(&report, json, code)
+    Ok((report, code))
 }
 
 fn roles_list(json: bool) -> Result<u8, Error> {
@@ -1715,17 +1753,39 @@ mod tests {
         let selection = selection::resolve(&config, &project, true).expect("selection");
         assert!(selection.checked_profile.is_some());
 
-        // Replace then remove the Profile after selection: the resolver must
-        // use the checked bytes, not reopen the file.
-        fs::write(
-            &profile_path,
-            crate::profile::tests::DOC.replace("baseline", "changed"),
-        )
-        .expect("replace profile");
+        // Replace the Profile with a semantically different document after
+        // selection: the resolver and the production `profiles list` report
+        // path must both use the checked bytes, not reopen the file.
+        let changed_doc = crate::profile::tests::DOC.replace("timeout_s = 1800", "timeout_s = 999");
+        let (changed, _) = profile::parse(&changed_doc, Some("standard"))
+            .unwrap_or_else(|_| panic!("changed fixture must parse"));
+        let changed_fingerprint = profile::fingerprint(&changed);
+        assert_ne!(changed_fingerprint, expected_fingerprint);
+        fs::write(&profile_path, changed_doc).expect("replace profile");
         let (reused, _) = load_selected_profile(&config, &Ok(selection.clone()), "standard")
             .unwrap_or_else(|_| panic!("cached profile must be reused"));
         assert_eq!(profile::fingerprint(&reused), expected_fingerprint);
         assert_eq!(reused.source_sha256, expected_sha);
+
+        let policy = Policy::inspect(&config);
+        let (report, code) = profiles_report(&config, &policy, &Ok(selection.clone()))
+            .unwrap_or_else(|_| panic!("listing report must build"));
+        assert_eq!(code, 0);
+        let listed = report
+            .profiles
+            .as_ref()
+            .and_then(|entries| entries.iter().find(|entry| entry.name == "standard"))
+            .unwrap_or_else(|| panic!("selected row must be listed"));
+        assert!(listed.selected);
+        assert_eq!(
+            listed.fingerprint.as_deref(),
+            Some(expected_fingerprint.as_str())
+        );
+        assert_ne!(
+            listed.fingerprint.as_deref(),
+            Some(changed_fingerprint.as_str())
+        );
+        assert_eq!(listed.validation, "PASS");
 
         fs::remove_file(&profile_path).expect("remove profile");
         let (reused, _) = load_selected_profile(&config, &Ok(selection.clone()), "standard")

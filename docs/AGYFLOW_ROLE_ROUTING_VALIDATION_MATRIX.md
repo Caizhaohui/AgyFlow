@@ -128,16 +128,16 @@
 | CFG-CFG-01 | 未知字段/段必须失败，路径归一化为 `[REDACTED_FIELD]`（有父路径时 `父路径.[REDACTED_FIELD]`） | `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.1） |
 | CFG-CFG-02 | 同优先级冲突必须失败 | `CONFIG_SOURCE_CONFLICT` | A | IMPLEMENTED（4A-3.4：重复 TOML 键、重复 `allowed`、重复覆盖） |
 | CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | 专用码优先（如 `TIMEOUT_OUT_OF_RANGE`、`EFFORT_CONSTRAINT_CONFLICT`）；无专用码才 `POLICY_CONSTRAINT_CONFLICT` | A | IMPLEMENTED（4A-3.4） |
-| CFG-CFG-04 | 旧二进制读取 `schema = 2` 结构化拒绝 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | A | IMPLEMENTED（4A-3.4，含 `error_code` 断言） |
+| CFG-CFG-04 | 当前二进制：不支持的整数 schema 结构化拒绝；旧二进制（`5984036`）读取 `schema = 2` 失败关闭 | 当前二进制 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`；前任为退出 2 的通用 JSON 错误（无 `error_code`） | A | IMPLEMENTED（当前二进制 `schema = 3` 精确 `error_code` 断言；前任行为由独立二进制观察记录） |
 | CFG-CFG-05 | Profile 名称合法且与文件名一致；不合规名称在构造路径前拒绝 | `PROFILE_NAME_INVALID` | A | IMPLEMENTED（4A-3.1） |
-| CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | IMPLEMENTED：Profile 与选择文件有独立 64 KiB/编码/BOM 负例；全局配置由 `read_file` 强制 1 MiB 上限与 UTF-8（当前无独立 >1 MiB 负例，记录为剩余测试缺口） |
+| CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | IMPLEMENTED：Profile 与选择文件有独立 64 KiB/编码/BOM 负例；全局配置由 `read_global_text` 强制 1 MiB 上限，非 UTF-8 映射 `PROFILE_SCHEMA_INVALID` 并有负例（未单列 >1 MiB 负例） |
 | CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID`（Profile/项目）/ `PROFILE_CONFIG_INVALID`（全局配置） | A | IMPLEMENTED：Profile（4A-3.1）、项目选择（4A-3.4）、全局配置 `agyflow/`/`agy-collab/`/`config.toml` 与 XDG 根的 dirfd 逐分量打开均有专属正负例（`config_paths_refuse_symlinked_components_and_accept_a_symlinked_xdg_root`） |
 | CFG-CFG-08 | 项目选择文件不得逃逸工作树；`.agyflow` 为符号链接即拒绝 | `PROFILE_PATH_INVALID` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-09 | 项目只能选择允许的 Profile | `PROFILE_NOT_ALLOWED_FOR_PROJECT` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-10 | 固定指纹与**规范化内容指纹**不一致即失败 | `PROFILE_FINGERPRINT_MISMATCH` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-11 | 四个复杂度层级与六个角色仍由 `ROUTING.yaml` 授权 | `ROLE_NOT_AUTHORIZED` | A | IMPLEMENTED（BASE-04） |
 | CFG-CFG-12 | 项目未初始化时出现选择文件即失败 | `PROJECT_NOT_INITIALIZED` | A | IMPLEMENTED（4A-3.4） |
-| CFG-CFG-13 | 解析与指纹使用同一次读取的字节 | — | A | IMPLEMENTED（4A-3.1 Profile；4A-3.4 选择校验的 `checked_profile` 缓存复用，不重读文件） |
+| CFG-CFG-13 | 解析与指纹使用同一次读取的字节（含 `profiles list` 选中行） | — | A | IMPLEMENTED（4A-3.1 Profile；4A-3.4 选择校验的 `checked_profile` 缓存复用，解析与列表路径均不重读文件） |
 | CFG-CFG-14 | 项目选择只能选择 Profile，不能声明 `roles`/`defaults`/`policy_dir` | `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.4） |
 
 ## 10. CLI 与授权
@@ -183,7 +183,7 @@
 | `tests/cli_config.rs` | CLI 契约 | `config validate/show/explain`、四个 list、`--dry-run` 缺失、JSON 键稳定、`fingerprint_input` 可重算 |
 | `tests/cli_authorization_overrides.rs` | 授权命令 | 三类覆盖被拒、`--profile` 不一致、退出码 2、`gate` 仍 DENY、未选 Profile 时 blockers 精确不变 |
 | `tests/profile_fingerprint_vectors.rs` | 指纹 | 跨语言共享向量、键序、整数、缺失字段、域分离、长度分帧 |
-| `tests/cli_global_schema.rs` | 全局配置 | `schema = 2` + 旧解析路径 → 退出 2 与 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` |
+| `tests/cli_global_schema.rs` | 全局配置（计划名；实际已合并在 `tests/cli.rs`） | 当前二进制：不支持的整数 schema + 旧解析路径 → `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`；前任 `5984036` 读取 `schema = 2` → 退出 2 通用 JSON 错误（无 `error_code`） |
 
 每个负例必须断言：退出码、稳定错误码、JSON 中存在/不存在特定键。仅断言「非零退出」不合格。
 
