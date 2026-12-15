@@ -120,6 +120,11 @@ pub struct Policy {
     roles: Vec<String>,
     controller_model: Option<String>,
     controller_reasoning: Option<String>,
+    /// The exact Registry parsed while inspecting this policy. Resolution and
+    /// listing reuse it instead of reopening the file, so a concurrent update
+    /// cannot pair the earlier policy fingerprint with newer Registry bytes.
+    #[serde(skip)]
+    checked_registry: Option<Registry>,
     pub(crate) runtime: Runtime,
 }
 
@@ -142,6 +147,10 @@ impl Policy {
 
     pub(crate) fn roles(&self) -> &[String] {
         &self.roles
+    }
+
+    pub(crate) fn checked_registry(&self) -> Option<&Registry> {
+        self.checked_registry.as_ref()
     }
 
     pub fn inspect(config: &Config) -> Self {
@@ -232,6 +241,7 @@ impl Policy {
             roles,
             controller_model: controller.map(|model| model.model_id.clone()),
             controller_reasoning: controller.map(|model| model.default_effort.clone()),
+            checked_registry: registry,
         }
     }
 }
@@ -261,6 +271,7 @@ impl Policy {
             roles: Vec::new(),
             controller_model: None,
             controller_reasoning: None,
+            checked_registry: None,
             runtime: Runtime {
                 root: None,
                 release_revision: None,
@@ -284,13 +295,10 @@ impl Policy {
         self.controller_model = Some(model.to_owned());
         self.controller_reasoning = Some(reasoning.to_owned());
     }
-}
 
-/// The authoritative Registry the resolver must use for this policy directory.
-/// `None` means the document is missing or fails the closed parse, which makes
-/// the full pipeline fail closed before any binding is authorized.
-pub(crate) fn registry(config: &Config) -> Option<Registry> {
-    registry::parse(&read_text(&config.policy_dir.join("MODEL_REGISTRY.yaml")).ok()?)
+    pub(crate) fn set_checked_registry(&mut self, registry: Option<Registry>) {
+        self.checked_registry = registry;
+    }
 }
 
 impl Contract {

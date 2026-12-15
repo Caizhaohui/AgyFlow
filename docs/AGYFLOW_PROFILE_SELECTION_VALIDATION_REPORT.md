@@ -34,7 +34,7 @@
 
 ### 2.2 拒绝规则
 
-1. `schema` 缺失/非整数 → `PROFILE_SCHEMA_INVALID`；整数但不是 `1`/`2`（含 `schema = 3`）→ `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`。
+1. `schema` 缺失/非整数类型 → `PROFILE_SCHEMA_INVALID`；整数但不是 `1`/`2`（含 `schema = 3`、`schema = -1`）→ `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`。
 2. `schema = 1` 出现 `[profiles]` → `PROFILE_UNKNOWN_FIELD`（旧 schema 不静默忽略新段）。
 3. 未知顶层键、`[profiles]` 未知键、`[cli]` 未知键（schema 1/2）→ `PROFILE_UNKNOWN_FIELD`。
 4. 非表类型、相对 `profiles.dir`、未知 `project_selection` 值等结构/类型错误 → `PROFILE_SCHEMA_INVALID`；非法 Profile 名称 → `PROFILE_NAME_INVALID`。
@@ -146,13 +146,13 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 
 ### 5.3 `doctor --profile`
 
-显式传入 `--profile` 时追加 `profile_binding`、`effective_fingerprint`、`authorization`；可解析时 `profile_binding = "DIAGNOSTIC_ONLY"`，`launch` 仍为 `BLOCKED`，其余键与语义不变。未传 `--profile` 时三个键缺失（不写 `null`）。无法解析（缺失、未授权、缺陷选择文件）时报告 `profile_binding = "UNRESOLVED"`、`authorization = "NOT_AUTHORIZED"`、省略 `effective_fingerprint`，并以退出码 2 失败，不得借用已授权形状。
+显式传入 `--profile` 时追加 `profile_binding`、`effective_fingerprint`、`authorization`；可解析（包括可解析但未授权）时 `profile_binding = "DIAGNOSTIC_ONLY"`，保留其诊断 `effective_fingerprint` 与真实 `authorization`（未授权为 `NOT_AUTHORIZED`、退出码 2），`launch` 仍为 `BLOCKED`，其余键与语义不变。未传 `--profile` 时三个键缺失（不写 `null`）。无法解析（缺失、缺陷选择文件或解析失败）时报告 `profile_binding = "UNRESOLVED"`、`authorization = "NOT_AUTHORIZED"`、省略 `effective_fingerprint`，并以退出码 2 失败，不得借用已授权形状。
 
 ## 6. 错误码
 
 | 码 | 场景 |
 |---|---|
-| `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 全局 `schema` 整数不是 1/2（含 `schema = 3`） |
+| `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 全局 `schema` 整数不是 1/2（含 `schema = 3`、`schema = -1`） |
 | `PROFILE_UNKNOWN_FIELD` | schema 1 带 `[profiles]`、顶层/`[profiles]`/`[cli]` 未知键、选择文件出现选择之外的键 |
 | `PROFILE_SCHEMA_INVALID` | 全局/Profile/选择文档的类型、schema、version 错误、全局文件缺 `schema`、非 UTF-8、BOM、相对 `profiles.dir`、未知 `project_selection` |
 | `CONFIG_SOURCE_CONFLICT` | TOML 重复键、`allowed` 重复名称、同槽位同字段重复覆盖 |
@@ -178,12 +178,13 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 | `project_profile_selection_is_validated` | CFG-CFG-08/09/10/12/14；`PROJECT` 来源摘要、pin 不一致（含 `--profile` 不掩盖）、未列入允许列表、禁止键、未初始化项目、符号链接叶子与符号链接 `.agyflow` |
 | `project_selection_deny_and_global_default` | `DENY` 拒绝项目选择；无选择时全局默认生效且不写 `PROJECT` 来源 |
 | `global_schema_two_is_structured_and_fail_closed` | schema 2 接受；13 个拒绝用例（现有文件缺 `schema`、不支持的 schema、未知 `[profiles]`/`[cli]` 键、schema 1 `[profiles]`、空 `ALLOWLIST`、`false` 固定开关、非法名称、重复键/重复 allowed、相对 `dir`）的 `error_code` 与不回显；全局非 UTF-8 → `PROFILE_SCHEMA_INVALID` |
-| `cli::tests::project_selection_profile_is_reused_without_reopening_the_file` | 替换为不同语义文档后解析与 `profiles_report` 选中行仍使用固定指纹；删除后缓存仍复用；无缓存对照 `PROFILE_UNKNOWN` |
+| `cli::tests::project_selection_profile_is_reused_without_reopening_the_file` | 替换为不同语义文档后解析与 `profiles_report` 选中行仍使用固定指纹；删除后缓存仍复用，但删除早于枚举时 `profiles_report` 失败关闭为 `PROFILE_UNKNOWN`（不返回带 `PROJECT` 来源却无选中行的成功列表）；无缓存对照 `PROFILE_UNKNOWN` |
+| `cli::tests::resolution_and_listing_reuse_the_inspected_registry` | 解析与 `profiles_report` 共用 `Policy.checked_registry`，校验后替换磁盘 Registry 不会配对旧策略与新 Registry |
 | `profiles_list_reports_selection_state` | `selected` / `allowed_for_project` / 逐条 `authorization`；列表不声称授权 |
 | `selected_profile_is_bound_only_diagnostically` | `PROFILE_UNBOUND` 追加、`PROFILE_NOT_RESOLVED`、`PROFILE_OVERRIDE_NOT_ALLOWED`、缺陷选择失败关闭 |
-| `doctor_reports_a_profile_as_diagnostic_only` | 三个键的 opt-in 语义、缺失 Profile 的 `UNRESOLVED`/退出 2 |
+| `doctor_reports_a_profile_as_diagnostic_only`、`doctor_with_healthy_probes_still_requires_profile_authorization` | 三个键的 opt-in 语义、已授权 `DIAGNOSTIC_ONLY`、可解析但未授权保留诊断指纹与 `NOT_AUTHORIZED`/退出 2、缺失 Profile 的 `UNRESOLVED`/无指纹/退出 2 |
 | `config_paths_refuse_symlinked_components_and_accept_a_symlinked_xdg_root` | 全局配置与 Profile 分量的 `NOFOLLOW`、符号链接 XDG 根正例 |
-| `custom_profile_directories_are_absolute_and_symlink_free` | 自定义绝对 `profiles.dir` 的正常、链接叶子/中间分量、尾部 `.`、缺失分量后接 `..`（原始字节在 I/O 前拒为 `PROFILE_PATH_INVALID`）与缺失目录 |
+| `custom_profile_directories_are_absolute_and_symlink_free` | 自定义绝对 `profiles.dir` 的正常、链接叶子/中间分量、尾部 `.`、中间 `/./`、缺失分量后接 `..`（原始字节在 I/O 前拒为 `PROFILE_PATH_INVALID`）与缺失目录 |
 
 ## 8. 限制
 

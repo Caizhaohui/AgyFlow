@@ -643,7 +643,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         }) => agents_list(&config, &project, json),
         Some(Command::Models {
             command: ModelsCommand::List { role, json },
-        }) => models_list(&config, role.as_deref(), json),
+        }) => models_list(&config, &policy, role.as_deref(), json),
         Some(Command::Doctor { json, profile }) => {
             let cli = [
                 (Tool::Antigravity, &config.cli.agy),
@@ -990,7 +990,7 @@ fn pipeline(
     });
 
     stage(&mut report, "RESOLVE", &["AUTHORIZE", "BIND"]);
-    let Some(registry) = policy::registry(config) else {
+    let Some(registry) = policy.checked_registry() else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "registry");
         return (report, None);
     };
@@ -1368,8 +1368,9 @@ fn profiles_report(
         }
     };
     // Resolve every parseable Profile so `authorization` is the resolver's
-    // answer, not a placeholder.
-    let registry = policy::registry(config);
+    // answer, not a placeholder. Reuse the Registry inspected with the policy
+    // so the listing cannot pair older policy bytes with newer Registry bytes.
+    let registry = policy.checked_registry();
     let constraints = constraints::load().ok();
     if constraints.is_some() {
         report.constraints = Some(ConstraintSummary {
@@ -1379,11 +1380,21 @@ fn profiles_report(
     }
     let policy_ref = PolicyRef::new(policy);
     let mut profiles = Vec::new();
+    // A selected Profile loaded before enumeration must still appear in the
+    // enumerated set. If it was deleted in between, fail closed instead of
+    // returning a successful list whose PROJECT source has no selected row.
+    if let Ok(selected) = selection
+        && let Some(selected_name) = &selected.name
+        && !names.iter().any(|(name, _)| name == selected_name)
+    {
+        fail(&mut report, "PROFILE_UNKNOWN", "profile");
+        return Ok((report, 2));
+    }
     for (name, path) in names {
         profiles.push(listed_profile_entry(
             config,
             selection,
-            registry.as_ref(),
+            registry,
             constraints.as_ref(),
             policy_ref,
             name,
@@ -1517,7 +1528,12 @@ fn capability_state(capability: Capability) -> &'static str {
     }
 }
 
-fn models_list(config: &Config, role: Option<&str>, json: bool) -> Result<u8, Error> {
+fn models_list(
+    config: &Config,
+    policy: &Policy,
+    role: Option<&str>,
+    json: bool,
+) -> Result<u8, Error> {
     let mut report = empty_report("models.list");
     report.stage = "STRUCTURE";
     report.pending = Vec::new();
@@ -1528,7 +1544,7 @@ fn models_list(config: &Config, role: Option<&str>, json: bool) -> Result<u8, Er
         fail(&mut report, "ROLE_UNKNOWN", "role");
         return emit(&report, json, 2);
     }
-    let Some(registry) = policy::registry(config) else {
+    let Some(registry) = policy.checked_registry() else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "registry");
         return emit(&report, json, 2);
     };
@@ -1798,5 +1814,108 @@ mod tests {
             load_selected_profile(&config, &Ok(Selection::none()), "standard"),
             Err(ProfileLoadFailure::Unknown)
         ));
+
+        // Deletion before enumeration must not produce a successful listing
+        // with a PROJECT source and no selected row.
+        let (report, code) = profiles_report(&config, &policy, &Ok(selection))
+            .unwrap_or_else(|_| panic!("listing report must report disappearance"));
+        assert_eq!(code, 2);
+        assert_eq!(report.state, "FAIL");
+        assert_eq!(report.validation, "FAIL");
+        assert!(report.profiles.is_none());
+        assert!(report.violations.iter().any(|violation| {
+            violation.code == "PROFILE_UNKNOWN" && violation.path == "profile"
+        }));
+        assert!(report.sources.iter().any(|source| source.kind == "PROJECT"));
+    }
+
+    #[test]
+    fn resolution_and_listing_reuse_the_inspected_registry() {
+        use std::fs;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let profiles = temp.path().join("profiles");
+        fs::create_dir_all(&profiles).expect("profiles");
+        fs::write(profiles.join("standard.toml"), crate::profile::tests::DOC).expect("profile");
+        let config = Config {
+            home: temp.path().join("home"),
+            cli: config::Executables::default(),
+            policy_dir: temp.path().join("policy"),
+            policy_source: "AUTHORITATIVE",
+            runtime_dir: None,
+            expected_policy_fingerprint: None,
+            profiles: config::ProfileSettings {
+                dir: profiles,
+                xdg: None,
+                default: None,
+                project_selection: config::ProjectSelection::Deny,
+                allowed: Vec::new(),
+                require_project_fingerprint: true,
+            },
+            global_source: None,
+        };
+        fs::create_dir_all(&config.policy_dir).expect("policy");
+        let registry_doc = "schema: v4.model-registry\nversion: 2\nmodels: {}\n";
+        fs::write(config.policy_dir.join("MODEL_REGISTRY.yaml"), registry_doc)
+            .expect("registry file");
+        let minimal = crate::registry::parse(registry_doc).expect("registry parses");
+        let selection = Ok(Selection::none());
+        let mut policy = Policy::fixture();
+
+        // A physical Registry exists, but the inspected Policy carries none:
+        // both resolution and listing must fail closed without rereading it.
+        policy.set_checked_registry(None);
+        let (report, _) = pipeline(
+            &config,
+            &policy,
+            "config.validate",
+            &selection,
+            Some("standard"),
+            &Overrides::default(),
+        );
+        assert!(report.violations.iter().any(|violation| {
+            violation.code == "PROFILE_NOT_AUTHORIZED" && violation.path == "registry"
+        }));
+        let (listing, _) =
+            profiles_report(&config, &policy, &selection).unwrap_or_else(|_| panic!("listing"));
+        let entry = listing
+            .profiles
+            .as_ref()
+            .and_then(|entries| entries.iter().find(|entry| entry.name == "standard"))
+            .unwrap_or_else(|| panic!("standard entry"));
+        assert_eq!(entry.validation, "PASS");
+        assert_eq!(entry.authorization, "NOT_AUTHORIZED");
+        assert!(entry.violations.is_empty());
+
+        // Conversely a Registry carried by inspection is used even if the
+        // on-disk copy is replaced: both callers reach authorization instead
+        // of stopping at the Registry stage.
+        fs::write(
+            config.policy_dir.join("MODEL_REGISTRY.yaml"),
+            "schema: v4.model-registry\nversion: 999\n",
+        )
+        .expect("replace registry");
+        policy.set_checked_registry(Some(minimal));
+        let (report, _) = pipeline(
+            &config,
+            &policy,
+            "config.validate",
+            &selection,
+            Some("standard"),
+            &Overrides::default(),
+        );
+        assert!(!report.violations.iter().any(|violation| {
+            violation.code == "PROFILE_NOT_AUTHORIZED" && violation.path == "registry"
+        }));
+        assert_eq!(report.authorization, "NOT_AUTHORIZED");
+        assert!(!report.violations.is_empty());
+        let (listing, _) =
+            profiles_report(&config, &policy, &selection).unwrap_or_else(|_| panic!("listing"));
+        let entry = listing
+            .profiles
+            .as_ref()
+            .and_then(|entries| entries.iter().find(|entry| entry.name == "standard"))
+            .unwrap_or_else(|| panic!("standard entry"));
+        assert_eq!(entry.authorization, "NOT_AUTHORIZED");
+        assert!(!entry.violations.is_empty());
     }
 }

@@ -2572,6 +2572,7 @@ fn global_schema_two_is_structured_and_fail_closed() -> Result<(), Box<dyn std::
     for (text, code) in [
         ("policy_dir = \"/tmp/policy\"\n", "PROFILE_SCHEMA_INVALID"),
         ("schema = 3\n", "GLOBAL_CONFIG_SCHEMA_UNSUPPORTED"),
+        ("schema = -1\n", "GLOBAL_CONFIG_SCHEMA_UNSUPPORTED"),
         (
             "schema = 2\n[profiles]\nbogus = 1\n",
             "PROFILE_UNKNOWN_FIELD",
@@ -2910,8 +2911,12 @@ fn custom_profile_directories_are_absolute_and_symlink_free()
     // Dot segments are validated from the raw path bytes before any I/O, so
     // interior/trailing `.` and a missing component before a later `..` are
     // path defects rather than being silently stripped or reported unknown.
+    let origin = f.temp.path().as_os_str().to_os_string();
+    let mut interior_dot = origin.clone();
+    interior_dot.push("/./custom-profiles");
     for raw_dir in [
         custom.join("."),
+        PathBuf::from(interior_dot),
         f.temp
             .path()
             .join("absent-parent")
@@ -3170,6 +3175,11 @@ fn doctor_with_healthy_probes_still_requires_profile_authorization()
     assert_eq!(output.status.code(), Some(2));
     let value: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["profile_binding"], "DIAGNOSTIC_ONLY");
+    assert_eq!(
+        value["effective_fingerprint"].as_str().map(str::len),
+        Some(64)
+    );
 
     let output = f.run(&["doctor", "--json", "--profile", "missing"])?;
     assert_eq!(output.status.code(), Some(2));

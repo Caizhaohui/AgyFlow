@@ -70,8 +70,8 @@ require_project_fingerprint = true
 
 | 条件 | 错误码 |
 |---|---|
-| `schema` 缺失、类型错误、为负数、文件非 UTF-8 等结构/文档错误 | `PROFILE_SCHEMA_INVALID` |
-| `schema` 是整数但不是 `1`/`2`（含 `schema = 3`） | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` |
+| `schema` 缺失、非整数类型（字符串/布尔/浮点/表等）、文件非 UTF-8 等结构/文档错误 | `PROFILE_SCHEMA_INVALID` |
+| `schema` 是整数但不是 `1`/`2`（含 `schema = 3`、负数如 `schema = -1`） | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` |
 | schema 1 出现 `[profiles]`；顶层、`[profiles]` 或 `[cli]` 出现未知键/段 | `PROFILE_UNKNOWN_FIELD` |
 | TOML 重复键；`profiles.allowed` 重复项 | `CONFIG_SOURCE_CONFLICT` |
 | 相对 `profiles.dir`、未知 `project_selection` 值、类型错误、路径/指纹格式非法 | `PROFILE_SCHEMA_INVALID` |
@@ -523,7 +523,7 @@ AUTHORIZED(profile) ⇔
 | `PROJECT_NOT_INITIALIZED` | 项目选择文件存在但项目未初始化 | A |
 | `PROFILE_FINGERPRINT_MISMATCH` | 固定指纹与规范化内容指纹不一致 | A |
 | `PROFILE_CONFIG_INVALID` | 全局配置自相矛盾（含 `ALLOWLIST` 为空、`require_project_fingerprint = false`），或全局配置路径中断言、符号链接分量、不可读/超限（不含非 UTF-8） | A |
-| `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 全局配置整数 `schema` 不是 1/2（当前二进制接受 1/2；旧二进制 `5984036` 读取 `schema = 2` 为退出 2 的通用 JSON 错误，无 `error_code`，仍 fail closed） | A |
+| `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | 全局配置整数 `schema` 不是 1/2（含负数与 `schema = 3`；当前二进制接受 1/2；旧二进制 `5984036` 读取 `schema = 2` 为退出 2 的通用 JSON 错误，无 `error_code`，仍 fail closed） | A |
 | `CONFIG_SOURCE_CONFLICT` | 同优先级重复声明、TOML 重复键、`profiles.allowed` 重复项、覆盖同槽位同字段重复 | A |
 | `CONFIG_FIELD_UNKNOWN` | `config explain --field` 路径不存在、为对象/子树，或数组下标越界（4A-3.3 起） | A |
 | `ROLE_UNKNOWN` / `ROLE_NOT_AUTHORIZED` | 槽位未知 / 已知未授权 | A |

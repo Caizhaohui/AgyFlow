@@ -48,7 +48,8 @@ A 部分是 4A-3.4 已落地的授权前置及首轮（Codex A1）与第二轮�
 | CFG-AUTH-A31 | effort 覆盖按原始声明归因 | `--role-effort developer=low`（文件未声明 effort） | shadowed `["BUILTIN"]`（不虚报 `PROFILE`） | IMPLEMENTED | 同上 |
 | CFG-AUTH-A32 | 闩锁先于选择 I/O 与覆盖值解析；Clap 错误脱敏 | 缺陷选择文件 + 覆盖缺 `--dry-run`；畸形覆盖值缺 `--dry-run`；文本/JSON 非法命令行含机密与控制字节 | 只报 `DRY_RUN_REQUIRED_FOR_OVERRIDE`，畸形值不回显且不先报语法码；文本固定 `error: invalid command line`；JSON 同固定错误且不含原值；help/version 正常 | IMPLEMENTED | `override_latch_precedes_selection_io_and_clap_errors_are_redacted`、`diagnostic_overrides_require_the_dry_run_latch` |
 | CFG-AUTH-A33 | Agent 未知分支在列表报告路径被测试 | `agent_entries` 注入未注册 Agent | `AGENT_UNREGISTERED`、路径 `agents.mystery`、不探测 | IMPLEMENTED（单元） | `cli::tests::agents_list_reports_an_unregistered_table_member_without_probing_it` |
-| CFG-AUTH-A34 | 门禁基线原始 stdout 字节兼容 | 隔离 Git+策略 fixture 执行 `gate --json` | stdout 与前任 `5984036` 固定夹具逐字节一致（仅项目路径/ID/revision 替换） | IMPLEMENTED | `predecessor_gate_stdout_is_byte_compatible` |
+| CFG-AUTH-A34 | 门禁基线原始 stdout 字节兼容 | 隔离 Git+策略 fixture 执行 `gate --json` | stdout 与前任 `5984036` 固定夹具逐字节一致（仅项目路径、项目 ID、revision、fixture 所属策略指纹四个替换） | IMPLEMENTED | `predecessor_gate_stdout_is_byte_compatible` |
+| CFG-AUTH-A35 | Policy、解析与列表共用同一次 Registry 读取 | 检查后替换磁盘 `MODEL_REGISTRY.yaml` | `pipeline` 解析与生产 `profiles_report` 列表都用 `Policy.checked_registry`：磁盘有合法 Registry 但检查结果无时失败关闭于 `registry`；检查结果有时即使磁盘被替换仍进入授权判定 | IMPLEMENTED（单元） | `cli::tests::resolution_and_listing_reuse_the_inspected_registry` |
 
 ## B. 授权记录绑定（4A-4，设计，待批准）
 
@@ -89,8 +90,9 @@ A 部分是 4A-3.4 已落地的授权前置及首轮（Codex A1）与第二轮�
 | CFG-AUTH-B33 | 记录不产生绑定 | 有效记录 + 谓词通过 | `binding = NOT_BOUND`、`launch = BLOCKED`、`gate = DENY` + `PROFILE_UNBOUND` | DESIGNED |
 | CFG-AUTH-B34 | 无生效记录/无贡献时键缺失 | 无记录或恒等 Profile | `authorization_record` 缺键，不写 `null` | DESIGNED |
 | CFG-AUTH-B35 | 记录不放宽回退链等值 | 记录覆盖 R3，最终有效绑定回退 key 序列与 ROUTING 不同 | `FALLBACK_UNAUTHORIZED` / `PROFILE_NOT_AUTHORIZED`（M4 在最终绑定上不可放宽） | DESIGNED |
-| CFG-AUTH-B36 | TOCTOU 与 Runtime v2 全记录集复核（每例仅一个期望 reason） | (a) 信封摘要对应记录字节在校验后被改动；(b) `effective_config_fingerprint` 与重算不一致；(c) 基线 Profile（无 `authorization_record`）校验后新增重叠记录或重复 `id` 记录；(d) 有贡献记录时校验后新增重叠/重复记录；(e) 校验后新增撤销/到期/未生效；(f) 仅记录 `worktree_id` 不匹配 | Runtime v2 在派发事务内重新枚举**完整**记录集与 `revoked.toml`、重算最终绑定 M1–M10 与有效指纹，不得只重读贡献记录；逐例唯一 reason：(a)(b) → `EFFECTIVE_CONFIG_MISMATCH`；(c)(d)(e) → `ROUTE_UNAUTHORIZED`；(f) → `WORKTREE_CONFIG_MISMATCH`（不同时报两个码）；七个记录码不进入 Runtime v1 词表 | BLOCKED |
+| CFG-AUTH-B36 | TOCTOU 与 Runtime v2 全记录集复核（每例恰好一个期望 reason） | (a) 信封摘要对应记录字节在校验后被改动；(b) `effective_config_fingerprint` 与重算不一致；(c) 基线 Profile（无 `authorization_record`）校验后新增重叠记录或重复 `id` 记录；(d) 有贡献记录时校验后新增重叠/重复记录；(e) 校验后新增撤销/到期/未生效；(f) 仅记录 `worktree_id` 不匹配 | Runtime v2 在派发事务内重新枚举**完整**记录集与 `revoked.toml`、重算最终绑定 M1–M10 与有效指纹，不得只重读贡献记录；优先级 1 指纹比较使用归一化 `F(E_rec, A_req)`，仅记录/工作树拒绝造成的 `authorization` 翻转不触发优先级 1；断言每条 `reasons == [唯一码]`：(a)(b) → `EFFECTIVE_CONFIG_MISMATCH`；(c)(d)(e) → `ROUTE_UNAUTHORIZED`；(f) → `WORKTREE_CONFIG_MISMATCH`（不得同时报两个码）；七个记录码不进入 Runtime v1 词表 | BLOCKED |
 | CFG-AUTH-B37 | 跨语言一致与码优先级 | Rust 与 Python 校验同一夹具（含 `INVALID > DUPLICATE > AMBIGUOUS > REVOKED > NOT_YET_VALID > EXPIRED > MISMATCH` 单记录主码、全局前置条件、最终绑定 M1–M10、共享 `worktree_id` 派生、同 `project_id` 与跨项目诊断范围、违规排序、删除不等同 `REVOKED` 诊断） | 同一 `authorization`、同一贡献记录摘要（若有）、同一 `worktree_id` 与同一违规码集合（按优先级与稳定排序） | DESIGNED |
+| CFG-AUTH-B38 | Runtime v2 绑定重算出的唯一贡献记录 | (a) 有贡献记录的授权省略信封 `authorization_record.sha256`；(b) 无贡献记录（基线/恒等或记录被拒绝）却携带 `authorization_record`；(c) 替换为另一条贡献记录（信封 `id`/`sha256` 与重算唯一贡献不同，即使两者 `effective_fingerprint` 相同） | 均由完整记录集重算唯一贡献记录并逐项核对存在性/`id`/`sha256`；失败关闭且逐例恰好一个唯一 reason：省略摘要/无贡献携带/替换贡献（非同一记录原始字节摘要不一致）→ `ROUTE_UNAUTHORIZED`；若信封 `sha256` 与同 `id` 唯一重读记录原始字节不一致 → 优先级 1 `EFFECTIVE_CONFIG_MISMATCH`；不得因指纹相同放行 | BLOCKED |
 
 ## C. 覆盖缺口与阻塞
 

@@ -256,18 +256,31 @@ reason = "复审发现绑定与预期不符"
 Runtime 契约 v2 必须在派发决策的同一事务内执行以下复核，且不得只重读信封中的贡献记录：
 
 1. **完整记录集**：重新枚举 `authorizations/` 下全部 `*.toml` 与 `revoked.toml`，重新执行结构/编码/大小/符号链接、全目录 `id` 唯一、全局 `overlapping`/`contributors`/重复与歧义检查，并重新判定全部槽位。即使 Profile 完全等于 ROUTING 基线、信封没有 `authorization_record`，也必须执行完整记录集检查，以发现校验后新增的重叠、歧义或重复记录；只重读贡献记录会漏掉这些情况。
-2. **最终绑定复核**：按 §6 在最终有效绑定上重新执行 M1–M10 validation，重算 `effective_config_fingerprint`，并与请求携带的指纹比对。
-3. **贡献记录复核**：若信封存在 `authorization_record`，按 `id` 重读该记录原始字节比对 `sha256`，并重新检查其生命周期、撤销、`project_id`、`worktree_id` 与三个指纹；同时仍必须执行第 1 步的完整集合检查。
+2. **最终绑定复核**：按 §6 在最终有效绑定上重新执行 M1–M10 validation，重算最终绑定 `E_rec` 与其判定 `A_rec`。为区分「绑定输入被改」与「仅记录/工作树拒绝改变了 `authorization` 字段」，优先级 1 的指纹比较使用归一化指纹 `F(E_rec, A_req)`：把信封声明的 `authorization` 结果 `A_req` 代入重算得到的最终绑定后按 Schema §7.1 求指纹，再与请求 `effective_config_fingerprint` 比较。`E_rec` 的 roles/profile/policy/constraints/参数等任何非授权输入变化都会使 `F(E_rec, A_req)` 与请求不一致并触发优先级 1；若差异**仅**来自记录/工作树拒绝使 `A_rec` 从 `AUTHORIZED` 翻为 `NOT_AUTHORIZED`（§10），则 `F(E_rec, A_req)` 与请求一致，优先级 1 不触发，交由优先级 2/3 报告真实原因。
+3. **贡献记录重算**：从同一次完整枚举与求值的记录集计算 `contributors(R, E_rec, t)`（第 1 步保证基数 ≤ 1），重读其原始字节并重新检查其生命周期、撤销、`project_id`、`worktree_id` 与三个指纹；不得只重读信封指向的文件而跳过第 1 步。
+4. **贡献记录绑定**：信封 `authorization_record` 必须与第 3 步重算出的唯一贡献记录精确一致：
+   - 唯一贡献记录存在 → 信封必须出现 `authorization_record`，且其 `id` 等于该记录 `id`、`sha256` 等于该记录原始字节摘要；省略 `authorization_record`、省略 `id`/`sha256`、`id` 不同、或摘要指向其它记录都失败关闭。
+   - 无贡献记录 → 信封不得出现 `authorization_record`；出现即失败关闭。
+   该比对不能因两条不同记录具有相同 `effective_fingerprint`（§10）而省略；指纹只编码判定，记录身份只由 `authorization_record` 绑定。
 
-失败时只输出**一个** v2 reason，按以下固定优先级判定：
+失败时只输出**一个** v2 reason，按以下固定优先级判定（每一步命中即停止，不得同时输出第二个码）：
 
 | 优先级 | 条件 | 唯一 reason |
 |---|---|---|
-| 1 | 信封 `authorization_record.sha256` 与重读记录字节不一致，或重算的 `effective_config_fingerprint` 与请求不一致 | `EFFECTIVE_CONFIG_MISMATCH` |
-| 2 | 无优先级 1 失败；记录结构/重复/歧义/生命周期/撤销/项目/三个指纹均无失败，但记录出现的 `worktree_id` 不等于当前工作树派生值，或请求 `worktree` 与有效配置绑定的 worktree 不一致 | `WORKTREE_CONFIG_MISMATCH` |
-| 3 | 其余任何记录集或路由失败（`INVALID` / `DUPLICATE` / `AMBIGUOUS` / `REVOKED` / `NOT_YET_VALID` / `EXPIRED` / 指纹或项目 `MISMATCH` / 多贡献 / 路由未授权） | `ROUTE_UNAUTHORIZED` |
+| 1 | 信封出现 `authorization_record.sha256`，且同 `id` 的唯一重读记录存在但其原始字节 SHA-256 与信封值不一致；**或** `request.effective_config_fingerprint` ≠ `F(E_rec, A_req)`（即除 `authorization` 结果外，最终绑定输入/指纹被改变） | `EFFECTIVE_CONFIG_MISMATCH` |
+| 2 | 无优先级 1 失败；记录结构/重复/歧义/生命周期/撤销/项目/三个指纹均无失败、贡献记录存在性与 `id`/`sha256` 绑定均一致，但记录出现的 `worktree_id` 不等于当前工作树派生值，或请求 `worktree` 与有效配置绑定的 worktree 不一致 | `WORKTREE_CONFIG_MISMATCH` |
+| 3 | 其余任何记录集、贡献记录绑定或路由失败（`INVALID` / `DUPLICATE` / `AMBIGUOUS` / `REVOKED` / `NOT_YET_VALID` / `EXPIRED` / 指纹或项目 `MISMATCH` / 多贡献 / 路由未授权；以及记录背书的授权省略 `authorization_record`/`id`/`sha256`、无贡献却携带 `authorization_record`、`id` 不同，或替换为另一条贡献记录——即使两者 `effective_fingerprint` 相同） | `ROUTE_UNAUTHORIZED` |
 
-例如：贡献记录字节被篡改只能是 `EFFECTIVE_CONFIG_MISMATCH`（不能同时报 `ROUTE_UNAUTHORIZED`）；基线 Profile 校验后新增一条与现有记录重叠或重复 `id` 的记录只能是 `ROUTE_UNAUTHORIZED`；仅 `worktree_id` 不匹配只能是 `WORKTREE_CONFIG_MISMATCH`。
+分类断言（B36 逐例只允许表中的唯一 reason）：
+
+- (a) 信封摘要对应的贡献记录字节被改动：优先级 1 `EFFECTIVE_CONFIG_MISMATCH`。
+- (b) 请求 `effective_config_fingerprint` 被直接改动：`F(E_rec, A_req)` 不一致 → 优先级 1 `EFFECTIVE_CONFIG_MISMATCH`。
+- (c) 基线 Profile（无 `authorization_record`）校验后新增重叠记录或重复 `id` 记录：仅 `A_rec` 可能翻转，归一化指纹仍与请求一致，优先级 1 不触发 → 优先级 3 `ROUTE_UNAUTHORIZED`。
+- (d) 有贡献记录时校验后新增重叠或重复 `id` 记录：同上 → 优先级 3 `ROUTE_UNAUTHORIZED`；不得被优先级 1 的指纹变化掩盖。
+- (e) 校验后新增撤销/到期/未生效：归一化指纹一致、无 worktree 专属失败 → 优先级 3 `ROUTE_UNAUTHORIZED`。
+- (f) 仅 `worktree_id` 不匹配：归一化指纹一致、无其它记录失败 → 优先级 2 `WORKTREE_CONFIG_MISMATCH`。
+
+例如：贡献记录字节被篡改只能是 `EFFECTIVE_CONFIG_MISMATCH`（不能同时报 `ROUTE_UNAUTHORIZED`）；基线 Profile 校验后新增一条与现有记录重叠或重复 `id` 的记录只能是 `ROUTE_UNAUTHORIZED`；仅 `worktree_id` 不匹配只能是 `WORKTREE_CONFIG_MISMATCH`。每条失败必须断言 `reasons` 恰好等于唯一期望码。
 
 跨机器重放（同一策略、同一 Profile、同一 `project_id`）在设计上**无法**阻止，因为记录没有签名；这属于 §3 已声明的信任边界，不是实现缺陷。
 
@@ -288,7 +301,8 @@ Runtime 契约 v2 必须在派发决策的同一事务内执行以下复核，�
 - 只在存在**唯一贡献记录**时出现；无记录或恒等 Profile 不对应贡献记录时键缺失（不写 `null`）。因为 §6 禁止多记录贡献，信封永远只绑定一条记录的 `sha256`。
 - `binding` 仍恒为 `NOT_BOUND`：记录不创建 Runtime 绑定，`gate` 仍为 `DENY` 并追加 `PROFILE_UNBOUND`。
 - `authorization` 是 `E` 的字段（Schema §7.3），因此**记录改变判定就必然改变 `effective_fingerprint`**：同一 Profile、同一策略，有记录时为 `AUTHORIZED`，无记录时为 `NOT_AUTHORIZED`，两者指纹不同。这是正确的绑定方向——指纹必须编码授权结论。
-- 记录本身的 `id`/`sha256` **不进入** `E`：因此两条不同的生效记录只要产生相同判定（且都满足单记录贡献），指纹就相同；记录身份由信封 `authorization_record.sha256` 单独绑定，Runtime 必须比对它，不能只看指纹；同时 Runtime v2 必须复核完整记录集（§9.1），摘要只绑定贡献记录，不替代全局记录集检查。这样既避免自指，也不会把可撤销文件内容混入配置指纹。
+- 记录本身的 `id`/`sha256` **不进入** `E`：因此两条不同的生效记录只要产生相同判定（且都满足单记录贡献），指纹就相同；记录身份由信封 `authorization_record` 的 `id` 与 `sha256` 单独绑定。Runtime v2 必须从完整记录集重算唯一贡献记录，并核对信封 `authorization_record` 的存在性、`id` 与 `sha256` 与该重算结果逐项相等；省略摘要的记录背书授权、无贡献却携带记录、以及替换为另一条同 `effective_fingerprint` 的贡献记录都必须拒绝，不能只看指纹。同时 Runtime v2 必须复核完整记录集（§9.1），摘要只绑定贡献记录，不替代全局记录集检查。这样既避免自指，也不会把可撤销文件内容混入配置指纹。
+- 因为 `authorization` 进入 `E` 指纹，记录拒绝会把 `AUTHORIZED` 变为 `NOT_AUTHORIZED` 并改变完整指纹；Runtime v2 按 §9.1 以归一化指纹 `F(E_rec, A_req)` 做优先级 1 比较，避免该翻转掩盖本应报告的 `ROUTE_UNAUTHORIZED` 或 `WORKTREE_CONFIG_MISMATCH`。
 - 授权命令仍拒绝 `--role-model` / `--role-effort`；记录不能替代命令行覆盖禁令。
 - 诊断命令的 `--dry-run` 闩锁不变。
 
