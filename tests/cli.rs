@@ -2378,6 +2378,20 @@ fn project_profile_selection_is_validated() -> Result<(), Box<dyn std::error::Er
             .any(|item| item["code"] == "PROFILE_UNKNOWN_FIELD")
     }));
 
+    // A name that cannot be a Profile name is a grammar defect, not a lookup
+    // miss, and the raw name is never echoed.
+    write_selection(&f, &selection_document("../escape", &fingerprint))?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let body = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(!body.contains("../escape"));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_NAME_INVALID")
+    }));
+
     // CFG-CFG-12: a selection file without project metadata fails closed.
     write_selection(&f, &selection_document("standard", &fingerprint))?;
     fs::remove_file(f.project.join(".agyflow/project.toml"))?;

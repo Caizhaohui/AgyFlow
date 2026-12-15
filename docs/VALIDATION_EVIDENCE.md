@@ -68,6 +68,20 @@
 | qfree / vnode1 | 3553254 | `c389e9c49cde7719b25a291b4c0b3cac3d13afb1`，Slurm COMPLETED / 0:0；82 单元 + 30 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `a79ae2be…1419`，manifest `c0d53896…10a4` |
 | qfree / vnode1 | 3553329 | `88bcafb`，Slurm FAILED / 101:0；CLI 29/30（数组叶子测试选了未声明 capabilities 的槽位），未发布产物；已由 `5984036` 修复 |
 | qfree / vnode1 | 3553349 | `598403620a816ca14c1e883ae5a39a6acdf4cb0e`，Slurm COMPLETED / 0:0；82 单元 + 30 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `3df60c04…5bc2`，manifest `91e1f461…034a` |
+| qfree / vnode1 | 3557850 | 未提交工作树（基线 `c9c832a`），`cargo test`：CLI 40/41（`project_profile_selection_is_validated` 的符号链接夹具缺少 `project.toml`），未发布产物 |
+| qfree / vnode1 | 3557851 | 未提交工作树，`cargo test`：CLI 40/41（先删除 `.agyflow` 再读元数据导致 `NotFound`），未发布产物 |
+| qfree / vnode1 | 3557852 | 未提交工作树，`cargo test`：CLI 40/41（符号链接目录断言仍不满足），未发布产物 |
+| qfree / vnode1 | 3557855 | 未提交工作树，`cargo test`：88 单元 + 41 CLI + 3 exit-code PASS（夹具改为符号链接叶子 + 独立目录断言） |
+| qfree / vnode1 | 3557856 | 未提交工作树，`cargo clippy --all-targets -- -D warnings` FAILED：`result_large_err`、`too_many_arguments` ×3、测试 `unwrap`/`unwrap_err`，未运行测试、未发布产物 |
+| qfree / vnode1 | 3557857 | 未提交工作树，Clippy PASS（`Box<ConfigReport>`、两处 `#[allow(too_many_arguments)]`、`expect`/`expect_err`） |
+| qfree / vnode1 | 3557858 | 未提交工作树，88 单元 + 41 CLI + 3 exit-code PASS |
+| qfree / vnode1 | 3557862 | 未提交工作树，CLI 41/42（门禁把选择缺陷折叠为 `PROFILE_NOT_AUTHORIZED`，测试仍期望指纹码），未发布产物 |
+| qfree / vnode1 | 3557864 | 未提交工作树，88 单元 + 42 CLI + 3 exit-code PASS |
+| qfree / vnode1 | 3557867 | `89673ff`，Slurm COMPLETED / 0:0；88 单元 + 42 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `41ceb637…8454`，manifest `3c84cf6d…617c` |
+| qfree / vnode1 | 3557870 | 未提交工作树（`89673ff` + `dry_run` 收窄），88 单元 + 42 CLI + 3 exit-code PASS |
+| qfree / vnode1 | 3557872 | `582dead`，Slurm COMPLETED / 0:0；88 单元 + 42 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `c3e20ba9…8bc5`，manifest `02f72f55…9250` |
+| qfree / vnode1 | 3557877 | 未提交工作树（`582dead` + 选择缺陷不被 `--profile` 掩盖），88 单元 + 42 CLI + 3 exit-code PASS |
+| qfree / vnode1 | 3557878 | `20bfe9a`，Slurm COMPLETED / 0:0；88 单元 + 42 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `b9cd0ed9…ddea2`，manifest `307f6532…be664` |
 
 作业 `3551742` 验证 4A-3 增量 3.1（Profile 文档解析与规范化指纹）：`src/profile.rs` 严格 TOML 文档解析、关闭字段集、64 KiB 上限、`$XDG_CONFIG_HOME/agyflow/profiles` 的逐分量 `NOFOLLOW` 读取、违规路径脱敏、Schema §7.1 规范化 JSON 与 `agyflow/profile/v1` 域分离指纹。`agyflow config validate --profile <name>` 仅报告结构阶段（`stage = "STRUCTURE"`、`authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`、`pending = RESOLVE/AUTHORIZE/BIND`），有效来源返回 0；未知、缺失、穿越、符号链接、超限与编码来源均失败关闭（退出码 2）。单元测试由 41 增至 54，CLI 由 18 增至 21。发布二进制 SHA-256 为 `0209b8f23c3fdc3b1598ca4e23502d1094138d37a0cbbfaee24c9eceaf444d44`，`MANIFEST.json` SHA-256 为 `c656e9302124d7548730de55a693f0974e2c278268069e127c68995099aa1dcd`，日志为 `target/slurm-3551742.log`。三个失败作业（Clippy 3 处、TOML 值/文档解析混淆、缺失 Profile 被误报为路径缺陷）如实保留；`3551717`、`3551722` 与 `3551732` 均未产生可用产物，退出码均为 `101:0`。
 
@@ -92,6 +106,11 @@
 作业 `3553254` 验证首轮复审修复 revision `c389e9c`：`config explain` 与 `validate`/`show` 共用授权退出谓词（未授权 Profile 退出 2，仍打印已脱敏字段值），只接受叶子字段并拒绝对象/子树与越界下标；`models list --role` 在过滤前求值 `safe_model_id`，被过滤条目仍报告 `MODEL_ID_UNSAFE`；`profiles list` 对任何枚举错误失败关闭并补 GLOBAL `sources` 与 `policy`/`constraints` 摘要；`roles list` 应用与 `profile::load` 相同的表-约束集一致性守卫；`agents list` 不再把未知 CLI 探成 Codex。Rust 82 单元 + 30 CLI + 3 exit-code，Python 34 项；binary `a79ae2bec4f43e98ac17dd0376db0567e0c698fadd6d87cf9dcbb77ca22b1419`，manifest `c0d538960d4f5c0d37924b3a4ff165f89644a8d48505122810a14f4aed9610a4`，日志 `target/slurm-3553254.log`。失败中间作业 `3553212`（未使用的 `constraints` 绑定）与 `3553225`（explain fixture 未同步 `name`，29/30 CLI）如实保留，均未产生已发布产物。
 
 作业 `3553349` 验证第二轮复审修复 revision `5984036`：第二轮的 P2 指出只接受标量会让带 provenance 的 `required_capabilities`/`fallbacks` 无法通过 `config explain` 复现（Architecture §4.7 要求逐字段解释），修复改为只拒绝对象子树，数组字段返回其已脱敏的值（含禁止回退槽位的空数组）；Schema §8 的 `CONFIG_FIELD_UNKNOWN` 触发范围、契约的数组叶子规则、文档层路径与 `RESOLVE` 阶段 `pending` 同步更新；`agents list` 的 `AGENT_UNREGISTERED` 路径精确到 `agents.<cli>`。Rust 82 单元 + 30 CLI + 3 exit-code，Python 34 项；binary `3df60c0493be339f19e91fed95116787f5a047657939b203e57577b242d85bc2`，manifest `91e1f4619b99dfe10d633fc4386ce0715fec5c8acf6946f7ad6087668e91034a`，日志 `target/slurm-3553349.log`。失败中间作业 `3553329`（数组叶子测试选了未声明 capabilities 的槽位，29/30 CLI）如实保留且未产生已发布产物。
+
+作业 `3557878` 验证 4A-3.4 revision `20bfe9a`：`config validate/show/explain` 接受 `--role-model`/`--role-effort`/`--dry-run`，覆盖逐字段应用并改写 `origin = CLI_OVERRIDE` 与逐字段 `binding_source`/`provenance`，等值覆盖也产生不同 `effective_fingerprint` 而 Profile 指纹不变；无覆盖时信封与 4A-3.3 逐字节一致（含 `dry_run = true`）；覆盖失败停在 `STRUCTURE`，用冻结词表（`OVERRIDE_SYNTAX_INVALID`、`ROLE_UNKNOWN`/`ROLE_NOT_AUTHORIZED`、`OVERRIDE_FIELD_NOT_ALLOWED`、`EFFORT_UNSUPPORTED`、`CONFIG_SOURCE_CONFLICT`、`DRY_RUN_REQUIRED_FOR_OVERRIDE`），原始角色名与被拒绝值均不回显。授权命令（`gate`/`start`/`resume`）拒绝覆盖并追加 `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION`，`start`/`resume` 不构造 argv。全局配置接受 `schema = 2` 的 `[profiles]`（`dir`/`default`/`project_selection`/`allowed`/`require_project_fingerprint`），`schema = 1` 行为不变；未知段、未知键、空 `ALLOWLIST`、非绝对 `dir` 与 `false` 固定开关以结构化 `error_code` 失败且不回显原始键。项目选择文件 `.agyflow/profile.toml` 用 dirfd + `O_NOFOLLOW` 读取，只允许四个键，固定指纹与规范化内容指纹比较，`DENY` 为默认；`--profile` 只替换名称，不掩盖选择缺陷。`profiles list` 输出真实 `selected`/`allowed_for_project` 且顶层保持 `NOT_AUTHORIZED`，`doctor --profile` 只在显式传入时追加 `DIAGNOSTIC_ONLY`/`effective_fingerprint`/`authorization`。同时关闭 4A-3.3 的三个 P3（`agents.<cli>` 单测、`binding_source` provenance、`RESOLVE` 与 explain 越界下标断言）。Rust 88 单元 + 42 CLI + 3 exit-code，Python 34 项；binary `b9cd0ed9a9a02b92655e139c331ae46e4bf432ac87add8fb75a0b99e200ddea2`，manifest `307f6532b0debb0a4dadb59af25aed53948f78ba8d6e42a176ecc911c02be664`，日志 `target/slurm-3557878.log`。同一增量更早的两个通过 revision（`89673ff`/`3557867`、`582dead`/`3557872`）与七个中间失败/迭代作业（`3557850`、`3557851`、`3557852`、`3557856`、`3557862` 及测试迭代 `3557855`/`3557858`/`3557864`/`3557870`/`3557877`）均如实保留；失败作业未产生已发布产物。
+
+4A-4 的授权记录规范与绑定验证矩阵在同一提交周期内提交，只含设计：未创建记录文件、未修改授权入口、未新增错误码到代码。`AUTHORIZATION_RECORD_*` 六码仍为待批准提议。
+
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。
 

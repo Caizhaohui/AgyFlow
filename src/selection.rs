@@ -241,7 +241,9 @@ fn parse_document(root: &toml::Table) -> Result<Document, Vec<Violation>> {
     let profile = match root.get("profile").and_then(toml::Value::as_str) {
         Some(name) if profile::name_pattern_ok(name) => Some(name.to_owned()),
         Some(_) => {
-            violations.push(violation("PROFILE_UNKNOWN", "profile"));
+            // A name that cannot be a Profile name is a grammar defect, not a
+            // lookup miss: it is rejected before any path is built.
+            violations.push(violation("PROFILE_NAME_INVALID", "profile"));
             None
         }
         None => {
@@ -313,6 +315,21 @@ mod tests {
             parse_document(&root).is_ok(),
             "the minimal document must parse"
         );
+    }
+
+    #[test]
+    fn selection_name_grammar_is_enforced_before_any_path() {
+        let mut root: toml::Table = toml::from_str(
+            "schema = 'agyflow.project-profile'\nversion = 1\nprofile = '../standard'\nexpected_profile_fingerprint = '0000000000000000000000000000000000000000000000000000000000000000'\n",
+        )
+        .expect("fixture document must parse");
+        let codes = parse_document(&root).expect_err("a traversal name must fail");
+        assert!(codes.iter().any(|item| item.code == "PROFILE_NAME_INVALID"));
+        root.insert(
+            "profile".to_owned(),
+            toml::Value::String("standard".to_owned()),
+        );
+        assert!(parse_document(&root).is_ok(), "a valid name must parse");
     }
 
     #[test]

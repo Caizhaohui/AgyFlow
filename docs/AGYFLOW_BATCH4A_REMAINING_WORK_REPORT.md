@@ -1,0 +1,108 @@
+# Batch 4A 剩余工作报告
+
+本报告收束 Batch 4A-3（配置与覆盖）并记录 4A-4（授权记录）的边界、未完成项与阻塞条件。结论先行：
+
+```text
+CONFIGURATION_AND_OVERRIDE_VALIDATED
+AUTHORIZATION_BINDING_PENDING_APPROVAL
+RUNTIME_INTEGRATION_BLOCKED
+```
+
+## 1. 4A 批次状态
+
+| 子批次 | 内容 | 状态 | 代码 | Slurm |
+|---|---|---|---|---|
+| 4A-1 | Profile Schema、约束集、错误词表冻结 | CLOSED | `c11ef7a` | — |
+| 4A-2 | Registry 与策略读取、Profile 结构解析 | CLOSED | `c97b047` | `3551672` |
+| 4A-3.1 | Profile 文档解析、规范化指纹、`config validate` 结构阶段 | CLOSED（2 轮复审） | `608ec6b` | `3551919` |
+| 4A-3.2 | resolver：合并、provenance、E1–E5、§7.2 谓词 | CLOSED（5 轮复审，0 P2） | `b8b0387` | `3552725` |
+| 4A-3.3 | 命令层：`validate`/`show`/`explain`、四个 `list` | CLOSED（3 轮复审，0 P1/P2） | `5984036` + docs `c9c832a` | `3553349` |
+| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **CLOSED（待独立复审确认）** | `20bfe9a` | `3557878` |
+| 4A-4 | 授权记录格式、绑定矩阵、实施计划 | **DESIGNED / PENDING_APPROVAL** | 文档 | — |
+| 4B | Runtime 消费（契约 v2、dispatch 复核） | BLOCKED | — | — |
+
+4A-3.4 验证证据：88 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python = 167 项全部通过；已验证二进制 `b9cd0ed9…ddea2`，manifest `307f6532…be664`。
+
+## 2. 4A-3.4 交付内容
+
+| 能力 | 结果 |
+|---|---|
+| `--role-model` / `--role-effort` / `--dry-run` | `config validate`、`config show`、`config explain` 接受；授权命令拒绝 |
+| 覆盖语义 | 逐字段；不整文档替换；不改变 Profile 指纹；改变 `origin`、`effective_fingerprint` 与 `provenance` 获胜者 |
+| 强制约束 | E1–E5 与 M1–M10 在最终值上重新求值；不自动纠正 |
+| 全局 `schema = 2` | `[profiles]`：`dir`、`default`、`project_selection`、`allowed`、`require_project_fingerprint` |
+| 项目选择 | `.agyflow/profile.toml`，dirfd + `O_NOFOLLOW`，指纹固定，`DENY` 默认 |
+| 门禁 | `PROFILE_UNBOUND` / `PROFILE_NOT_AUTHORIZED` / `PROFILE_OVERRIDE_NOT_ALLOWED`；未选择时 `blockers` 不变 |
+| 诊断 | `doctor --profile` 三键 opt-in；`profiles list` 真实 `selected` / `allowed_for_project` |
+| 关闭的 3 个 P3 | `agents.<cli>` 分支单测、`binding_source` provenance、`RESOLVE`/越界下标断言 |
+
+对应报告：[覆盖验证](AGYFLOW_CLI_OVERRIDE_VALIDATION_REPORT.md)、[选择验证](AGYFLOW_PROFILE_SELECTION_VALIDATION_REPORT.md)。
+
+## 3. 4A-4 交付内容（仅设计）
+
+| 文件 | 内容 |
+|---|---|
+| [授权记录规范](AGYFLOW_AUTHORIZATION_RECORD_SPEC.md) | 形态选择（B：独立 `authorizations/*.toml`）、字段与语法、逐槽位谓词、不可放宽的强制约束、撤销/到期、TOCTOU、信封、追加码提议、黄金向量计划、实施步骤 |
+| [绑定验证矩阵](AGYFLOW_AUTHORIZATION_BINDING_VALIDATION_MATRIX.md) | 24 条已落地前置 + 36 条记录绑定断言 + 缺口表 |
+
+设计要点：
+
+- 记录只替换「与 `ROUTING.yaml` 等值」这一层，**不替换** Registry 授权层与强制约束层。
+- 逐槽位判定：未覆盖的槽位仍必须与 `ROUTING` 等值。
+- 记录绑定 Profile / 策略 / 约束集指纹、`project_id`、可选 `worktree_id`、有效期（≤90 天）与撤销列表。
+- 记录不改变 `effective_fingerprint`，不产生 Runtime 绑定；`gate` 仍为 `DENY`。
+- 记录无签名：对用户配置目录的写权限等价于授权能力，这是已声明的信任边界。
+- 六个追加错误码需批准后才能实现。
+
+## 4. 需要批准的决策
+
+| # | 决策 | 影响 | 不批准的后果 |
+|---|---|---|---|
+| 1 | 采用方案 B（独立授权记录文件） | AgyFlow 侧新增只读输入面 | 继续使用「Profile 必须复述 ROUTING」 |
+| 2 | 追加六个 `AUTHORIZATION_RECORD_*` 错误码到 Schema §8.1 | 词表 append-only | 记录失败只能折叠为 `PROFILE_NOT_AUTHORIZED`，明细不可区分 |
+| 3 | 记录目录位置与 `[authorizations] dir` 是否允许配置 | 新增 schema 2 段 | 使用固定默认目录 |
+| 4 | 有效期上限 90 天与复审节奏挂钩 | 流程约束 | 记录可长期有效 |
+| 5 | 允许记录覆盖槽位为 Profile 偏离槽位的超集 | 复审复杂度 | 必须最小化 `roles` |
+
+实际创建记录文件与修改授权入口属于**独立批准项**，本批次未做。
+
+## 5. 阻塞项
+
+| 项 | 阻塞原因 | 解除条件 |
+|---|---|---|
+| Runtime 绑定（`PROFILE_UNBOUND` 消失） | 契约 v2 未定义 `effective_config_fingerprint` 回显与逐角色回显 | 4B + 独立复审 + `allow_oma_patch` |
+| 记录在 dispatch 时复核 | Runtime 事务内无记录校验 | 契约 v2 |
+| 端到端 Profile 生效 | C1–C10 前置条件全未满足 | 4B 全部前置 |
+| 活动策略迁移（`R2_ARCHITECT effort: high`） | 需单独迁移授权 | 迁移计划 + 备份 + 复审 |
+| 真实 Runtime 切片 | 需要 `allow_oma_patch` 或维护者分支 | 维护者决定 |
+
+## 6. 未完成项（明确不在本批次）
+
+1. 授权记录实现（`src/authorization.rs`）、谓词改造、信封 `authorization_record`。
+2. 跨语言黄金向量夹具（AUTH-GV-1…6）。
+3. `config authorize show`（未决）。
+4. Profile 迁移工具的实盘验证（`policy migrate` 已有 Python 层测试，未对接 Profile）。
+5. Runtime 契约 v2 的所有 A+R 行（CFG-RT-02…06）。
+
+## 7. 不变量
+
+以下不变量在本批次结束时仍成立，且不得被后续增量静默改变：
+
+| 不变量 | 当前证据 |
+|---|---|
+| 无第二个 Runtime / 无第二套 Policy Engine | 只读消费策略与 Registry；无写入路径 |
+| 无 OMA 源码修改 | `git status` 仅本仓库；无 `src/oma/` 变更 |
+| 无 Runtime 状态写入 | 所有用例在隔离 fixture；`oma_cli.py status` 从未调用 |
+| `gate` 恒 `DENY`、`start`/`resume` 恒 `BLOCKED` | 既有测试与新增测试 |
+| `--dry-run` 不产生副作用 | 覆盖闩锁测试断言无 `effective`、无 argv |
+| `binding` 恒 `NOT_BOUND` | 所有信封断言 |
+| 错误码只来自冻结词表 | §8.1；本批次零新增 |
+| JSON 键 append-only | 既有键与退出码不变 |
+| 生产配置未被触碰 | 无 `$HOME/.config/agyflow` 目录；未创建 |
+
+## 8. 建议的下一步
+
+1. 独立复审 4A-3.4 增量（覆盖、选择、指纹、门禁）与 4A-4 规范；修至 `ACCEPT*`。
+2. 批准 §4 的五个决策（尤其方案 B 与六个追加码）。
+3. 实现授权记录（规范 §13 步骤 1–5），仍保持 `gate = DENY`。
+4. 在获得 `allow_oma_patch` 后推进 4B：契约 v2、dispatch 复核、conformance 逐角色 `MATCH`/`DRIFT`。

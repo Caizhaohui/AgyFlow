@@ -127,40 +127,40 @@
 |---|---|---|---|---|
 | CFG-CFG-01 | 未知字段/段必须失败，路径归一化为 `[REDACTED_FIELD]`（有父路径时 `父路径.[REDACTED_FIELD]`） | `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.1） |
 | CFG-CFG-02 | 同优先级冲突必须失败 | `CONFIG_SOURCE_CONFLICT` | A | DESIGNED |
-| CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | 专用码优先（如 `TIMEOUT_OUT_OF_RANGE`、`EFFORT_CONSTRAINT_CONFLICT`）；无专用码才 `POLICY_CONSTRAINT_CONFLICT` | A | DESIGNED |
-| CFG-CFG-04 | 旧二进制读取 `schema = 2` 结构化拒绝 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | A | **IMPLEMENTED（行为）**；无专门测试 |
+| CFG-CFG-03 | 高优先级不得静默改写违反约束的值 | 专用码优先（如 `TIMEOUT_OUT_OF_RANGE`、`EFFORT_CONSTRAINT_CONFLICT`）；无专用码才 `POLICY_CONSTRAINT_CONFLICT` | A | IMPLEMENTED（4A-3.4） |
+| CFG-CFG-04 | 旧二进制读取 `schema = 2` 结构化拒绝 | `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | A | IMPLEMENTED（4A-3.4，含 `error_code` 断言） |
 | CFG-CFG-05 | Profile 名称合法且与文件名一致；不合规名称在构造路径前拒绝 | `PROFILE_NAME_INVALID` | A | IMPLEMENTED（4A-3.1） |
-| CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | Profile 部分 IMPLEMENTED（4A-3.1）；全局配置部分 DESIGNED |
-| CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID`（Profile/项目）/ `PROFILE_CONFIG_INVALID`（全局配置） | A | Profile 部分 IMPLEMENTED（4A-3.1）；项目文件与全局配置 DESIGNED |
-| CFG-CFG-08 | 项目选择文件不得逃逸工作树；`.agyflow` 为符号链接即拒绝 | `PROFILE_PATH_INVALID` | A | DESIGNED |
-| CFG-CFG-09 | 项目只能选择允许的 Profile | `PROFILE_NOT_ALLOWED_FOR_PROJECT` | A | DESIGNED |
-| CFG-CFG-10 | 固定指纹与**规范化内容指纹**不一致即失败 | `PROFILE_FINGERPRINT_MISMATCH` | A | DESIGNED |
+| CFG-CFG-06 | Profile ≤64 KiB、全局配置 ≤1 MiB、UTF-8、无 BOM | 超限 `PROFILE_PATH_INVALID` / `PROFILE_CONFIG_INVALID`；编码 `PROFILE_SCHEMA_INVALID` | A | IMPLEMENTED：Profile（4A-3.1）与选择文件（4A-3.4）；全局配置由 `Config::read_file` 的 1 MiB 上限与 UTF-8 读取强制（无专属负例） |
+| CFG-CFG-07 | 拒绝符号链接与非普通文件；逐分量 `openat + O_NOFOLLOW` | `PROFILE_PATH_INVALID`（Profile/项目）/ `PROFILE_CONFIG_INVALID`（全局配置） | A | IMPLEMENTED：Profile（4A-3.1）、项目选择（4A-3.4）、全局配置（`read_text` 的 `O_NOFOLLOW`）；全局配置无专属负例 |
+| CFG-CFG-08 | 项目选择文件不得逃逸工作树；`.agyflow` 为符号链接即拒绝 | `PROFILE_PATH_INVALID` | A | IMPLEMENTED（4A-3.4） |
+| CFG-CFG-09 | 项目只能选择允许的 Profile | `PROFILE_NOT_ALLOWED_FOR_PROJECT` | A | IMPLEMENTED（4A-3.4） |
+| CFG-CFG-10 | 固定指纹与**规范化内容指纹**不一致即失败 | `PROFILE_FINGERPRINT_MISMATCH` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-11 | 四个复杂度层级与六个角色仍由 `ROUTING.yaml` 授权 | `ROLE_NOT_AUTHORIZED` | A | IMPLEMENTED（BASE-04） |
-| CFG-CFG-12 | 项目未初始化时出现选择文件即失败 | `PROJECT_NOT_INITIALIZED` | A | DESIGNED |
+| CFG-CFG-12 | 项目未初始化时出现选择文件即失败 | `PROJECT_NOT_INITIALIZED` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CFG-13 | 解析与指纹使用同一次读取的字节 | — | A | IMPLEMENTED（4A-3.1，Profile） |
-| CFG-CFG-14 | 项目选择只能选择 Profile，不能声明 `roles`/`defaults`/`policy_dir` | `PROFILE_UNKNOWN_FIELD` | A | DESIGNED |
+| CFG-CFG-14 | 项目选择只能选择 Profile，不能声明 `roles`/`defaults`/`policy_dir` | `PROFILE_UNKNOWN_FIELD` | A | IMPLEMENTED（4A-3.4） |
 
 ## 10. CLI 与授权
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-CLI-01 | 授权命令拒绝模型覆盖 | `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | A | DESIGNED |
-| CFG-CLI-02 | 授权命令拒绝 effort 覆盖 | `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | A | DESIGNED |
-| CFG-CLI-03 | 授权命令只接受与解析一致的 `--profile` | `PROFILE_OVERRIDE_NOT_ALLOWED` | A | DESIGNED |
+| CFG-CLI-01 | 授权命令拒绝模型覆盖 | `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | A | IMPLEMENTED（4A-3.4） |
+| CFG-CLI-02 | 授权命令拒绝 effort 覆盖 | `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | A | IMPLEMENTED（4A-3.4） |
+| CFG-CLI-03 | 授权命令只接受与解析一致的 `--profile` | `PROFILE_OVERRIDE_NOT_ALLOWED` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CLI-04 | 无解析结果时 `--profile` 失败 | `PROFILE_NOT_RESOLVED` | A | IMPLEMENTED（4A-3.3，已复审） |
-| CFG-CLI-05 | 诊断命令覆盖必须带 `--dry-run` | `DRY_RUN_REQUIRED_FOR_OVERRIDE` | A | DESIGNED |
-| CFG-CLI-06 | 覆盖语法非法 | `OVERRIDE_SYNTAX_INVALID` | A | DESIGNED |
-| CFG-CLI-07 | 覆盖不得指定 Agent/Provider/原始模型 | `OVERRIDE_FIELD_NOT_ALLOWED` | A | DESIGNED |
+| CFG-CLI-05 | 诊断命令覆盖必须带 `--dry-run` | `DRY_RUN_REQUIRED_FOR_OVERRIDE` | A | IMPLEMENTED（4A-3.4） |
+| CFG-CLI-06 | 覆盖语法非法 | `OVERRIDE_SYNTAX_INVALID` | A | IMPLEMENTED（4A-3.4） |
+| CFG-CLI-07 | 覆盖不得指定 Agent/Provider/原始模型 | `OVERRIDE_FIELD_NOT_ALLOWED` | A | IMPLEMENTED（4A-3.4） |
 | CFG-CLI-08 | 诊断命令 PASS 不等于可派发（`binding = NOT_BOUND`） | — | A | IMPLEMENTED（4A-3.3，已复审） |
 | CFG-CLI-09 | 现有命令与 JSON 键不回归 | — | A | IMPLEMENTED（回归测试） |
-| CFG-CLI-10 | 覆盖结果带 `origin=CLI_OVERRIDE`，指纹必不同于等值文件 | — | A | DESIGNED |
+| CFG-CLI-10 | 覆盖结果带 `origin=CLI_OVERRIDE`，指纹必不同于等值文件 | — | A | IMPLEMENTED（4A-3.4） |
 | CFG-CLI-11 | `config explain` 未知字段路径 | `CONFIG_FIELD_UNKNOWN` | A | IMPLEMENTED（4A-3.3，已复审） |
 
 ## 11. Runtime 绑定
 
 | ID | 规则 | 失败码 | 强制点 | 状态 |
 |---|---|---|---|---|
-| CFG-RT-01 | 已解析 Profile 且授权通过但未绑定时 `gate` 追加阻断码；未选择 Profile 时输出不变 | `PROFILE_UNBOUND` | A | DESIGNED |
+| CFG-RT-01 | 已解析 Profile 且授权通过但未绑定时 `gate` 追加阻断码；未选择 Profile 时输出不变 | `PROFILE_UNBOUND` | A | IMPLEMENTED（A 侧，4A-3.4）；Runtime 绑定仍 BLOCKED |
 | CFG-RT-02 | 有效配置指纹不一致时 DENY | `RUNTIME_EFFECTIVE_CONFIG_MISMATCH` | A+R | RUNTIME_REQUIRED |
 | CFG-RT-03 | 逐角色绑定漂移即 DRIFT | `RUNTIME_CONFORMANCE_DRIFT` | A+R | RUNTIME_REQUIRED |
 | CFG-RT-04 | 未知角色/模型在 Runtime 侧 fail closed | `RUNTIME_ROUTE_UNAUTHORIZED` | R | RUNTIME_REQUIRED |
@@ -243,30 +243,30 @@
 | CFG-LIM-08 | `effective::tests::execution_parameters_and_policy_change_the_fingerprint`（断言 `AUTHORIZED` 不变，4A-3.2） | `effective::tests::execution_parameters_and_policy_change_the_fingerprint` |
 | CFG-CFG-01 | `profile::tests::unknown_fields_never_echo_the_key`；`config_validate_fails_closed_and_redacts_unknown_keys`（4A-3.1） | `profile::tests::unknown_fields_never_echo_the_key`、`profile::tests::model_id_and_unknown_role_fields_are_rejected` |
 | CFG-CFG-02 | `profile_precedence::same_layer_conflict_is_rejected` | —（待实现） |
-| CFG-CFG-03 | `profile_precedence::override_cannot_bypass_constraint` | —（待实现） |
-| CFG-CFG-04 | `cli_global_schema::schema_two_is_rejected_by_v1_parser` | —（无专属断言） |
+| CFG-CFG-03 | `profile_precedence::override_cannot_bypass_constraint` | `tests/cli.rs::overrides_cannot_bypass_mandatory_constraints`（`EFFORT_CONSTRAINT_CONFLICT` 且值保留） |
+| CFG-CFG-04 | `cli_global_schema::schema_two_is_rejected_by_v1_parser` | `tests/cli.rs::global_schema_two_is_structured_and_fail_closed`（`error_code` 断言） |
 | CFG-CFG-05 | `profile::tests::schema_version_and_name_are_enforced`；`invalid_names_never_reach_the_filesystem`；`config_validate_reports_a_missing_config_root_as_unknown`；`config_validate_rejects_unknown_names_and_symlinked_sources`（4A-3.1） | `profile::tests::schema_version_and_name_are_enforced`、`profile::tests::invalid_names_never_reach_the_filesystem` |
 | CFG-CFG-06 | `config_validate_enforces_the_size_encoding_and_bom_rules`（含 `document` 路径断言，4A-3.1）；全局配置上限待 schema 2 增量 | `tests/cli.rs::config_validate_enforces_the_size_encoding_and_bom_rules` |
 | CFG-CFG-07 | `config_validate_refuses_non_regular_and_symlinked_profile_files`（符号链接文件 + FIFO 非普通文件）；`config_validate_rejects_unknown_names_and_symlinked_sources`（符号链接目录，4A-3.1） | `tests/cli.rs::config_validate_refuses_non_regular_and_symlinked_profile_files` |
-| CFG-CFG-08 | `profile_paths::symlinked_agyflow_directory_is_rejected` | —（待实现） |
-| CFG-CFG-09 | `cli_config::project_allowlist_is_enforced` | —（待实现） |
-| CFG-CFG-10 | `profile_precedence::project_fingerprint_must_match_normalized_profile` | —（待实现） |
+| CFG-CFG-08 | `profile_paths::symlinked_agyflow_directory_is_rejected` | `tests/cli.rs::project_profile_selection_is_validated`（符号链接叶子与符号链接 `.agyflow`） |
+| CFG-CFG-09 | `cli_config::project_allowlist_is_enforced` | `tests/cli.rs::project_profile_selection_is_validated` |
+| CFG-CFG-10 | `profile_precedence::project_fingerprint_must_match_normalized_profile` | `tests/cli.rs::project_profile_selection_is_validated` |
 | CFG-CFG-11 | 路由形状测试断言退出码 2 与 `validation = FAIL`；4A-3.3 完整流水线另有 `MODEL_NOT_AUTHORIZED_FOR_ROLE`/`PROFILE_NOT_AUTHORIZED` 可观察断言 | `tests/cli.rs::rejects_unauthorized_route_shapes`、`tests/cli.rs::config_validate_never_widens_an_unauthorized_profile` |
-| CFG-CFG-12 | `profile_paths::uninitialized_project_selection_is_rejected` | —（待实现） |
+| CFG-CFG-12 | `profile_paths::uninitialized_project_selection_is_rejected` | `tests/cli.rs::project_profile_selection_is_validated` |
 | CFG-CFG-13 | `config_validate_runs_the_full_pipeline`（`sources[]` 的 `sha256` 等于原始字节摘要，Profile 来源带 `id`） | `tests/cli.rs::config_validate_runs_the_full_pipeline` |
-| CFG-CFG-14 | `profile_schema::project_file_cannot_declare_roles` | —（待实现） |
-| CFG-CLI-01 | `cli_authorization_overrides::gate_rejects_role_model` | —（待实现） |
-| CFG-CLI-02 | `cli_authorization_overrides::gate_rejects_role_effort` | —（待实现） |
-| CFG-CLI-03 | `cli_authorization_overrides::profile_must_match_resolution` | —（待实现） |
+| CFG-CFG-14 | `profile_schema::project_file_cannot_declare_roles` | `tests/cli.rs::project_profile_selection_is_validated` |
+| CFG-CLI-01 | `cli_authorization_overrides::gate_rejects_role_model` | `tests/cli.rs::authorization_commands_never_accept_overrides` |
+| CFG-CLI-02 | `cli_authorization_overrides::gate_rejects_role_effort` | `tests/cli.rs::authorization_commands_never_accept_overrides` |
+| CFG-CLI-03 | `cli_authorization_overrides::profile_must_match_resolution` | `tests/cli.rs::authorization_commands_never_accept_overrides` |
 | CFG-CLI-04 | `config_validate_without_a_profile_never_passes`（4A-3.3） | `tests/cli.rs::config_validate_without_a_profile_never_passes` |
-| CFG-CLI-05 | `cli_config::diagnostic_override_requires_dry_run` | —（待实现） |
-| CFG-CLI-06 | `cli_config::override_syntax_is_validated` | —（待实现） |
-| CFG-CLI-07 | `cli_config::override_cannot_set_agent_provider_or_model_id` | —（待实现） |
+| CFG-CLI-05 | `cli_config::diagnostic_override_requires_dry_run` | `tests/cli.rs::diagnostic_overrides_require_the_dry_run_latch` |
+| CFG-CLI-06 | `cli_config::override_syntax_is_validated` | `src/overrides.rs::syntax_and_vocabulary_fail_closed`、`tests/cli.rs::diagnostic_overrides_use_one_error_vocabulary` |
+| CFG-CLI-07 | `cli_config::override_cannot_set_agent_provider_or_model_id` | `src/overrides.rs::syntax_and_vocabulary_fail_closed`、`tests/cli.rs::diagnostic_overrides_use_one_error_vocabulary` |
 | CFG-CLI-08 | `config_validate_runs_the_full_pipeline`（`binding = NOT_BOUND`，4A-3.3） | `tests/cli.rs::config_validate_runs_the_full_pipeline` |
 | CFG-CLI-09 | `policy_accepts_structure_and_fingerprints_inputs`、`status`/`gate` 既有测试（4A-3.3 回归） | `tests/cli.rs::policy_accepts_structure_and_fingerprints_inputs` |
-| CFG-CLI-10 | `profile_fingerprint_vectors::override_fingerprint_differs_from_file`（计划，§13 向量未落地） | —（待实现） |
+| CFG-CLI-10 | `profile_fingerprint_vectors::override_fingerprint_differs_from_file`（计划，§13 向量未落地） | `tests/cli.rs::diagnostic_overrides_require_the_dry_run_latch`（逐字段断言指纹差异、`origin`、`binding_source`、`provenance`） |
 | CFG-CLI-11 | `config_show_and_explain_follow_the_same_envelope`（未知字段 → `CONFIG_FIELD_UNKNOWN`，4A-3.3） | `tests/cli.rs::config_show_and_explain_follow_the_same_envelope` |
-| CFG-RT-01 | `cli_authorization_overrides::unselected_profile_keeps_blockers_identical`（A 侧） | —（待实现） |
+| CFG-RT-01 | `cli_authorization_overrides::unselected_profile_keeps_blockers_identical`（A 侧） | `tests/cli.rs::selected_profile_is_bound_only_diagnostically`、`tests/cli.rs::authorization_commands_never_accept_overrides` |
 | CFG-RT-02 | `runtime_slice::effective_config_mismatch_denies`（4B） | —（待实现） |
 | CFG-RT-03 | `runtime_slice::per_role_drift_is_denied`（4B） | —（待实现） |
 | CFG-RT-04 | `runtime_slice::unauthorized_route_fails_closed`（4B） | —（待实现） |
@@ -306,7 +306,7 @@
 | 4B | CFG-RT-01…06 + 真实只读纵切片 | `start`/`resume` 变为可用 |
 | 4C | ownership/session 端到端 + 故障矩阵 | 未经独立复审的 `ALLOW` |
 
-当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现并关闭（五轮独立复审，最终 `ACCEPT_WITH_LIMITATIONS`，0 个 P2；`b8b0387`/`3552725`）；4A-3.3 已把命令层接到 resolver 并完成三轮独立复审（`ACCEPT_WITH_LIMITATIONS`，0 个 P1/P2；最终 `5984036`/Slurm `3553349`：82 单元 / 30 CLI / 3 退出码 / 34 Python），但授权记录、跨语言向量、覆盖选项与部分覆盖项仍待落地；`RUNTIME_REQUIRED` 项全部未实现；`CFG-CFG-04` 的代码行为已存在但无专门测试。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定并关闭（`b8b0387`/`3552725`），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
+当前事实：Profile 文档层已由 4A-3.1 实现并关闭两轮独立复审（收尾 `608ec6b`）；resolver、授权判定与 provenance 已由 4A-3.2 实现并关闭（五轮独立复审，最终 `ACCEPT_WITH_LIMITATIONS`，0 个 P2；`b8b0387`/`3552725`）；4A-3.3 已把命令层接到 resolver 并完成三轮独立复审（`ACCEPT_WITH_LIMITATIONS`，0 个 P1/P2；最终 `5984036`/Slurm `3553349`：82 单元 / 30 CLI / 3 退出码 / 34 Python），4A-3.4 已接线覆盖选项、全局 `schema = 2`、项目选择与 `doctor --profile`（`20bfe9a`/Slurm `3557878`）并关闭 4A-3.3 的 3 个遗留 P3；授权记录仍只有设计（`AUTHORIZATION_RECORD_*` 六码待批准），跨语言向量与 `RUNTIME_REQUIRED` 项全部未实现。因此 4A-1 的交付是**契约冻结**，不是能力上线。4A-2 的增量只强化「已授权绑定」的校验层：M5/M6 与 Controller/Reviewer 分离已由代码强制；4A-3.1 已实现 Profile 文档层与 `STRUCTURE` 阶段诊断；4A-3.2 已实现 resolver 与授权判定并关闭（`b8b0387`/`3552725`），但命令层与授权记录尚未接线，`gate` 仍为 `DENY`；违规项按「阶段 → 槽位 → 字段 → 码」排序，阶段按码族划分（能力先于回退）；`ROLE_BINDING_MISSING`、`FALLBACK_CHAIN_TOO_LONG`、`CAPABILITY_MISSING` 在 resolver 内是对已解析 Profile 不可达的防御分支。
 
 ## 15. 复审修订记录
 
