@@ -14,7 +14,7 @@ use crate::{
     effective::{self, Effective, EffectiveConfig, EffectiveOrigin, PolicyRef, Provenance},
     gate,
     overrides::Overrides,
-    policy::{self, Policy},
+    policy::Policy,
     probe::{self, Probe, Tool},
     profile,
     project::{self, Project},
@@ -643,7 +643,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         }) => agents_list(&config, &project, json),
         Some(Command::Models {
             command: ModelsCommand::List { role, json },
-        }) => models_list(&config, &policy, role.as_deref(), json),
+        }) => models_list(&policy, role.as_deref(), json),
         Some(Command::Doctor { json, profile }) => {
             let cli = [
                 (Tool::Antigravity, &config.cli.agy),
@@ -1006,7 +1006,7 @@ fn pipeline(
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "policy");
         return (report, None);
     };
-    let applied = overrides.apply(&mut parsed, &registry);
+    let applied = overrides.apply(&mut parsed, registry);
     let origin = if applied.changed.is_empty() {
         EffectiveOrigin::File
     } else {
@@ -1014,7 +1014,7 @@ fn pipeline(
     };
     let Ok(resolved) = effective::resolve_with(
         &parsed,
-        &registry,
+        registry,
         &constraints,
         policy_ref,
         origin,
@@ -1528,12 +1528,7 @@ fn capability_state(capability: Capability) -> &'static str {
     }
 }
 
-fn models_list(
-    config: &Config,
-    policy: &Policy,
-    role: Option<&str>,
-    json: bool,
-) -> Result<u8, Error> {
+fn models_list(policy: &Policy, role: Option<&str>, json: bool) -> Result<u8, Error> {
     let mut report = empty_report("models.list");
     report.stage = "STRUCTURE";
     report.pending = Vec::new();
