@@ -39,6 +39,7 @@
 4. 未知顶层段、非表类型、相对 `dir`、非法名称 → `PROFILE_SCHEMA_INVALID` / `PROFILE_NAME_INVALID`。
 5. `project_selection = "ALLOWLIST"` 但 `allowed` 为空 → `PROFILE_CONFIG_INVALID`（否则「允许列表」等价于「全部拒绝」，属于自相矛盾配置）。
 6. `require_project_fingerprint = false` → `PROFILE_CONFIG_INVALID`。
+7. `allowed` 中出现重复名称 → `CONFIG_SOURCE_CONFLICT`（同层重复声明不静默归一；避免把拼写错误折叠成一个集合）。
 
 信封层面，这些失败是顶层结构化错误：`state = "FAIL"`、退出码 2，并附 `error_code`；原始键名与原始值不回显（测试 `global_schema_two_is_structured_and_fail_closed` 断言输出不含被拒绝的字面键名）。
 
