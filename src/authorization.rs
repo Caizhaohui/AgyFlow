@@ -219,6 +219,10 @@ impl RecordSnapshot {
         }
     }
 
+    pub(crate) fn has_structural_failure(&self) -> bool {
+        !self.set_ok
+    }
+
     pub(crate) fn load(settings: &AuthorizationSettings, project: &Project) -> Self {
         let project_root = fs::canonicalize(&project.root)
             .map(|root| lexical_normalize(&root))
@@ -903,17 +907,74 @@ fn hex64(value: &str) -> bool {
 
 fn reason_ok(value: &str) -> bool {
     let length = value.chars().count();
-    if !(1..=500).contains(&length) || value.chars().any(char::is_control) {
+    if !(1..=500).contains(&length)
+        || value
+            .chars()
+            .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
+    {
         return false;
     }
     if value.contains("-----BEGIN") {
         return false;
     }
+    let compact = value
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    for assignment in [
+        "password=",
+        "passwd=",
+        "pwd=",
+        "token=",
+        "secret=",
+        "api_key=",
+        "apikey=",
+        "api-key=",
+        "access_key=",
+        "accesskey=",
+        "private_key=",
+        "privatekey=",
+        "credential=",
+        "credentials=",
+        "authorization:",
+    ] {
+        if compact.contains(assignment) {
+            return false;
+        }
+    }
     for token in value.split(|character: char| {
         character.is_whitespace()
             || matches!(
                 character,
-                ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\''
+                ',' | ';'
+                    | '('
+                    | ')'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '<'
+                    | '>'
+                    | '"'
+                    | '\''
+                    | '='
+                    | ':'
+                    | '/'
+                    | '\\'
+                    | '?'
+                    | '&'
+                    | '#'
+                    | '|'
+                    | '!'
+                    | '@'
+                    | '$'
+                    | '%'
+                    | '^'
+                    | '*'
+                    | '+'
+                    | '~'
+                    | '`'
             )
     }) {
         let lower = token.to_ascii_lowercase();
@@ -922,22 +983,7 @@ fn reason_ok(value: &str) -> bool {
         }
         if [
             "sk-", "sk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "aiza", "ya29.", "xoxb-",
-            "xoxp-", "xoxa-", "xoxr-", "akia",
-        ]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-        {
-            return false;
-        }
-        if [
-            "password=",
-            "passwd=",
-            "token=",
-            "api_key=",
-            "apikey=",
-            "secret=",
-            "authorization:",
-            "bearer",
+            "xoxp-", "xoxa-", "xoxr-", "akia", "bearer",
         ]
         .iter()
         .any(|prefix| lower.starts_with(prefix))
@@ -1213,6 +1259,22 @@ mod tests {
             (
                 "reason_credential",
                 base.replace("golden fixture reason", "sk-live-secret"),
+            ),
+            (
+                "reason_credential_assignment",
+                base.replace("golden fixture reason", "password = secret"),
+            ),
+            (
+                "reason_credential_assignment_tight",
+                base.replace("golden fixture reason", "api_key=abc123"),
+            ),
+            (
+                "reason_unicode_line_separator",
+                base.replace("golden fixture reason", "line\u{2028}break"),
+            ),
+            (
+                "reason_paragraph_separator",
+                base.replace("golden fixture reason", "line\u{2029}break"),
             ),
             (
                 "unknown_key",

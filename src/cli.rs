@@ -271,7 +271,6 @@ impl Error {
             Self::Config(config::Error::NameInvalid) => Some("PROFILE_NAME_INVALID"),
             Self::Config(config::Error::Duplicate) => Some("CONFIG_SOURCE_CONFLICT"),
             Self::Config(config::Error::Schema) => Some("PROFILE_SCHEMA_INVALID"),
-            Self::Config(config::Error::AuthorizationDir) => Some("AUTHORIZATION_RECORD_INVALID"),
             Self::Config(config::Error::Path) => Some("PROFILE_CONFIG_INVALID"),
             Self::Config(config::Error::Home)
             | Self::Config(config::Error::Read)
@@ -793,16 +792,14 @@ fn authorization_profile_blockers(
     let name = explicit
         .map(str::to_owned)
         .or_else(|| selected.name.clone());
-    if (restated || explicit.is_none())
-        && let Some(name) = name
-    {
+    if let Some(name) = name.as_deref().filter(|_| restated || explicit.is_none()) {
         let (report, _) = pipeline(
             config,
             policy,
             project,
             "authorization",
             selection,
-            Some(&name),
+            Some(name),
             &Overrides::default(),
         );
         add_blocker(
@@ -813,6 +810,14 @@ fn authorization_profile_blockers(
                 "PROFILE_NOT_AUTHORIZED"
             },
         );
+    } else if explicit.is_none() {
+        // No Profile was resolved, but a structurally invalid record set is
+        // still a global authorization failure and must be folded into the
+        // closed gate vocabulary.
+        let context = authorization::Context::load(&config.authorizations, project);
+        if context.snapshot.has_structural_failure() {
+            add_blocker(&mut blockers, "PROFILE_NOT_AUTHORIZED");
+        }
     }
     blockers
 }

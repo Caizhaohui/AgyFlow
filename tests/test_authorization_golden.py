@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import tomllib
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -118,8 +119,66 @@ def parse_timestamp(value: object) -> int | None:
 def reason_ok(value: object) -> bool:
     if not isinstance(value, str) or not (1 <= len(value) <= 500):
         return False
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+    if any(
+        unicodedata.category(ch) == "Cc" or ch in ("\u2028", "\u2029")
+        for ch in value
+    ):
         return False
+    if "-----BEGIN" in value:
+        return False
+    compact = "".join(ch for ch in value if not ch.isspace()).lower()
+    for assignment in (
+        "password=",
+        "passwd=",
+        "pwd=",
+        "token=",
+        "secret=",
+        "api_key=",
+        "apikey=",
+        "api-key=",
+        "access_key=",
+        "accesskey=",
+        "private_key=",
+        "privatekey=",
+        "credential=",
+        "credentials=",
+        "authorization:",
+    ):
+        if assignment in compact:
+            return False
+    delimiters = set(" \t\r\n,;()[]{}<>\"'=:/\\?&#|!@$%^*+~`")
+    token = []
+    tokens = []
+    for ch in value:
+        if ch.isspace() or ch in delimiters:
+            if token:
+                tokens.append("".join(token).lower())
+                token = []
+        else:
+            token.append(ch)
+    if token:
+        tokens.append("".join(token).lower())
+    for item in tokens:
+        if item.startswith(
+            (
+                "sk-",
+                "sk_",
+                "ghp_",
+                "gho_",
+                "ghu_",
+                "ghs_",
+                "ghr_",
+                "aiza",
+                "ya29.",
+                "xoxb-",
+                "xoxp-",
+                "xoxa-",
+                "xoxr-",
+                "akia",
+                "bearer",
+            )
+        ):
+            return False
     return True
 
 
@@ -463,6 +522,39 @@ class AuthorizationGoldenTests(unittest.TestCase):
             ],
             "ROUTE_UNAUTHORIZED",
         )
+        gv1 = ROOT / "gv1-authorize-r3r4"
+        case = json.loads((gv1 / "case.json").read_text())
+        digests = []
+        for name, raw in (
+            ("records_initial", initial),
+            ("records_changed", changed),
+        ):
+            records, revocations, structural, set_ok = load_records(directory / name)
+            authorization, contributor, _codes = evaluate(
+                case, records, revocations, structural, set_ok
+            )
+            self.assertEqual(authorization, "AUTHORIZED")
+            self.assertIsNotNone(contributor)
+            self.assertEqual(
+                contributor["sha256"], hashlib.sha256(raw).hexdigest()
+            )
+            digests.append(contributor["sha256"])
+        self.assertNotEqual(digests[0], digests[1])
+
+    def test_reason_rejects_credentials_and_unicode_line_separators(self) -> None:
+        self.assertTrue(reason_ok("golden fixture authorization"))
+        self.assertTrue(reason_ok("本项目需使用已授权的 GLM 主路由"))
+        for bad in [
+            "line\nbreak",
+            "line\u2028break",
+            "line\u2029break",
+            "sk-live-secret",
+            "password = secret",
+            "api_key=abc123",
+            "Bearer token",
+            "-----BEGIN PRIVATE KEY-----",
+        ]:
+            self.assertFalse(reason_ok(bad), bad)
 
 
 if __name__ == "__main__":

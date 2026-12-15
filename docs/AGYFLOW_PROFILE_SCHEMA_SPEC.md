@@ -82,7 +82,7 @@ dir = "/absolute/path/to/authorizations"
 | schema 1 出现 `[profiles]` 或 `[authorizations]`；顶层、`[profiles]`、`[authorizations]` 或 `[cli]` 出现未知键/段 | `PROFILE_UNKNOWN_FIELD` |
 | TOML 重复键；`profiles.allowed` 重复项 | `CONFIG_SOURCE_CONFLICT` |
 | 相对 `profiles.dir`、未知 `project_selection` 值、类型错误、路径/指纹格式非法 | `PROFILE_SCHEMA_INVALID` |
-| 相对 `authorizations.dir` 或原始路径字节含 `.`/`..` 分量（在打开该目录前拒绝，不视为无记录） | `AUTHORIZATION_RECORD_INVALID` |
+| 相对 `authorizations.dir` 或原始路径字节含 `.`/`..` 分量（在打开该目录前拒绝，不视为无记录） | `AUTHORIZATION_RECORD_INVALID`（作为 `config validate`/`show`/`explain` 的 `violations[]` 记录集诊断；`gate`/`start`/`resume` 折叠为 `PROFILE_NOT_AUTHORIZED`，不成为顶层配置错误） |
 | `ALLOWLIST` 但 `allowed` 为空；`require_project_fingerprint = false` | `PROFILE_CONFIG_INVALID` |
 | `profiles.default` 或 `profiles.allowed` 名称不合法 | `PROFILE_NAME_INVALID` |
 | 配置路径含符号链接/中间分量被链接、非常规文件、不可读或超限等路径读取失败 | `PROFILE_CONFIG_INVALID`（全局根 `$XDG_CONFIG_HOME` 自身可以是符号链接，按其 canonicalize 结果作为受信根） |
@@ -618,7 +618,7 @@ AgyFlow 门禁阻断码（`gate.blockers[]`）：
 - Profile `version = 1` 为本规格。新增可选字段需要 `version` 升版；删除或收紧语义同样升版。
 - 未知 `version` → `PROFILE_SCHEMA_INVALID`，不得按最新版猜测解析。
 - 全局配置 `schema = 1` 永远按当前行为解析；`schema = 2` 才启用 `[profiles]` 与 `[authorizations]`。
-- 当前二进制解析全局配置时先按 schema 选择已知键集：`schema` 不是 1/2 的整数返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`（退出码 2）；未知段/键返回 `PROFILE_UNKNOWN_FIELD`；重复 TOML 键与重复 `allowed` 返回 `CONFIG_SOURCE_CONFLICT`；类型/相对路径/缺 `schema`/非 UTF-8 等结构或文档错误返回 `PROFILE_SCHEMA_INVALID`（只有路径/符号链接/不可读/超限映射 `PROFILE_CONFIG_INVALID`）；`[authorizations] dir` 相对路径或原始字节含 `.`/`..` 返回 `AUTHORIZATION_RECORD_INVALID`（在打开授权目录前拒绝）。这些分支均有 `tests/cli.rs::global_schema_two_is_structured_and_fail_closed` 与路径用例覆盖。
+- 当前二进制解析全局配置时先按 schema 选择已知键集：`schema` 不是 1/2 的整数返回 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`（退出码 2）；未知段/键返回 `PROFILE_UNKNOWN_FIELD`；重复 TOML 键与重复 `allowed` 返回 `CONFIG_SOURCE_CONFLICT`；类型/相对路径/缺 `schema`/非 UTF-8 等结构或文档错误返回 `PROFILE_SCHEMA_INVALID`（只有路径/符号链接/不可读/超限映射 `PROFILE_CONFIG_INVALID`）；`[authorizations] dir` 相对路径或原始字节含 `.`/`..` 在授权记录加载阶段返回 `AUTHORIZATION_RECORD_INVALID` 记录集诊断（在打开授权目录前拒绝；`gate` 折叠为 `PROFILE_NOT_AUTHORIZED`，不视为顶层配置错误）。这些分支均有 `tests/cli.rs::global_schema_two_is_structured_and_fail_closed` 与路径用例覆盖。
 - 没有 `config.toml` 文件时使用内置默认设置（schema 1 等价）；已存在的文件省略 `schema` 不是默认 schema 1，而是 `PROFILE_SCHEMA_INVALID`。
 - 旧二进制（`5984036`）读取 `schema = 2` 时不认识 `[profiles]`/`[authorizations]`，以退出码 2 返回通用 JSON 错误 `{"error":"global configuration has an invalid schema or path","state":"FAIL"}`（无 `error_code`），fail closed、不忽略新段继续；这是回滚兼容边界。
 - 回滚需要同时降级二进制与配置文件；只降级二进制的旧二进制会拒绝 `schema = 2`（fail closed）。操作步骤见 `docs/INSTALLATION_AND_ROLLBACK.md`。

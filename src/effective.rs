@@ -384,7 +384,8 @@ pub(crate) fn resolve_with_context(
             .iter()
             .filter_map(|slot| roles.get(*slot))
             .any(|developer| developer.agent == reviewer.agent);
-        if shares_agent {
+        let pinned_agent = reviewer.agent == constraints.reviewer_agent();
+        if !pinned_agent || shares_agent {
             violations.push(violation(
                 "REVIEWER_NOT_INDEPENDENT",
                 "roles.R8_INDEPENDENT_REVIEWER.agent".to_string(),
@@ -398,6 +399,21 @@ pub(crate) fn resolve_with_context(
             "ESCALATION_FORBIDDEN",
             "roles.R7_SCIENTIFIC_ANALYST.fallbacks".to_string(),
         ));
+    }
+    // Final fallback uniqueness: an override (or any future resolver input)
+    // must not let the effective primary duplicate one of its own fallbacks.
+    for (slot, role) in &roles {
+        let mut seen = BTreeSet::new();
+        let duplicate = role
+            .fallbacks
+            .iter()
+            .any(|fallback| fallback.model == role.model || !seen.insert(fallback.model.as_str()));
+        if duplicate {
+            violations.push(violation(
+                "FALLBACK_DUPLICATE",
+                format!("roles.{slot}.fallbacks"),
+            ));
+        }
     }
     // M8 execution-parameter ceilings on the final effective roles.
     let [
@@ -1122,6 +1138,15 @@ models:
     enabled: true
     fallback_eligible: false
     authorization_scope: [R3_PRIMARY_DEVELOPER]
+  agy_reviewer_alt:
+    cli: agy
+    provider: antigravity
+    model_id: gemini-4-reviewer-alt
+    default_effort: high
+    supported_efforts: [low, medium, high]
+    enabled: true
+    fallback_eligible: false
+    authorization_scope: [R8_INDEPENDENT_REVIEWER]
 excluded_providers:
   - provider: "cursor/*"
 "#;
@@ -1861,7 +1886,15 @@ effort = "high"
         project: &crate::project::Project,
         records: &std::path::Path,
     ) -> EffectiveConfig {
-        let parsed = profile(doc);
+        resolve_parsed_recorded(&profile(doc), registry, project, records)
+    }
+
+    fn resolve_parsed_recorded(
+        parsed: &Profile,
+        registry: &Registry,
+        project: &crate::project::Project,
+        records: &std::path::Path,
+    ) -> EffectiveConfig {
         let constraints = constraints();
         let policy = validated_policy(&"a".repeat(64));
         let snapshot = RecordSnapshot::load(
@@ -1878,7 +1911,7 @@ effort = "high"
             now: crate::authorization::parse_timestamp(GOLDEN_NOW).expect("now"),
         };
         resolve_with_context(
-            &parsed,
+            parsed,
             registry,
             &constraints,
             validate(&policy),
@@ -2035,6 +2068,66 @@ effort = "high"
         assert_eq!(result.authorization, "NOT_AUTHORIZED");
         assert!(codes(&result).contains(&"REVIEWER_NOT_INDEPENDENT"));
         fs::remove_file(records.join("codex-dev.toml")).expect("remove");
+
+        // M3 pinned reviewer primary: a Registry-scoped agy reviewer is not
+        // made independent by a matching record.
+        let reviewer = PROFILE
+            .replace(
+                "[roles.R8_INDEPENDENT_REVIEWER]\nagent = \"codex\"\nprovider = \"chatgpt-plus\"\nmodel = \"codex_gpt_6_2_sol\"\neffort = \"high\"\nrequired_capabilities = [\"model_call\", \"read_only\", \"effort_control\"]",
+                "[roles.R8_INDEPENDENT_REVIEWER]\nagent = \"agy\"\nprovider = \"antigravity\"\nmodel = \"agy_reviewer_alt\"\neffort = \"high\"",
+            );
+        assert_ne!(reviewer, PROFILE);
+        let reviewer_fp = profile::fingerprint(&profile(&reviewer));
+        write_test_record(
+            &records,
+            "reviewer.toml",
+            "auth-m3-reviewer-agy",
+            &reviewer_fp,
+            &project.id,
+            None,
+            &["R8_INDEPENDENT_REVIEWER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let result = resolve_recorded(&reviewer, &registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"REVIEWER_NOT_INDEPENDENT"));
+        fs::remove_file(records.join("reviewer.toml")).expect("remove");
+
+        // Final fallback uniqueness on a diagnostic override: the parser
+        // rejects this shape before overrides, so the resolver must also
+        // enforce it on the final effective binding.
+        let mut duplicate_primary = profile(PROFILE);
+        let binding = duplicate_primary
+            .roles
+            .get_mut("R3_PRIMARY_DEVELOPER")
+            .expect("R3 binding");
+        binding.model = "opencode_gemini_4_hydrogen".to_owned();
+        binding.provider = "google".to_owned();
+        let duplicate_fp = profile::fingerprint(&duplicate_primary);
+        let duplicate_registry = registry::parse(&REGISTRY.replace(
+            "authorization_scope: [R3_QUOTA_FALLBACK, R4_QUOTA_FALLBACK]",
+            "authorization_scope: [R3_PRIMARY_DEVELOPER, R3_QUOTA_FALLBACK, R4_QUOTA_FALLBACK]",
+        ))
+        .expect("duplicate-scope registry");
+        write_test_record(
+            &records,
+            "duplicate.toml",
+            "auth-m4-duplicate",
+            &duplicate_fp,
+            &project.id,
+            None,
+            &["R3_PRIMARY_DEVELOPER", "R4_SECONDARY_DEVELOPER"],
+            GOLDEN_NOT_BEFORE,
+            GOLDEN_EXPIRES,
+            "",
+        );
+        let result =
+            resolve_parsed_recorded(&duplicate_primary, &duplicate_registry, &project, &records);
+        assert_eq!(result.authorization, "NOT_AUTHORIZED");
+        assert!(codes(&result).contains(&"FALLBACK_DUPLICATE"));
+        fs::remove_file(records.join("duplicate.toml")).expect("remove");
 
         // M2/M4/M5/M6 on the recorded dev profile.
         let dev = dev_profile();
@@ -2443,7 +2536,8 @@ effort = "high"
         }
 
         // GV6's Runtime v2 part is explicitly BLOCKED; the AgyFlow-side
-        // TOCTOU fixture proves the recorded digest changes with bytes.
+        // TOCTOU fixture proves the envelope digest binds the same snapshot
+        // bytes and changes when those bytes change.
         let gv6 = root.join("gv6-toctou-runtime-v2");
         let initial = fs::read(gv6.join("records_initial/record.toml")).expect("initial");
         let changed = fs::read(gv6.join("records_changed/record.toml")).expect("changed");
@@ -2460,6 +2554,57 @@ effort = "high"
             blocked["runtime_v2"]["baseline_overlap_or_duplicate_added"]["reason"],
             "ROUTE_UNAUTHORIZED"
         );
+        let gv1_dir = root.join("gv1-authorize-r3r4");
+        let gv1_case: serde_json::Value =
+            serde_json::from_slice(&fs::read(gv1_dir.join("case.json")).expect("gv1 case"))
+                .expect("gv1 case json");
+        let gv1_profile = fs::read_to_string(gv1_dir.join("profile.toml")).expect("gv1 profile");
+        let parsed = profile(&gv1_profile);
+        let project = crate::project::Project {
+            id: gv1_case["project_id"].as_str().expect("project").to_owned(),
+            worktree_id: gv1_case["worktree_id"]
+                .as_str()
+                .expect("worktree")
+                .to_owned(),
+            root: PathBuf::from("/tmp/agyflow-golden-worktree"),
+            git_common_dir: None,
+            revision: None,
+        };
+        let policy = validated_policy(gv1_case["policy_fingerprint"].as_str().expect("policy"));
+        let now = crate::authorization::parse_timestamp(gv1_case["now"].as_str().expect("now"))
+            .expect("now");
+        let mut digests = Vec::new();
+        for (dir, raw) in [("records_initial", &initial), ("records_changed", &changed)] {
+            let snapshot = RecordSnapshot::load(
+                &crate::config::AuthorizationSettings {
+                    dir: gv6.join(dir),
+                    xdg: None,
+                },
+                &project,
+            );
+            let context = Context {
+                snapshot,
+                project_id: project.id.clone(),
+                worktree_id: project.worktree_id.clone(),
+                now,
+            };
+            let resolved = resolve_with_context(
+                &parsed,
+                &registry,
+                &constraints,
+                validate(&policy),
+                EffectiveOrigin::File,
+                &BTreeSet::new(),
+                &BTreeMap::new(),
+                Some(&context),
+            )
+            .expect("resolve gv6");
+            assert_eq!(resolved.authorization, "AUTHORIZED");
+            let record = resolved.authorization_record.expect("gv6 envelope");
+            assert_eq!(record.sha256, hex(&Sha256::digest(raw)));
+            digests.push(record.sha256);
+        }
+        assert_ne!(digests[0], digests[1]);
     }
     #[test]
     fn overlapping_active_records_fail_even_for_identity_profiles() {

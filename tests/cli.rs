@@ -638,21 +638,24 @@ fn registry_effort_policy_version_and_independence_are_required()
     assert_eq!(value["validation"], "FAIL");
 
     fs::write(&registry, &source)?;
-    fs::write(
-        &registry,
-        format!(
-            "{source}  unauthorized_extra:\n    cli: agy\n    model_id: fixture/extra\n    default_effort: high\n    supported_efforts: [high]\n    enabled: true\n    fallback_eligible: false\n"
-        ),
-    )?;
-    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    let unscoped_extra = source.replace(
+        "excluded_providers:",
+        "  unauthorized_extra:\n    cli: agy\n    model_id: fixture/extra\n    default_effort: high\n    supported_efforts: [high]\n    enabled: true\n    fallback_eligible: false\nexcluded_providers:",
+    );
+    assert_ne!(unscoped_extra, source);
+    fs::write(&registry, &unscoped_extra)?;
+    let (output, value) = f.policy()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(value["registry"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
 
     fs::write(&registry, &source)?;
-    fs::write(
-        &registry,
-        format!(
-            "{source}  unauthorized_deepseek:\n    cli: opencode\n    model_id: deepseek/deepseek-unauthorized\n    default_effort: none\n    supported_efforts: []\n    enabled: true\n    fallback_eligible: true\n"
-        ),
-    )?;
+    let unauthorized_deepseek = source.replace(
+        "excluded_providers:",
+        "  unauthorized_deepseek:\n    cli: opencode\n    model_id: deepseek/deepseek-unauthorized\n    default_effort: none\n    supported_efforts: []\n    enabled: true\n    fallback_eligible: true\nexcluded_providers:",
+    );
+    assert_ne!(unauthorized_deepseek, source);
+    fs::write(&registry, &unauthorized_deepseek)?;
     assert_eq!(f.policy()?.0.status.code(), Some(2));
 
     fs::write(&registry, &source)?;
@@ -3647,13 +3650,57 @@ fn authorization_directory_configuration_and_path_rules_are_fail_closed()
     let value: Value = serde_json::from_slice(&output.stdout)?;
     assert_eq!(value["error_code"], "PROFILE_UNKNOWN_FIELD");
 
-    // Relative and dot-component directories reject before any I/O.
+    // Relative and dot-component directories reject before any I/O on that
+    // path, as a record-set diagnostic (not a top-level config failure), and
+    // gate folds the denial into the closed blocker vocabulary.
     for raw in ["relative/authorizations", "/tmp/./auth", "/tmp/../auth"] {
-        f.global(&format!("schema = 2\n[authorizations]\ndir = \"{raw}\"\n"))?;
+        f.global(&format!(
+            "schema = 2\n[profiles]\ndefault = \"standard\"\n[authorizations]\ndir = \"{raw}\"\n"
+        ))?;
         let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
         assert_eq!(output.status.code(), Some(2), "{raw}");
         let value: Value = serde_json::from_slice(&output.stdout)?;
-        assert_eq!(value["error_code"], "AUTHORIZATION_RECORD_INVALID", "{raw}");
+        assert!(
+            value["violations"].as_array().is_some_and(|violations| {
+                violations
+                    .iter()
+                    .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+            }),
+            "{raw}"
+        );
+        assert_eq!(value["authorization"], "NOT_AUTHORIZED", "{raw}");
+        let gate = f.run(&["gate", "--json"])?;
+        assert_eq!(gate.status.code(), Some(2), "{raw}");
+        let gate_value: Value = serde_json::from_slice(&gate.stdout)?;
+        assert_eq!(gate_value["decision"], "DENY", "{raw}");
+        assert!(
+            gate_value["blockers"].as_array().is_some_and(|blockers| {
+                blockers
+                    .iter()
+                    .any(|blocker| blocker == "PROFILE_NOT_AUTHORIZED")
+                    && blockers.iter().all(|blocker| {
+                        !blocker
+                            .as_str()
+                            .is_some_and(|code| code.starts_with("AUTHORIZATION_RECORD_"))
+                    })
+            }),
+            "{raw}"
+        );
+        // Even without a selected Profile, a structurally invalid record set
+        // is a global authorization failure folded into the closed blocker.
+        f.global(&format!("schema = 2\n[authorizations]\ndir = \"{raw}\"\n"))?;
+        let gate = f.run(&["gate", "--json"])?;
+        assert_eq!(gate.status.code(), Some(2), "{raw}");
+        let gate_value: Value = serde_json::from_slice(&gate.stdout)?;
+        assert_eq!(gate_value["decision"], "DENY", "{raw}");
+        assert!(
+            gate_value["blockers"].as_array().is_some_and(|blockers| {
+                blockers
+                    .iter()
+                    .any(|blocker| blocker == "PROFILE_NOT_AUTHORIZED")
+            }),
+            "{raw}"
+        );
     }
 
     // Custom directory is read; a bad record fails closed globally, even for

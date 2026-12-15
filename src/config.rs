@@ -30,8 +30,6 @@ pub enum Error {
     Duplicate,
     #[error("global configuration has an invalid schema, value or path")]
     Schema,
-    #[error("authorization directory must be an absolute path without '.' or '..' components")]
-    AuthorizationDir,
     #[error("policy directory override must be an absolute, canonical directory")]
     PolicyDir,
 }
@@ -134,7 +132,21 @@ impl Config {
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .unwrap_or_else(|| home.join(".config"));
-        let (global, global_source) = read_global(&xdg)?;
+        Self::load_in(home, xdg, policy_override)
+    }
+
+    fn load_in(home: PathBuf, xdg: PathBuf, policy_override: Option<&Path>) -> Result<Self, Error> {
+        // Canonicalise the XDG root exactly once per command. The resulting
+        // target is pinned for both global-config reading and the default
+        // Profiles/authorization directories, so a symlink repoint cannot mix
+        // documents from one target with records from another.
+        let pinned_xdg = match fs::canonicalize(&xdg) {
+            Ok(root) => Some(root),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => return Err(Error::Path),
+        };
+        let xdg_root = pinned_xdg.as_deref().unwrap_or(&xdg);
+        let (global, global_source) = read_global(&xdg, pinned_xdg.as_deref())?;
         let Global {
             schema,
             policy_dir,
@@ -167,12 +179,13 @@ impl Config {
         // already rejected unknown sections, so the presence check is only
         // defence in depth.
         let (profiles, authorizations) = match schema {
-            1 if profiles.is_none() && authorizations.is_none() => {
-                (default_profiles(&xdg), default_authorizations(&xdg))
-            }
+            1 if profiles.is_none() && authorizations.is_none() => (
+                default_profiles(&xdg, xdg_root),
+                default_authorizations(&xdg, xdg_root),
+            ),
             2 => (
-                profiles_settings(profiles, &xdg)?,
-                authorization_settings(authorizations, &xdg)?,
+                profiles_settings(profiles, &xdg, xdg_root)?,
+                authorization_settings(authorizations, &xdg, xdg_root),
             ),
             _ => return Err(Error::SchemaUnsupported),
         };
@@ -206,10 +219,10 @@ impl Config {
     }
 }
 
-fn default_profiles(xdg: &Path) -> ProfileSettings {
+fn default_profiles(xdg: &Path, xdg_root: &Path) -> ProfileSettings {
     ProfileSettings {
         dir: xdg.join("agyflow/profiles"),
-        xdg: Some(xdg.to_path_buf()),
+        xdg: Some(xdg_root.to_path_buf()),
         default: None,
         project_selection: ProjectSelection::Deny,
         allowed: Vec::new(),
@@ -217,41 +230,33 @@ fn default_profiles(xdg: &Path) -> ProfileSettings {
     }
 }
 
-fn default_authorizations(xdg: &Path) -> AuthorizationSettings {
+fn default_authorizations(xdg: &Path, xdg_root: &Path) -> AuthorizationSettings {
     AuthorizationSettings {
         dir: xdg.join("agyflow/authorizations"),
-        xdg: Some(xdg.to_path_buf()),
+        xdg: Some(xdg_root.to_path_buf()),
     }
 }
 
-/// Custom authorization directories are absolute and reject raw-byte `.`/`..`
-/// components before any filesystem I/O on that path (Schema §2.2 / §6.1).
+/// `[authorizations] dir` is kept as declared here; the authorization loader
+/// rejects relative paths and raw `.`/`..` components before touching that
+/// path, reporting a record-set `AUTHORIZATION_RECORD_INVALID` diagnostic that
+/// `gate` folds into `PROFILE_NOT_AUTHORIZED`.
 fn authorization_settings(
     authorizations: Option<Authorizations>,
     xdg: &Path,
-) -> Result<AuthorizationSettings, Error> {
+    xdg_root: &Path,
+) -> AuthorizationSettings {
     let Some(Authorizations { dir: Some(dir) }) = authorizations else {
-        return Ok(default_authorizations(xdg));
+        return default_authorizations(xdg, xdg_root);
     };
-    if !dir.is_absolute() || !authorization_dir_raw_ok(&dir) {
-        return Err(Error::AuthorizationDir);
-    }
-    Ok(AuthorizationSettings { dir, xdg: None })
+    AuthorizationSettings { dir, xdg: None }
 }
 
-fn authorization_dir_raw_ok(dir: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let raw = dir.as_os_str().as_bytes();
-    if raw.first() != Some(&b'/') {
-        return false;
-    }
-    raw.split(|byte| *byte == b'/')
-        .skip(1)
-        .filter(|segment| !segment.is_empty())
-        .all(|segment| segment != b"." && segment != b"..")
-}
-
-fn profiles_settings(profiles: Option<Profiles>, xdg: &Path) -> Result<ProfileSettings, Error> {
+fn profiles_settings(
+    profiles: Option<Profiles>,
+    xdg: &Path,
+    xdg_root: &Path,
+) -> Result<ProfileSettings, Error> {
     let Profiles {
         dir,
         default,
@@ -262,7 +267,7 @@ fn profiles_settings(profiles: Option<Profiles>, xdg: &Path) -> Result<ProfileSe
     let (dir, xdg_root) = match dir {
         Some(dir) if dir.is_absolute() => (dir, None),
         Some(_) => return Err(Error::Schema),
-        None => (xdg.join("agyflow/profiles"), Some(xdg.to_path_buf())),
+        None => (xdg.join("agyflow/profiles"), Some(xdg_root.to_path_buf())),
     };
     let default = match default {
         Some(name) if crate::profile::name_pattern_ok(&name) => Some(name),
@@ -384,7 +389,7 @@ fn parse_global(data: &str) -> Result<Global, Error> {
         .map_err(|_| Error::Schema)
 }
 
-fn read_global(xdg: &Path) -> Result<(Global, GlobalSource), Error> {
+fn read_global(xdg: &Path, canonical: Option<&Path>) -> Result<(Global, GlobalSource), Error> {
     use rustix::fs::{Mode, OFlags, open, openat};
     use rustix::io::Errno;
 
@@ -397,14 +402,10 @@ fn read_global(xdg: &Path) -> Result<(Global, GlobalSource), Error> {
         .union(OFlags::NONBLOCK)
         .union(OFlags::CLOEXEC);
 
-    let canonical = match fs::canonicalize(xdg) {
-        Ok(root) => root,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(default_global());
-        }
-        Err(_) => return Err(Error::Path),
+    let Some(canonical) = canonical else {
+        return Ok(default_global());
     };
-    let root = open(&canonical, DIR_FLAGS, Mode::empty()).map_err(|_| Error::Path)?;
+    let root = open(canonical, DIR_FLAGS, Mode::empty()).map_err(|_| Error::Path)?;
     for component in ["agyflow", "agy-collab"] {
         let dir = match openat(&root, component, DIR_FLAGS, Mode::empty()) {
             Ok(dir) => dir,
@@ -477,4 +478,64 @@ pub fn read_file(file: fs::File) -> io::Result<String> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn default_xdg_root_is_pinned_once_per_command() -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home)?;
+        let first = temp.path().join("cfg-a");
+        let second = temp.path().join("cfg-b");
+        fs::create_dir_all(first.join("agyflow/profiles"))?;
+        fs::create_dir_all(first.join("agyflow/authorizations"))?;
+        fs::write(first.join("agyflow/config.toml"), "schema = 2\n")?;
+        fs::create_dir_all(second.join("agyflow/authorizations"))?;
+        fs::write(
+            second.join("agyflow/authorizations/bad.toml"),
+            "schema = \"wrong\"\n",
+        )?;
+        let alias = temp.path().join("current");
+        symlink(&first, &alias)?;
+
+        let config = Config::load_in(home, alias.clone(), None)?;
+        let pinned = fs::canonicalize(&first)?;
+        assert_eq!(config.authorizations.xdg.as_deref(), Some(pinned.as_path()));
+        assert_eq!(config.profiles.xdg.as_deref(), Some(pinned.as_path()));
+
+        // Repoint the alias after load; the command must still read the pinned
+        // canonical root (empty record set), never the new target's bad file.
+        fs::remove_file(&alias)?;
+        symlink(&second, &alias)?;
+        let project_root = temp.path().join("project");
+        fs::create_dir_all(&project_root)?;
+        let project_root = fs::canonicalize(&project_root)?;
+        let project = crate::project::Project {
+            id: "a".repeat(64),
+            worktree_id: crate::project::Project::derive_worktree_id(&project_root),
+            root: project_root,
+            git_common_dir: None,
+            revision: None,
+        };
+        let context = crate::authorization::Context::load(&config.authorizations, &project);
+        let evaluation = context.snapshot.evaluate(
+            "p",
+            "q",
+            "r",
+            &project.id,
+            &project.worktree_id,
+            0,
+            &BTreeSet::new(),
+        );
+        assert!(evaluation.violations.is_empty());
+        assert!(evaluation.record_gate_ok);
+        Ok(())
+    }
 }
