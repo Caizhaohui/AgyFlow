@@ -17,11 +17,11 @@ RUNTIME_INTEGRATION_BLOCKED
 | 4A-3.1 | Profile 文档解析、规范化指纹、`config validate` 结构阶段 | CLOSED（2 轮复审） | `608ec6b` | `3551919` |
 | 4A-3.2 | resolver：合并、provenance、E1–E5、§7.2 谓词 | CLOSED（5 轮复审，0 P2） | `b8b0387` | `3552725` |
 | 4A-3.3 | 命令层：`validate`/`show`/`explain`、四个 `list` | CLOSED（3 轮复审，0 P1/P2） | `5984036` + docs `c9c832a` | `3553349` |
-| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **REMEDIATION_IN_PROGRESS**（首轮复审 `AMEND_REQUIRED`，修复已快速验证，待完整 Slurm + 独立重审） | `2e2fe6e` + 未提交修复 | `3558170`（旧） / `3558469`、`3558470`（快速） |
+| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **REMEDIATION_VERIFIED / RE_REVIEW_PENDING**（首轮复审 `AMEND_REQUIRED`，修复已完整 Slurm 验证，待独立重审） | `ca965bf`（代码 `e7fb1f4`） | `3558527`（旧 `3558170`） |
 | 4A-4 | 授权记录格式、绑定矩阵、实施计划 | **DESIGNED / PENDING_APPROVAL** | 文档 | — |
 | 4B | Runtime 消费（契约 v2、dispatch 复核） | BLOCKED | — | — |
 
-4A-3.4 旧证据：`2e2fe6e`/`3558170` 为 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python，binary `17eaaea7…30eb`，manifest `b72dd233…15dd`。独立 Codex CLI 首轮复审（A1）判 `AMEND_REQUIRED`（0 P1、4 P2、3 P3）；修复轮当前快速 Slurm 为 91 项单元 + 46 项 CLI + 3 项 exit-code（job `3558469` check、`3558470` test），完整验证与独立重审待执行。
+4A-3.4 旧证据：`2e2fe6e`/`3558170` 为 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python，binary `17eaaea7…30eb`，manifest `b72dd233…15dd`。独立 Codex CLI 首轮复审（A1）判 `AMEND_REQUIRED`（0 P1、4 P2、3 P3）；修复轮完整 Slurm 为 `ca965bf`/`3558527`：91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python，binary `7e0e572b…64a5`，manifest `f392a763…e5dd`；快速迭代为 `3558469`/`3558470`，格式失败中间作业 `3558512` 如实保留；独立重审待执行。
 
 ## 2. 4A-3.4 交付内容
 

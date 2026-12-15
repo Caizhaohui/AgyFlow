@@ -89,6 +89,7 @@
 | qfree / vnode1 | 3558170 | `2e2fe6e`，Slurm COMPLETED / 0:0；89 单元 + 42 CLI + 3 exit-code、34 项 Python 全部 PASS；binary `17eaaea7…30eb`，manifest `b72dd233…15dd` |
 | qfree / vnode1 | 3558469 | 未提交工作树（`2e2fe6e` + A1 修复轮），`cargo check --all-targets --locked` PASS |
 | qfree / vnode1 | 3558470 | 未提交工作树（`2e2fe6e` + A1 修复轮），`cargo test --locked --all-targets` PASS：91 单元 + 46 CLI + 3 exit-code |
+| qfree / vnode2 | 3558527 | `ca965bf940b3169f60c76fbcafc71dcf786f7fea`，Slurm COMPLETED / 0:0；格式、Clippy、91 单元 + 46 CLI + 3 exit-code、34 项 Python、release、隔离 smoke、artifact manifest 全部 PASS；binary `7e0e572b…64a5`，manifest `f392a763…e5dd` |
 
 作业 `3551742` 验证 4A-3 增量 3.1（Profile 文档解析与规范化指纹）：`src/profile.rs` 严格 TOML 文档解析、关闭字段集、64 KiB 上限、`$XDG_CONFIG_HOME/agyflow/profiles` 的逐分量 `NOFOLLOW` 读取、违规路径脱敏、Schema §7.1 规范化 JSON 与 `agyflow/profile/v1` 域分离指纹。`agyflow config validate --profile <name>` 仅报告结构阶段（`stage = "STRUCTURE"`、`authorization = "NOT_AUTHORIZED"`、`binding = "NOT_BOUND"`、`pending = RESOLVE/AUTHORIZE/BIND`），有效来源返回 0；未知、缺失、穿越、符号链接、超限与编码来源均失败关闭（退出码 2）。单元测试由 41 增至 54，CLI 由 18 增至 21。发布二进制 SHA-256 为 `0209b8f23c3fdc3b1598ca4e23502d1094138d37a0cbbfaee24c9eceaf444d44`，`MANIFEST.json` SHA-256 为 `c656e9302124d7548730de55a693f0974e2c278268069e127c68995099aa1dcd`，日志为 `target/slurm-3551742.log`。三个失败作业（Clippy 3 处、TOML 值/文档解析混淆、缺失 Profile 被误报为路径缺陷）如实保留；`3551717`、`3551722` 与 `3551732` 均未产生可用产物，退出码均为 `101:0`。
 
@@ -120,7 +121,9 @@
 
 作业 `3558170` 验证 `2e2fe6e`：`doctor --profile` 在 Profile 未能解析时报告 `profile_binding = "UNRESOLVED"` 且不输出 `effective_fingerprint`，并把 `authorization = NOT_AUTHORIZED` 计入失败退出码；此前它无条件声称 `DIAGNOSTIC_ONLY` 并以 0 退出。示例输出与退出码语义同步到 CLI 契约 §8.8。
 
-4A-4 的授权记录规范与绑定验证矩阵在同提交周期内更新，只含设计：未创建记录文件、未修改授权入口、未新增错误码到代码。规范修订补齐 `validation` 全局门、记录集全局前置条件、单记录贡献、七码优先级与 Runtime v1/v2 兼容映射；七个 `AUTHORIZATION_RECORD_*` 诊断码仍为待批准提议。4A-3.4 首轮独立 Codex 复审（`/tmp/opencode/4a34_review_verdict.md`）为 `AMEND_REQUIRED`（4 个 P2 + 3 个 P3）；修复轮快速验证为 `3558469`（check）与 `3558470`（91 单元 / 46 CLI / 3 退出码），完整验证与独立重审待记录。
+作业 `3558527` 验证 4A-3.4 A1 修复轮 revision `ca965bf940b3169f60c76fbcafc71dcf786f7fea`（代码修复 `e7fb1f4`，格式收尾 `ca965bf`）：`checked_profile` 缓存复用避免校验后重读；全局配置 `agyflow/`/`agy-collab/`/`config.toml` 与 Profile 目录/文件改用受信 XDG 根下的 dirfd 分量 `O_NOFOLLOW` 打开；无覆盖诊断输出恢复 4A-3.3 基线 provenance 语义，覆盖归因按文件原始声明生成 `shadowed`，仅被覆盖角色写入 `CLI_OVERRIDE` 的 `binding_source`；缺失 `--dry-run` 闩锁先于项目选择/Profile I/O，文本模式 Clap 解析错误固定脱敏且 help/version 正常；全局配置补重复 TOML 键（`CONFIG_SOURCE_CONFLICT`）、未知 `[cli]` 键（`PROFILE_UNKNOWN_FIELD`）、`schema = 3`、相对 `profiles.dir` 与错误映射覆盖，并加强门禁/医生/路径回归断言。Rust 91 单元 + 46 CLI + 3 exit-code，Python 34 项；格式、Clippy、release、隔离 smoke 与 artifact manifest 全部 PASS。发布二进制 `.agyflow-verified-artifacts/agyflow-verified-b2f9b8a096df41728b2bec4392ed04a6/release/agyflow`，SHA-256 `7e0e572b27e78f0364e91a299c5ecc6174542c85b681144b25659888c06e64a5`；`MANIFEST.json` SHA-256 `f392a7630b89afb67222214e28e1df966d45dd1c70e69ccf61c28162954ae5dd`，日志 `target/slurm-3558527.log`。前一作业 `3558512` 验证 `e7fb1f4` 在 `cargo fmt --all --check` 失败（无测试/产物），修复仅格式化为 `ca965bf` 后重跑。
+
+4A-4 的授权记录规范与绑定验证矩阵在同提交周期内更新，只含设计：未创建记录文件、未修改授权入口、未新增错误码到代码。规范修订补齐 `validation` 全局门、记录集全局前置条件、单记录贡献、七码优先级与 Runtime v1/v2 兼容映射；七个 `AUTHORIZATION_RECORD_*` 诊断码仍为待批准提议。4A-3.4 首轮独立 Codex 复审（`/tmp/opencode/4a34_review_verdict.md`）为 `AMEND_REQUIRED`（4 个 P2 + 3 个 P3）；修复轮完整 Slurm 验证为 `ca965bf`/`3558527`（91 单元 / 46 CLI / 3 退出码 / 34 Python），独立重审待记录，重审通过前不得记为 `ACCEPT*`。
 
 
 表中 `COMPLETED / 0:0` 来自本地 `sacct`；独立 scheduler accounting 仍为 `UNVERIFIED`。

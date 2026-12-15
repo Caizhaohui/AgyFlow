@@ -1,6 +1,6 @@
 # Profile 选择验证报告（Batch 4A-3.4）
 
-本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED`（首轮独立复审的 3 个相关 P2/P3 已修复并通过快速 Slurm，独立复审待重跑）。
+本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。状态：`IMPLEMENTED_VERIFIED`（首轮独立复审的 3 个相关 P2/P3 已修复并通过完整 Slurm `ca965bf`/`3558527`，独立复审待重跑）。
 
 ## 1. 结论
 
@@ -198,5 +198,5 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 |---|---|
 | 代码提交 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中 4A-3.4 条目 |
 | Slurm 作业 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中 4A-3.4 条目 |
-| 测试计数 | 91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python = 174（快速 Slurm 验证；完整作业与 revision 见 [验证记录](VALIDATION_EVIDENCE.md)） |
+| 测试计数 | 91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python = 174（完整 Slurm `ca965bf`/`3558527` 通过；产物与 revision 见 [验证记录](VALIDATION_EVIDENCE.md)） |
 | 生产状态影响 | 无；所有用例在隔离 fixture（独立 HOME、XDG、策略目录、Git 工作树）中运行 |

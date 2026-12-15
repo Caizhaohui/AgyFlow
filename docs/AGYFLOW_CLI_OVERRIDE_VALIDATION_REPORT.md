@@ -1,6 +1,6 @@
 # CLI 覆盖验证报告（Batch 4A-3.4）
 
-本报告记录 [CLI 覆盖契约](AGYFLOW_CLI_OVERRIDE_CONTRACT.md) 中 CFG-CLI-01…10 的接线实现与验证证据。词表、信封键与退出码均沿用 [Profile Schema §8](AGYFLOW_PROFILE_SCHEMA_SPEC.md#8-错误码)，本增量不新增错误码。状态：`IMPLEMENTED_VERIFIED`（4A-3.4 首轮独立复审发现 4 个 P2 + 3 个 P3，修复代码已通过 Slurm 快速验证，独立复审待重跑）。
+本报告记录 [CLI 覆盖契约](AGYFLOW_CLI_OVERRIDE_CONTRACT.md) 中 CFG-CLI-01…10 的接线实现与验证证据。词表、信封键与退出码均沿用 [Profile Schema §8](AGYFLOW_PROFILE_SCHEMA_SPEC.md#8-错误码)，本增量不新增错误码。状态：`IMPLEMENTED_VERIFIED`（4A-3.4 首轮独立复审发现 4 个 P2 + 3 个 P3，修复代码已通过完整 Slurm `ca965bf`/`3558527`，独立复审待重跑）。
 
 ## 1. 结论
 
@@ -160,5 +160,5 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 |---|---|
 | 代码提交 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中本增量条目 |
 | Slurm 作业 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中本增量条目 |
-| 测试计数 | 91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python（4A-3.4 A1 修复轮快速 Slurm 通过；完整作业与 revision 见 [验证记录](VALIDATION_EVIDENCE.md)） |
+| 测试计数 | 91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python（完整 Slurm `ca965bf`/`3558527` 通过；产物与 revision 见 [验证记录](VALIDATION_EVIDENCE.md)） |
 | 生产状态影响 | 无；全部测试在隔离 fixture 中运行，未读写生产 Runtime、策略、凭据或会话 |
