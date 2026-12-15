@@ -370,3 +370,5 @@
 | 4A-4 实现第五轮（Codex CLI，`59218df`/`ed500df`/Slurm `3562134`） | `AMEND_REQUIRED`（0 P1；2 P2 + 2 P3） | P2：DeepSeek Flash 加主角色 scope 授权为主模型、URL 括号/撇号密码漏检；P3：Python/Rust 非法撤销重复 id 与 year 0000 不一致、CLI §6 退出码表仍矛盾。修复 `839f940` 已由 Slurm `3562180` 验证（107 单元 / 51 CLI / 3 exit-code / 38 Python，binary `751c4a9e…980a`，manifest `f859da29…a66f`），待第六轮独立复审 |
 
 | 4A-4 实现第六轮（Codex CLI，`839f940`/`433b4c7`/Slurm `3562180`） | `AMEND_REQUIRED`（0 P1；3 P2 + 5 P3） | P2：裸排除 provider 前缀、授权目录 NUL、`github_pat_` 凭据；P3：URL query/fragment 误判、重复 id 诊断/GV6 完整码、TOML 1.1 短十六进制转义方言、回退能力缺 FALLBACK_UNAUTHORIZED、CLI 文档措辞。修复 `f713afd` 已由 Slurm `3562255` 验证（110 单元 / 51 CLI / 3 exit-code / 39 Python，binary `9e9941fa…3903`，manifest `ea6a7d08…311b`），待第七轮独立复审 |
+
+| 4A-4 实现第七轮（Codex CLI，`f713afd`/`7554e39`/Slurm `3562255`） | `AMEND_REQUIRED`（0 P1；2 P2 + 4 P3） | P2：Unicode 标点边界隐藏凭据令牌、凭据形态记录 `id` 诊断回显；P3：TOML 1.1 多行/尾逗号 inline table 方言、Python 重复未知角色 companion、回退能力 `CAPABILITY_MISSING` 缺 `FALLBACK_UNAUTHORIZED` 且 CFG-FB-05 重复、CLI §6/§8.1 validation/authorization 与基线记录集前置条件。修复 `3dc4cc9` 已由 Slurm `3562837` 验证（114 单元 / 51 CLI / 3 exit-code / 42 Python，binary `ffb43705…1b2f`，manifest `1dcd7636…c96e`），待第八轮独立复审 |

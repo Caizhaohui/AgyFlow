@@ -272,3 +272,15 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 8. P3：CLI 契约 §6 正文/§8.1/§10 仍误述退出码、选择/枚举级失败与未选择 Profile 时 malformed 记录集折叠 `PROFILE_NOT_AUTHORIZED`；文档对齐实现并保留兼容性例外说明。
 
 修复后完整 Slurm 作业 `3562255` 验证 revision `f713afd2ad27e87859e660fc55d5b13e4db47807`：Rust 110 单元 + 51 CLI + 3 exit-code，Python 39 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-9c4471780fc84ec88ab5b11b747688bc/release/agyflow`，SHA-256 `9e9941fa0ff1931577eb4375cc1cd469f08dfc2db487550f7a8d37e20a643903`；`MANIFEST.json` SHA-256 `ea6a7d083448e35e9d771434e77f883a6c584ae7cd5cd96644d28cbae7a8311b`，日志 `target/slurm-3562255.log`。当前待第七轮独立复审。
+
+### 4A-4 实现第七轮独立复审与修复
+
+第七轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `f713afd`/`7554e39`，日志/裁决 `/tmp/opencode/4a4_impl_round7_log.txt`、`/tmp/opencode/4a4_impl_round7_verdict.md`；期间遇账号用量上限并顺序重试，另一次启动 OOM 后顺序重试成功）判 `AMEND_REQUIRED`（0 P1；2 P2 + 4 P3），确认第六轮 M6 裸排除、原始路径 NUL、`github_pat_`、URL query/fragment 边界、GV6 完整有序码、TOML 短转义夹具与 CLI 文档修复均生效：
+1. P2：凭据令牌切分只按 ASCII 标点，全角括号等 Unicode 标点包裹的 PAT 形态漏检；Rust/Python 改为仅保留 ASCII 字母数字与 `-_.` 的令牌、其余字符（含 Unicode 标点/符号）一律作边界，新增全角括号/书名号/引号负例。
+2. P2：`id` 语法允许小写 `sk-` 形态导致非法记录诊断路径回显凭据形态 `id`；Rust/Python 复用令牌前缀检测拒绝凭据形态 `id`（记录与撤销列表），非法/凭据形态诊断路径回落 `authorization_record.[REDACTED_ID]`，Schema/授权记录规范补记；新增双语言测试断言诊断不含原始 `id`。
+3. P3：Rust pinned TOML 1.1 解析器接受多行 inline table 与 inline table 尾逗号而 Python tomllib 拒绝；TOML 1.0 方言扫描器增加字符串/注释感知的 `{` 深度追踪，拒绝 inline table 内换行与 `}` 前尾逗号；新增共享夹具 `dialect_multiline_inline_revoked.toml`、`dialect_trailing_comma_revoked.toml` 由 Rust/Python 双方验证拒绝且合法单行撤销条目通过。
+4. P3：同一记录含两个未知角色时 Python 重复输出 `ROLE_UNKNOWN` 而 Rust 去重；Python companion 收集改为去重保序，新增 Rust/Python 双未知角色单诊断测试。
+5. P3：回退候选能力声明为空或未知时在 Profile 解析阶段仅输出 `CAPABILITY_MISSING` 而未附 `FALLBACK_UNAUTHORIZED`；`profile::fallbacks` 对能力下限失败追加 `FALLBACK_UNAUTHORIZED`，新增单测，路由矩阵将能力下限行改为唯一编号 `CFG-FB-10` 并补证据行（消除与既有 `CFG-FB-05`/`CFG-FB-09` 冲突）。
+6. P3：CLI 契约 §8.1 将授权失败混入行级 `validation = FAIL` 且 §6 基线授权未显式说明记录集前置条件；文档对齐为 `validation` 与 `authorization` 独立字段（合法基线 Profile 遇畸形记录集可 `validation = PASS` + `authorization = NOT_AUTHORIZED` 且列表退出 0），§6 明确基线无需贡献记录以记录集全局前置条件成立为前提。
+
+修复后完整 Slurm 作业 `3562837` 验证 revision `3dc4cc93b2f4c4b6549905d13c264e39d3beeedc`：Rust 114 单元 + 51 CLI + 3 exit-code，Python 42 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-47ba06afdaab406fba128b4ba43baf8d/release/agyflow`，SHA-256 `ffb43705784204a35a494d390dca00eb3b00b43512c6e3b07515022b77311b2f`；`MANIFEST.json` SHA-256 `1dcd763611ea8dbd645eff0bff14648faa03c8d2392dce30268d565d583bc96e`，日志 `target/slurm-3562837.log`。当前待第八轮独立复审。
