@@ -1757,7 +1757,7 @@ mod tests {
         // selection: the resolver and the production `profiles list` report
         // path must both use the checked bytes, not reopen the file.
         let changed_doc = crate::profile::tests::DOC.replace("timeout_s = 1800", "timeout_s = 999");
-        let (changed, _) = profile::parse(&changed_doc, Some("standard"))
+        let changed = profile::parse(&changed_doc, Some("standard"))
             .unwrap_or_else(|_| panic!("changed fixture must parse"));
         let changed_fingerprint = profile::fingerprint(&changed);
         assert_ne!(changed_fingerprint, expected_fingerprint);

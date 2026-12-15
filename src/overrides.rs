@@ -58,10 +58,6 @@ pub(crate) struct AppliedOverrides {
 }
 
 impl Overrides {
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     /// Parses `--role-model` and `--role-effort` values in argument order.
     /// All violations are collected, in the same order as the inputs, so a
     /// caller can report every defect at once.
