@@ -193,5 +193,5 @@ expected_profile_fingerprint = "…64 个十六进制字符…"
 |---|---|
 | 代码提交 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中 4A-3.4 条目 |
 | Slurm 作业 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中 4A-3.4 条目 |
-| 测试计数 | 88 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python |
+| 测试计数 | 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python |
 | 生产状态影响 | 无；所有用例在隔离 fixture（独立 HOME、XDG、策略目录、Git 工作树）中运行 |

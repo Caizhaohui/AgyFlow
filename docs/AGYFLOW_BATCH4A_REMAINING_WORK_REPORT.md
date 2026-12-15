@@ -21,7 +21,7 @@ RUNTIME_INTEGRATION_BLOCKED
 | 4A-4 | 授权记录格式、绑定矩阵、实施计划 | **DESIGNED / PENDING_APPROVAL** | 文档 | — |
 | 4B | Runtime 消费（契约 v2、dispatch 复核） | BLOCKED | — | — |
 
-4A-3.4 验证证据：88 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python = 167 项全部通过；已验证二进制 `b9cd0ed9…ddea2`，manifest `307f6532…be664`。
+4A-3.4 验证证据：89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python = 168 项全部通过；已验证二进制 `b9cd0ed9…ddea2`，manifest `307f6532…be664`。
 
 ## 2. 4A-3.4 交付内容
 

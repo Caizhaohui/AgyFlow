@@ -73,7 +73,7 @@ A 部分是 4A-3.4 已落地的授权前置（覆盖禁令、Profile 指纹、�
 | CFG-AUTH-B27 | 记录不放宽 Provider 排除 | key 属排除 Provider | `PROVIDER_EXCLUDED` | DESIGNED |
 | CFG-AUTH-B28 | 记录不放宽独立性 | 记录覆盖 R8 且与 R3 同 Agent | `REVIEWER_NOT_INDEPENDENT` | DESIGNED |
 | CFG-AUTH-B29 | 覆盖禁令不受记录影响 | 有记录 + `--role-model` | 仍 `OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION` | DESIGNED |
-| CFG-AUTH-B30 | 记录不改变有效配置指纹 | 同一 E，有/无记录 | `effective_fingerprint` 相同 | DESIGNED |
+| CFG-AUTH-B30 | 记录按判定影响指纹 | 同一 Profile，有/无记录 | 判定不同 → `effective_fingerprint` 不同；两个不同记录产生同一判定 → 指纹相同、`authorization_record.sha256` 不同 | DESIGNED |
 | CFG-AUTH-B31 | 记录不产生绑定 | 有效记录 + 谓词通过 | `binding = NOT_BOUND`、`gate = DENY` + `PROFILE_UNBOUND` | DESIGNED |
 | CFG-AUTH-B32 | 无生效记录时键缺失 | 无记录 | `authorization_record` 缺键，不写 `null` | DESIGNED |
 | CFG-AUTH-B33 | TOCTOU 复核 | 校验后记录字节变化 | 信封 `sha256` ≠ 文件摘要；Runtime 事务内拒绝（契约 v2） | BLOCKED |

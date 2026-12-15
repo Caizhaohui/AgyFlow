@@ -151,5 +151,5 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 |---|---|
 | 代码提交 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中本增量条目 |
 | Slurm 作业 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中本增量条目 |
-| 测试计数 | 88 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python |
+| 测试计数 | 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python |
 | 生产状态影响 | 无；全部测试在隔离 fixture 中运行，未读写生产 Runtime、策略、凭据或会话 |

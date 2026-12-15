@@ -24,6 +24,8 @@ pub enum Error {
     ConfigInvalid,
     #[error("global Profile settings contain an invalid Profile name")]
     NameInvalid,
+    #[error("global Profile settings declare the same name twice")]
+    Duplicate,
     #[error("global configuration has an invalid schema, value or path")]
     Schema,
     #[error("policy directory override must be an absolute, canonical directory")]
@@ -214,8 +216,13 @@ fn profiles_settings(profiles: Option<Profiles>, xdg: &Path) -> Result<ProfileSe
     {
         return Err(Error::NameInvalid);
     }
+    // A repeated allow-list entry is a same-layer duplicate declaration, not a
+    // set to be normalised: silently collapsing it would hide a typo.
+    let mut unique = std::collections::BTreeSet::new();
+    if allowed.iter().any(|name| !unique.insert(name)) {
+        return Err(Error::Duplicate);
+    }
     allowed.sort();
-    allowed.dedup();
     if project_selection == ProjectSelection::Allowlist && allowed.is_empty() {
         return Err(Error::ConfigInvalid);
     }

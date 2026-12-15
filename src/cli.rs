@@ -268,6 +268,7 @@ impl Error {
             Self::Config(config::Error::UnknownField) => Some("PROFILE_UNKNOWN_FIELD"),
             Self::Config(config::Error::ConfigInvalid) => Some("PROFILE_CONFIG_INVALID"),
             Self::Config(config::Error::NameInvalid) => Some("PROFILE_NAME_INVALID"),
+            Self::Config(config::Error::Duplicate) => Some("CONFIG_SOURCE_CONFLICT"),
             Self::Config(config::Error::Schema) => Some("PROFILE_SCHEMA_INVALID"),
             Self::Config(config::Error::Home)
             | Self::Config(config::Error::Read)

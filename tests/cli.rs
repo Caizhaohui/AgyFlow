@@ -2509,6 +2509,10 @@ fn global_schema_two_is_structured_and_fail_closed() -> Result<(), Box<dyn std::
             "schema = 2\n[profiles]\nallowed = [\"../escape\"]\n",
             "PROFILE_NAME_INVALID",
         ),
+        (
+            "schema = 2\n[profiles]\nproject_selection = \"ALLOWLIST\"\nallowed = [\"standard\", \"standard\"]\n",
+            "CONFIG_SOURCE_CONFLICT",
+        ),
     ] {
         f.global(text)?;
         let output = f.run(&["status", "--json"])?;

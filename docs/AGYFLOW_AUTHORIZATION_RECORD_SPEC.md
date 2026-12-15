@@ -198,7 +198,8 @@ reason = "复审发现绑定与预期不符"
 
 - 只在存在生效记录时出现；无记录时键缺失（不写 `null`）。
 - `binding` 仍恒为 `NOT_BOUND`：记录不创建 Runtime 绑定，`gate` 仍为 `DENY` 并追加 `PROFILE_UNBOUND`。
-- 记录不改变 `effective_fingerprint`：它不是配置值。因此「同一 Effective Configuration + 同一记录」与「同一 Effective Configuration + 无记录」指纹相同，只有 `authorization` 与 `authorization_record` 不同。**这是刻意的**：记录是可撤销的外部授权，不是配置内容。
+- `authorization` 是 `E` 的字段（Schema §7.3），因此**记录改变判定就必然改变 `effective_fingerprint`**：同一 Profile、同一策略，有记录时为 `AUTHORIZED`，无记录时为 `NOT_AUTHORIZED`，两者指纹不同。这是正确的绑定方向——指纹必须编码授权结论。
+- 记录本身的 `id`/`sha256` **不进入** `E`：因此两条不同的生效记录只要产生相同判定，指纹就相同；记录身份由信封 `authorization_record.sha256` 单独绑定，Runtime 必须比对它，不能只看指纹。这样既避免自指，也不会把可撤销文件内容混入配置指纹。
 - 授权命令仍拒绝 `--role-model` / `--role-effort`；记录不能替代命令行覆盖禁令。
 - 诊断命令的 `--dry-run` 闩锁不变。
 
