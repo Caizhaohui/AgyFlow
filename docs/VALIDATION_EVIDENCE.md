@@ -236,3 +236,15 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 6. P3：Python 撤销版本仍接受 bool/float；改为严格 `type(version) is int` 与 `==1`，新增严格类型与 `\Z` 锚点测试；GV6 新增共享 `baseline/` 前后记录集夹具（初始空集 `AUTHORIZED`、重叠/重复记录集 `NOT_AUTHORIZED` + AMBIGUOUS/DUPLICATE），Rust/Python 双实现加载比较并保留 Runtime v2 `BLOCKED` 映射标记；CLI 契约示例同步 `validation = FAIL` 与授权记录实现后语义，Schema/CLI §8.6 一致。
 
 修复后完整 Slurm 作业 `3562092` 验证 revision `78e671d7c8897b512a4e79b53c96bbd1c4af369e`：Rust 105 单元 + 51 CLI + 3 exit-code，Python 38 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-f77039ce1cfe44c2a47d8c6179e9fde9/release/agyflow`，SHA-256 `3c69c026fd900884fbf110fe660007cc3bb5a78f903dc5ab045c30065f0b12fd`；`MANIFEST.json` SHA-256 `c24faea73c7b7ca2b5320364ae79556d6cc27ba5c9b3272caaaf6e9f3f6d8c3d`，日志 `target/slurm-3562092.log`。当前待第四轮独立复审。
+
+### 4A-4 实现第四轮独立复审与修复
+
+第四轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `78e671d`/`cbf4d30`，日志/裁决 `/tmp/opencode/4a4_impl_round4_log.txt`、`/tmp/opencode/4a4_impl_round4_verdict.md`）判 `AMEND_REQUIRED`（0 P1；2 P2 + 4 P3），确认第三轮逐分量全局配置/Project.root 复用/执行身份唯一/profiles list 前置失败修复均已生效：
+1. P2：M6 排除未匹配显式 provider 的限定形式条目（`provider: deepseek` + `model_id: deepseek-v4-pro` 在排除 `deepseek/deepseek-v4-pro` 时漏检），且策略非 flash DeepSeek 守卫只检查带斜杠前缀；修复 `registry::is_excluded` 同时以显式 provider 拼接限定 `provider/<unqualified model_id>` 匹配，策略守卫对 `provider: deepseek`/`deepseek/` 模型要求 key 为 `opencode_deepseek_flash` 且为 flash model_id；新增 registry 限定排除与 CLI 策略 `registry=PASS/validation=FAIL` 用例。
+2. P2：URL userinfo 密码解析在 `,` 分隔处截断（`https://user:fixture,value@example.com/path` 漏检），Rust 引号密码负例因未转义引号在 TOML 解析阶段即失败而未测试凭据分支；修复 Rust/Python URL authority 分隔不再按逗号/分号断开，Rust 引号负例使用合法 TOML 转义并确认解码到凭据检查，新增逗号密码负例。
+3. P3：Python 时间戳正则 `\d` 接受阿拉伯-印度数字；改为 ASCII `[0-9]` 并补负例。
+4. P3：GV6 baseline 夹具改为“初始已存在一条合法记录（基线 Profile 已授权、无贡献信封）→ 校验后仅新增一条重叠或同 id 记录”的单记录增量，Rust/Python 均断言初始/重叠/重复三态及无信封。
+5. P3：CLI 契约 §6 仍称 Runtime 绑定限制 record-backed `config validate` 退出码；改为退出码只由 `validation` 与 `authorization` 决定，`binding = NOT_BOUND` 仅影响派发门禁。
+6. P3：Git worktree 发现解码 Git 路径输出为 UTF-8 并按换行切分，非 UTF-8/嵌入换行根路径不能进入 §4.2 派生；修复 `git_path` 分别读取两路径并仅去除单个输出终止换行，以原始字节构造 `PathBuf`，新增原始字节/嵌入换行/非绝对负例单测。
+
+修复后完整 Slurm 作业 `3562134` 验证 revision `59218dfd9b9ed4962991638b3221978818d452dd`：Rust 106 单元 + 51 CLI + 3 exit-code，Python 38 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-09b48e27f3844be2b3820732227179bc/release/agyflow`，SHA-256 `9ac4e790e9060886710709faf4840c5d4095a7b75f9ea5cdf0e20a4dd2f9d15e`；`MANIFEST.json` SHA-256 `e110afd4bcd3b86fe12fbaf2295e4e749f73ab33cc7ca9de2d14b03d9aba33cf`，日志 `target/slurm-3562134.log`。当前待第五轮独立复审。
