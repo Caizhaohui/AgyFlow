@@ -17,11 +17,11 @@ RUNTIME_INTEGRATION_BLOCKED
 | 4A-3.1 | Profile 文档解析、规范化指纹、`config validate` 结构阶段 | CLOSED（2 轮复审） | `608ec6b` | `3551919` |
 | 4A-3.2 | resolver：合并、provenance、E1–E5、§7.2 谓词 | CLOSED（5 轮复审，0 P2） | `b8b0387` | `3552725` |
 | 4A-3.3 | 命令层：`validate`/`show`/`explain`、四个 `list` | CLOSED（3 轮复审，0 P1/P2） | `5984036` + docs `c9c832a` | `3553349` |
-| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **REMEDIATION_VERIFIED / RE_REVIEW_PENDING**（A1、第二、第三与第四轮复审 `AMEND_REQUIRED`；三轮代码修复均完整 Slurm 验证，第四轮仅 4A-4 文档与计数问题已修，待第五轮独立重审） | `7633e3e`（第三轮实质修复 `205086c`） | `3558666`（旧 `3558606`/`3558527`/`3558170`） |
+| 4A-3.4 | CLI 覆盖、全局 `schema = 2`、项目选择、`doctor --profile`、3 个 P3 | **REMEDIATION_VERIFIED / RE_REVIEW_PENDING**（A1、第二、第三、第四与第五轮复审 `AMEND_REQUIRED`；三轮代码修复均完整 Slurm 验证，第四、第五轮仅 4A-4 文档与计数问题已修，待第六轮独立重审） | `7633e3e`（第三轮实质修复 `205086c`） | `3558666`（旧 `3558606`/`3558527`/`3558170`） |
 | 4A-4 | 授权记录格式、绑定矩阵、实施计划 | **DESIGNED / PENDING_APPROVAL** | 文档 | — |
 | 4B | Runtime 消费（契约 v2、dispatch 复核） | BLOCKED | — | — |
 
-4A-3.4 旧证据：`2e2fe6e`/`3558170` 为 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python，binary `17eaaea7…30eb`，manifest `b72dd233…15dd`。独立 Codex CLI 首轮复审 A1 判 `AMEND_REQUIRED`（0 P1、4 P2、3 P3），修复轮完整 Slurm 为 `ca965bf`/`3558527`：91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python，binary `7e0e572b…64a5`，manifest `f392a763…e5dd`；第二轮独立复审仍判 `AMEND_REQUIRED`（0 P1、4 P2、4 P3），第二轮修复与测试收尾由 `e516657`/`3558606` 完整验证：91 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python，binary `489ae82d…9306f`，manifest `9dcf7b4b…c82933`；第三轮独立复审仍判 `AMEND_REQUIRED`（0 P1；3 P2 + 3 P3），第三轮修复（`205086c`：Registry 检查结果复用、枚举前删除失败关闭、路径/负数 schema 负例、文档对齐、4A-4 归一化指纹与 B38）与 Clippy 收尾（`7633e3e`）由 `3558666` 完整验证：92 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python，binary `e94baac3…ffa6`，manifest `45557c92…f047`；快速迭代为 `3558469`/`3558470`，格式/编译/夹具/Clippy 失败中间作业 `3558512`/`3558591`/`3558595`/`3558654` 如实保留；第四轮独立 Codex CLI 复审仍判 `AMEND_REQUIRED`（0 P1；2 P2 均为 4A-4 文档：仅工作树不匹配候选的优先级 2 定义与 Runtime v2 单次一致快照；1 P3 测试计数已修），代码无改动，文档修订待第五轮独立重审。
+4A-3.4 旧证据：`2e2fe6e`/`3558170` 为 89 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python，binary `17eaaea7…30eb`，manifest `b72dd233…15dd`。独立 Codex CLI 首轮复审 A1 判 `AMEND_REQUIRED`（0 P1、4 P2、3 P3），修复轮完整 Slurm 为 `ca965bf`/`3558527`：91 项单元 + 46 项 CLI + 3 项 exit-code + 34 项 Python，binary `7e0e572b…64a5`，manifest `f392a763…e5dd`；第二轮独立复审仍判 `AMEND_REQUIRED`（0 P1、4 P2、4 P3），第二轮修复与测试收尾由 `e516657`/`3558606` 完整验证：91 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python，binary `489ae82d…9306f`，manifest `9dcf7b4b…c82933`；第三轮独立复审仍判 `AMEND_REQUIRED`（0 P1；3 P2 + 3 P3），第三轮修复（`205086c`：Registry 检查结果复用、枚举前删除失败关闭、路径/负数 schema 负例、文档对齐、4A-4 归一化指纹与 B38）与 Clippy 收尾（`7633e3e`）由 `3558666` 完整验证：92 项单元 + 47 项 CLI + 3 项 exit-code + 34 项 Python，binary `e94baac3…ffa6`，manifest `45557c92…f047`；快速迭代为 `3558469`/`3558470`，格式/编译/夹具/Clippy 失败中间作业 `3558512`/`3558591`/`3558595`/`3558654` 如实保留；第四轮独立 Codex CLI 复审（`e3a9e3f`）仍判 `AMEND_REQUIRED`（0 P1；2 P2 均为 4A-4 文档：仅工作树不匹配候选的优先级 2 定义与 Runtime v2 单次一致快照；1 P3 测试计数已修），文档修订（`6a9884f`）后第五轮独立 Codex CLI 复审仍判 `AMEND_REQUIRED`（0 P1；2 P2 均为 4A-4 文档：请求/绑定工作树不一致缺少独立优先级 2 条件、撤销在最终检查后至派发提交前的同步窗口；1 P3 台账滞后已修），代码无改动，本轮文档修订待第六轮独立重审。
 
 ## 2. 4A-3.4 交付内容
 
@@ -105,7 +105,7 @@ RUNTIME_INTEGRATION_BLOCKED
 
 ## 8. 建议的下一步
 
-1. 独立 Codex CLI 第五轮复审 4A-3.4 与 4A-4 规范/矩阵（`7633e3e`/Slurm `3558666` + 第四轮文档修订）；修至 `ACCEPT*`。独立 OMA 隔离只读切片（`8ea7023`）亦待独立复审。**工作区子代理额度已阻断，不得视为已复审。**
+1. 独立 Codex CLI 第六轮复审 4A-3.4 与 4A-4 规范/矩阵（`7633e3e`/Slurm `3558666` + 第四/第五轮文档修订）；修至 `ACCEPT*`。独立 OMA 隔离只读切片（`254e2572`，第二轮复审修复后）亦待第三轮独立复审。**工作区子代理额度已阻断，不得视为已复审。**
 2. 批准 §4 的五个决策（尤其方案 B、全局前置条件/单记录贡献与七个追加码）。
 3. 实现授权记录（规范 §13 步骤 1–5），仍保持 `gate = DENY`。
 4. 在获得 `allow_oma_patch` 后推进 4B：契约 v2、dispatch 复核、conformance 逐角色 `MATCH`/`DRIFT`。
