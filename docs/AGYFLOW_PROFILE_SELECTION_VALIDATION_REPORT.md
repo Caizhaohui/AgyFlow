@@ -1,0 +1,197 @@
+# Profile 选择验证报告（Batch 4A-3.4）
+
+本报告记录 [Profile Schema §2.2 / §4](AGYFLOW_PROFILE_SCHEMA_SPEC.md) 的全局 `schema = 2`、`[profiles]` 选择语义与项目选择文件在 4A-3.4 中的实现与验证。错误码全部来自 §8.1 冻结词表，未新增、未重命名。
+
+## 1. 结论
+
+| 项 | 状态 |
+|---|---|
+| 全局 `schema = 2` + `[profiles]` | **IMPLEMENTED**：`dir`、`default`、`project_selection`、`allowed`、`require_project_fingerprint` |
+| `schema = 1` 兼容 | **IMPLEMENTED**：无 `[profiles]` 时行为与 4A-3.3 逐字节一致；带 `[profiles]` 是未知段，不是被忽略 |
+| 项目选择文件 `.agyflow/profile.toml` | **IMPLEMENTED**：仅可选择名称与固定指纹，禁止声明角色、默认值或策略目录 |
+| 选择优先级 | **IMPLEMENTED**：`--profile` > 项目选择 > 全局默认 > 未解析 |
+| 指纹固定（pin） | **IMPLEMENTED**：与 Profile 规范化内容指纹比较，不一致即失败 |
+| 安全打开 | **IMPLEMENTED**：组件级 `O_NOFOLLOW` dirfd 读取，拒绝符号链接叶子与大于 64 KiB 的文档 |
+| 失败关闭 | **IMPLEMENTED**：选择缺陷不会被 `--profile` 掩盖，也不会被降级为「未选择」 |
+| `profiles list` 选择视图 | **IMPLEMENTED**：`selected`、`allowed_for_project` 为真实解析结果；列表仍不产生绑定 |
+| 授权命令 | **IMPLEMENTED**：`gate` 追加 `PROFILE_UNBOUND` / `PROFILE_NOT_AUTHORIZED`，决策仍为 `DENY` |
+| Runtime 绑定 | **BLOCKED**：需要 4A-4 授权记录格式与 Runtime 契约 v2 |
+
+项目选择只回答「这个项目想用哪个**已存在**的 Profile」。它不能定义 Profile，也不能改变 Registry 授权范围。
+
+## 2. 全局 `schema = 2`
+
+### 2.1 字段与默认
+
+| 键 | 类型 | 默认 | 规则 |
+|---|---|---|---|
+| `profiles.dir` | 绝对路径 | `$XDG_CONFIG_HOME/agyflow/profiles` | 必须是绝对路径；目录可以不存在（表示「没有 Profile」） |
+| `profiles.default` | 名称 | 无 | 必须符合 `[a-z0-9][a-z0-9._-]{0,63}` |
+| `profiles.project_selection` | `"DENY"` \| `"ALLOWLIST"` | `DENY` | 大小写敏感 |
+| `profiles.allowed` | 名称数组 | 空 | 每项独立做名称语法校验 |
+| `profiles.require_project_fingerprint` | 布尔 | `true` | v1 只接受 `true`；`false` 是自相矛盾的配置 |
+
+### 2.2 拒绝规则
+
+1. `schema` 不是 `1` 或 `2` → `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED`。
+2. `schema = 1` 出现 `[profiles]` → `PROFILE_UNKNOWN_FIELD`（旧 schema 不静默忽略新段）。
+3. `schema = 2` 的 `[profiles]` 出现未知键 → `PROFILE_UNKNOWN_FIELD`。
+4. 未知顶层段、非表类型、相对 `dir`、非法名称 → `PROFILE_SCHEMA_INVALID` / `PROFILE_NAME_INVALID`。
+5. `project_selection = "ALLOWLIST"` 但 `allowed` 为空 → `PROFILE_CONFIG_INVALID`（否则「允许列表」等价于「全部拒绝」，属于自相矛盾配置）。
+6. `require_project_fingerprint = false` → `PROFILE_CONFIG_INVALID`。
+
+信封层面，这些失败是顶层结构化错误：`state = "FAIL"`、退出码 2，并附 `error_code`；原始键名与原始值不回显（测试 `global_schema_two_is_structured_and_fail_closed` 断言输出不含被拒绝的字面键名）。
+
+### 2.3 兼容性
+
+`schema` 缺省仍按 1 处理。`Config::load` 在 schema 1 下的 `ProfileSettings` 与 4A-3.3 的常量完全一致，因此既有测试（`global_xdg_config_wins_and_unknown_values_are_not_echoed`、`legacy_xdg_config_is_read_only_fallback`）的断言不变。
+
+## 3. 项目选择文件
+
+路径固定为 `<project>/.agyflow/profile.toml`，schema 固定：
+
+```toml
+schema = "agyflow.project-profile"
+version = 1
+profile = "standard"
+expected_profile_fingerprint = "…64 个十六进制字符…"
+```
+
+### 3.1 允许的键
+
+只有四个：`schema`、`version`、`profile`、`expected_profile_fingerprint`。任何其它键（包括 `[roles]`、`[defaults]`、`policy_dir`、`dir`）→ `PROFILE_UNKNOWN_FIELD`，路径写作 `[REDACTED_FIELD]`，不携带原始键名。这是「项目只能选择、不能定义」的直接编码。
+
+### 3.2 读取方式
+
+| 步骤 | 机制 | 失败码 |
+|---|---|---|
+| 打开项目根 | `open(root, RDONLY\|DIRECTORY\|NOFOLLOW)` | `PROFILE_PATH_INVALID`（`path = "project"`） |
+| 打开 `.agyflow` | `openat(root, ".agyflow", …NOFOLLOW)` | 符号链接 → `PROFILE_PATH_INVALID` |
+| 打开 `profile.toml` | `openat(dir, "profile.toml", …NOFOLLOW\|NONBLOCK)` | 符号链接 → `PROFILE_PATH_INVALID` |
+| 元数据与大小 | 必须是常规文件且 ≤ 64 KiB | `PROFILE_PATH_INVALID` |
+| UTF-8 与 BOM | 拒绝非 UTF-8 与 BOM | `PROFILE_SCHEMA_INVALID`（`path = "document"`） |
+| TOML 解析 | 解析失败即失败 | `PROFILE_SCHEMA_INVALID` |
+| 摘要 | `sha256(原始字节)` 作为 `sources[].sha256` | — |
+
+读取使用 dirfd 相对打开，因此 `.agyflow` 或叶子在检查后被替换为符号链接也不会让读取逃逸工作树；`O_NONBLOCK` 防止 FIFO 阻塞。
+
+### 3.3 校验顺序
+
+```text
+读取文档 → 项目已初始化？ → 全局选择策略允许？ → Profile 名称合规？ → 加载 Profile → 指纹固定一致？
+```
+
+对应码：`PROJECT_NOT_INITIALIZED`、`PROJECT_PROFILE_NOT_ALLOWED`（`DENY`）或 `PROFILE_NOT_ALLOWED_FOR_PROJECT`（`ALLOWLIST` 未列出）、`PROFILE_UNKNOWN` / `PROFILE_NAME_INVALID`、`PROFILE_FINGERPRINT_MISMATCH`。
+
+顺序是刻意的：选择策略先于文件加载，因此即使项目指向一个**存在且合法**但未被允许的 Profile，也得到 `PROFILE_NOT_ALLOWED_FOR_PROJECT`，而不会泄漏该 Profile 的内容差异。
+
+### 3.4 指纹固定的语义
+
+`expected_profile_fingerprint` 与 `profile::fingerprint(&parsed)` 比较，即 Profile 文档的规范化内容指纹（Schema §7.1），不是文件字节摘要。因此：
+
+- 注释、空行、键顺序变化不改变指纹；
+- 任何影响 Effective Configuration 的值变化都会改变指纹并触发 `PROFILE_FINGERPRINT_MISMATCH`；
+- 项目无法「接受任意版本」——`expected_profile_fingerprint` 是必填项，缺失即 `PROFILE_SCHEMA_INVALID`。
+
+## 4. 解析优先级与来源审计
+
+### 4.1 优先级
+
+```text
+--profile > 项目选择 > 全局默认 > 未解析（PROFILE_NOT_RESOLVED）
+```
+
+- 项目选择文件存在且合法 → 使用该项目指定的名称，`Origin::Project`。
+- 项目未选择 → 使用 `[profiles].default`，`Origin::GlobalDefault`。
+- 都没有 → 未解析，`config validate` 返回 `PROFILE_NOT_RESOLVED`，退出码 2。
+- `--profile` 只替换名称。**项目选择文件存在但缺陷时，`--profile` 不会掩盖该缺陷**：诊断命令仍以该缺陷失败（测试 `project_profile_selection_is_validated` 断言固定指纹不一致时 `--profile standard` 依然退出 2）。
+
+### 4.2 `sources[]`
+
+| `kind` | 何时出现 | `sha256` |
+|---|---|---|
+| `GLOBAL` | 读取到全局配置 | 全局文件原始字节 |
+| `PROJECT` | 项目选择**实际提供了名称** | 选择文件原始字节 |
+| `PROFILE` | Profile 加载成功 | Profile 文件原始字节 |
+
+`--profile` 覆盖名称时，项目选择不再是输入，因此不写 `PROJECT` 条目——审计只记录真正参与解析的来源。全局默认不产生 `PROJECT` 条目。
+
+信封 `sources[]` 顺序稳定为 `GLOBAL → PROJECT → PROFILE`。
+
+## 5. 授权命令与列表
+
+### 5.1 `gate` / `start` / `resume`
+
+| 状态 | 追加的阻断码 |
+|---|---|
+| 未选择 Profile | 无（`blockers` 与 4A-3.3 逐字节一致） |
+| 已选择、谓词通过、Runtime 未绑定 | `PROFILE_UNBOUND`，`decision = DENY` |
+| 已选择、谓词不通过 | `PROFILE_NOT_AUTHORIZED`，不回退到默认绑定 |
+| 选择文件有缺陷 | `PROFILE_NOT_AUTHORIZED`（门禁词表不追加解析细节；`config validate` 报告明细） |
+| `--profile` 与解析结果不一致 | `PROFILE_OVERRIDE_NOT_ALLOWED` |
+| 有 `--profile` 但未解析出名称 | `PROFILE_NOT_RESOLVED` |
+
+`start` / `resume` 仍为 `BLOCKED`，`verified_launch_arguments = []`；选择 Profile 不会让它们构造 argv。
+
+### 5.2 `profiles list`
+
+- `selected = true` 仅对实际解析出的名称成立；
+- `allowed_for_project` 来自 `[profiles]` 策略（`DENY` 恒 `false`；`ALLOWLIST` 按名称匹配）；
+- 每条可解析的 Profile 都经过 resolver，`authorization` 是真实结果而非占位；
+- 顶层 `authorization = NOT_AUTHORIZED`、`binding = NOT_BOUND`、`stage = "STRUCTURE"`、`pending = []`：列表是结构视图，永不声称派发授权；
+- Profile 目录不可读或为符号链接 → `PROFILE_PATH_INVALID`、退出码 2（枚举失败不解释为「没有 Profile」）；
+- 目录不存在 → 空列表、退出码 0。
+
+### 5.3 `doctor --profile`
+
+显式传入 `--profile` 时追加 `profile_binding = "DIAGNOSTIC_ONLY"`、`effective_fingerprint`、`authorization`；`launch` 仍为 `BLOCKED`，其余键与语义不变。未传 `--profile` 时三个键缺失（不写 `null`）。
+
+## 6. 错误码
+
+| 码 | 场景 |
+|---|---|
+| `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` | `schema` 不是 1/2 |
+| `PROFILE_UNKNOWN_FIELD` | schema 1 带 `[profiles]`、`[profiles]` 未知键、选择文件出现选择之外的键 |
+| `PROFILE_SCHEMA_INVALID` | 类型/schema/version 错误、非 UTF-8、BOM、`require_project_fingerprint = false` |
+| `PROFILE_NAME_INVALID` | 名称语法不合规（含大写、`..`、路径分隔） |
+| `PROFILE_CONFIG_INVALID` | 自相矛盾配置（`ALLOWLIST` 为空、`require_project_fingerprint = false`） |
+| `PROFILE_PATH_INVALID` | 符号链接、非常规文件、超过大小上限、目录枚举失败 |
+| `PROFILE_UNKNOWN` | 选定的 Profile 不存在 |
+| `PROJECT_NOT_INITIALIZED` | 选择文件存在但项目未初始化 |
+| `PROJECT_PROFILE_NOT_ALLOWED` | 全局 `DENY` |
+| `PROFILE_NOT_ALLOWED_FOR_PROJECT` | `ALLOWLIST` 未包含该名称 |
+| `PROFILE_FINGERPRINT_MISMATCH` | 固定指纹与内容指纹不一致 |
+| `PROFILE_NOT_RESOLVED` | 三个来源都没有给出名称 |
+| `PROFILE_UNBOUND` | 授权通过但 Runtime 未绑定 |
+
+## 7. 测试
+
+单元测试（`src/selection.rs`）：`selection_document_rejects_unsupported_sections`（禁止段 → `PROFILE_UNKNOWN_FIELD`，最小文档通过）、`fingerprint_requires_lowercase_hex`（pin 语法只接受 64 位小写十六进制）。缺 pin 与 schema/version 错误由集成测试的 `global_schema_two_is_structured_and_fail_closed` 与 `parse_document` 的结构化分支覆盖。
+
+集成测试（`tests/cli.rs`）：
+
+| 测试 | 覆盖 |
+|---|---|
+| `project_profile_selection_is_validated` | CFG-CFG-08/09/10/12/14；`PROJECT` 来源摘要、pin 不一致（含 `--profile` 不掩盖）、未列入允许列表、禁止键、未初始化项目、符号链接叶子与符号链接 `.agyflow` |
+| `project_selection_deny_and_global_default` | `DENY` 拒绝项目选择；无选择时全局默认生效且不写 `PROJECT` 来源 |
+| `global_schema_two_is_structured_and_fail_closed` | schema 2 接受；7 个拒绝用例的 `error_code` 与不回显 |
+| `profiles_list_reports_selection_state` | `selected` / `allowed_for_project` / 逐条 `authorization`；列表不声称授权 |
+| `selected_profile_is_bound_only_diagnostically` | `PROFILE_UNBOUND` 追加、`PROFILE_NOT_RESOLVED`、`PROFILE_OVERRIDE_NOT_ALLOWED`、缺陷选择失败关闭 |
+| `doctor_reports_a_profile_as_diagnostic_only` | 三个键的 opt-in 语义 |
+
+## 8. 限制
+
+1. 选择文件只能固定指纹，不能声明「允许任意后续版本」；轮换 Profile 需要同时更新 `.agyflow/profile.toml` 并提交该文件。
+2. 选择文件的缺陷在 `gate` 中统一折叠为 `PROFILE_NOT_AUTHORIZED`。这是有意的：门禁词表是封闭集合，明细由 `config validate` 提供。
+3. `profiles.dir` 允许指向项目之外：它由全局配置（用户级）声明，不是项目可控输入。
+4. 选择语义尚未被 Runtime 使用：`binding` 恒为 `NOT_BOUND`，直到 4A-4 授权记录格式冻结。
+5. 未做跨机验证：`sources[]` 的路径是规范化绝对路径，跨机器比较需要按 `sha256` 而不是路径。
+
+## 9. 证据
+
+| 项 | 值 |
+|---|---|
+| 代码提交 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中 4A-3.4 条目 |
+| Slurm 作业 | 见 [验证记录](VALIDATION_EVIDENCE.md) 中 4A-3.4 条目 |
+| 测试计数 | 88 项单元 + 42 项 CLI + 3 项 exit-code + 34 项 Python |
+| 生产状态影响 | 无；所有用例在隔离 fixture（独立 HOME、XDG、策略目录、Git 工作树）中运行 |

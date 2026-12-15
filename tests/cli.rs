@@ -2338,6 +2338,17 @@ fn project_profile_selection_is_validated() -> Result<(), Box<dyn std::error::Er
             .iter()
             .any(|item| item["code"] == "PROFILE_FINGERPRINT_MISMATCH")
     }));
+    // An explicit `--profile` replaces the name, never the audit: the same
+    // malformed selection stays visible instead of being masked by the flag.
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["validation"], "FAIL");
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_FINGERPRINT_MISMATCH")
+    }));
 
     // CFG-CFG-09: only globally allowed names may be selected.
     write_selection(&f, &selection_document("second", &second))?;

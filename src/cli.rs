@@ -853,7 +853,18 @@ fn pipeline(
         });
     }
     let name = match explicit {
-        Some(name) => Some(name.to_owned()),
+        // An explicit name replaces the *name*, never the audit of a defective
+        // selection: a malformed `.agyflow/profile.toml` stays visible instead
+        // of being masked by the flag.
+        Some(name) => match selection {
+            Ok(_) => Some(name.to_owned()),
+            Err(violations) => {
+                report.state = "FAIL";
+                report.validation = "FAIL";
+                report.violations = violations.clone();
+                return (report, None);
+            }
+        },
         None => match selection {
             Ok(selection) => selection.name.clone(),
             Err(violations) => {

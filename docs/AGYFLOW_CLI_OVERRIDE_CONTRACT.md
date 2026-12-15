@@ -87,6 +87,14 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 - 规范化输入包含 `origin = "CLI_OVERRIDE"`（文件解析为 `"FILE"`）。因此即使覆盖值与文件值完全相同，`effective_fingerprint` 也必然不同；覆盖结果不能冒充文件授权。
 - `--dry-run` 不参与指纹：它是安全闩锁，不是配置值。缺失时命令直接失败（`DRY_RUN_REQUIRED_FOR_OVERRIDE`），不会产生可消费的输出。
 
+Profile 名称解析优先级（4A-3.4 起）：
+
+```text
+--profile > 项目选择（.agyflow/profile.toml）> 全局默认（[profiles].default）> 未解析
+```
+
+`--profile` 只替换**名称**，不替换审计：项目选择文件存在但缺陷时，诊断命令仍以该缺陷失败，不会被 `--profile` 掩盖。项目选择只有在它实际提供了名称时才会出现在信封 `sources[]` 中（`kind = "PROJECT"`，`sha256` 为文件原始字节摘要）。
+
 ## 6. 退出码
 
 | 码 | 含义 |
@@ -212,7 +220,7 @@ Mandatory Policy Constraints > CLI Overrides > Project Configuration > Profile >
 
 执行完整流水线，输出 `validation`、`authorization`、`violations`、信封 `fingerprint`。退出码 0/2。
 
-4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`。`dry_run` 在未请求覆盖时恒为 `true`（与 4A-3.3 输出逐字节一致）；请求了 `--role-model`/`--role-effort` 时等于是否声明了 `--dry-run`，因此只在该次运行中表达闩锁状态。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`；`stage = "RESOLVE"` 阶段失败（Registry/约束集/`PolicyRef`/resolver 求值）时为 `["AUTHORIZE","BIND"]`。四个 `list` 不选择 Profile：`stage = "STRUCTURE"`、`pending = []`，顶层 `authorization` 保持 `NOT_AUTHORIZED`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile` 时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
+4A-3.3 起 `config validate` 执行 STRUCTURE → RESOLVE → AUTHORIZE。`validation` 只表示文档与规范化层通过，`authorization` 才是 Schema §7.2 谓词与 E1–E5 的结果；`binding` 恒为 `NOT_BOUND`。`dry_run` 在未请求覆盖时恒为 `true`（与 4A-3.3 输出逐字节一致）；请求了 `--role-model`/`--role-effort` 时等于是否声明了 `--dry-run`，因此只在该次运行中表达闩锁状态。授权求值后 `pending = ["BIND"]`；进入 resolver 前为 `["RESOLVE","AUTHORIZE","BIND"]`；`stage = "RESOLVE"` 阶段失败（Registry/约束集/`PolicyRef`/resolver 求值）时为 `["AUTHORIZE","BIND"]`。四个 `list` 不选择 Profile：`stage = "STRUCTURE"`、`pending = []`，顶层 `authorization` 保持 `NOT_AUTHORIZED`。`stage` 在进入 resolver 后为 `"RESOLVE"`，求值后为 `"AUTHORIZE"`；退出码 `0` 仅当 `validation = "PASS"` 且 `authorization = "AUTHORIZED"`。未提供 `--profile`、且项目选择与全局默认都未给出名称时返回 `PROFILE_NOT_RESOLVED`（退出码 2）。
 
 文档层失败时只输出 `schema`、`version`、`command`、`state`、`stage = "STRUCTURE"`、`dry_run`、`sources`、`validation`、`authorization`、`binding`、`pending`、`violations`、`policy`；`profile`（未解析时省略该键，不写 `null`）、`constraints`、`effective`、`fingerprint`、`fingerprint_input`、`provenance`、`explain`、`next` 均缺失。调用方不得把缺键解释为通过。
 
