@@ -14,7 +14,7 @@
 //! for a Profile that `profile::parse` accepted; they stay so a future parser
 //! change fails closed instead of panicking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -36,6 +36,25 @@ const REDACTED_AGENT: &str = "[REDACTED_AGENT]";
 const REDACTED_PROVIDER: &str = "[REDACTED_PROVIDER]";
 const PROFILE_WINNER: &str = "PROFILE";
 const BUILTIN_WINNER: &str = "BUILTIN";
+const CLI_WINNER: &str = "CLI_OVERRIDE";
+
+/// Whether `E` was resolved from the file document or from a diagnostic CLI
+/// override. The value is part of `E`, so equal-valued overrides still produce
+/// a different `effective_fingerprint`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EffectiveOrigin {
+    File,
+    CliOverride,
+}
+
+impl EffectiveOrigin {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "FILE",
+            Self::CliOverride => CLI_WINNER,
+        }
+    }
+}
 
 /// The parts of an authoritative policy that `E` binds. Fields are private so
 /// the only constructor is `new`, which refuses a policy that did not validate.
@@ -169,6 +188,27 @@ pub(crate) fn resolve(
     constraints: &Constraints,
     policy: PolicyRef<'_>,
 ) -> Result<EffectiveConfig, SerialisationError> {
+    resolve_with(
+        profile,
+        registry,
+        constraints,
+        policy,
+        EffectiveOrigin::File,
+        &BTreeSet::new(),
+    )
+}
+
+/// `resolve` with an explicit origin and the set of overridden field paths.
+/// The file entry point above keeps the origin `FILE` and no overrides, so the
+/// headless resolver has exactly one implementation.
+pub(crate) fn resolve_with(
+    profile: &Profile,
+    registry: &Registry,
+    constraints: &Constraints,
+    policy: PolicyRef<'_>,
+    origin: EffectiveOrigin,
+    overridden: &BTreeSet<String>,
+) -> Result<EffectiveConfig, SerialisationError> {
     let baseline = crate::policy::baseline().unwrap_or_default();
     let mut violations = Vec::new();
     let mut provenance = BTreeMap::new();
@@ -191,6 +231,8 @@ pub(crate) fn resolve(
             violations.push(violation("ROLE_BINDING_MISSING", format!("roles.{slot}")));
             continue;
         };
+        let role_overridden = overridden.contains(&format!("roles.{slot}.model"))
+            || overridden.contains(&format!("roles.{slot}.effort"));
         let role = resolve_role(
             slot,
             binding,
@@ -198,6 +240,7 @@ pub(crate) fn resolve(
             constraints,
             &defaults,
             baseline.get(slot),
+            role_overridden,
             &mut violations,
         );
         for field in [
@@ -238,8 +281,29 @@ pub(crate) fn resolve(
                 "fallbacks" => !binding.fallbacks.is_empty(),
                 _ => true,
             };
-            provenance.insert(format!("roles.{slot}.{field}"), source(declared));
+            let path = format!("roles.{slot}.{field}");
+            provenance.insert(
+                path.clone(),
+                source_with(declared, overridden.contains(&path)),
+            );
         }
+        // `binding_source` is resolver-owned, but an override still has to be
+        // explainable instead of inheriting the file winner.
+        provenance.insert(
+            format!("roles.{slot}.binding_source"),
+            Provenance {
+                winner: if role_overridden {
+                    CLI_WINNER
+                } else {
+                    PROFILE_WINNER
+                },
+                shadowed: if role_overridden {
+                    vec![PROFILE_WINNER]
+                } else {
+                    Vec::new()
+                },
+            },
+        );
         roles.insert(slot.to_string(), role);
     }
 
@@ -279,7 +343,7 @@ pub(crate) fn resolve(
         roles,
         defaults,
         authorization,
-        origin: "FILE",
+        origin: origin.as_str(),
     };
     let fingerprint_input = canonical(&effective)?;
     let fingerprint = fingerprint_of(&fingerprint_input);
@@ -303,6 +367,7 @@ fn limits(declared: &ExecuteParams, constraints: &Constraints) -> Limits {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_role(
     slot: &str,
     binding: &Binding,
@@ -310,6 +375,7 @@ fn resolve_role(
     constraints: &Constraints,
     defaults: &Limits,
     baseline: Option<&Baseline>,
+    overridden: bool,
     violations: &mut Vec<Violation>,
 ) -> Role {
     let path = format!("roles.{slot}");
@@ -424,7 +490,11 @@ fn resolve_role(
         concurrency: binding.params.concurrency.unwrap_or(defaults.concurrency),
         required_capabilities: capabilities,
         fallbacks,
-        binding_source: PROFILE_WINNER,
+        binding_source: if overridden {
+            CLI_WINNER
+        } else {
+            PROFILE_WINNER
+        },
     }
 }
 
@@ -616,6 +686,22 @@ fn source(declared: bool) -> Provenance {
             winner: BUILTIN_WINNER,
             shadowed: Vec::new(),
         }
+    }
+}
+
+/// A CLI override shadows the file value; the shadow chain still lists what
+/// the lower layers would have supplied, so explain output stays complete.
+fn source_with(declared: bool, overridden: bool) -> Provenance {
+    if !overridden {
+        return source(declared);
+    }
+    Provenance {
+        winner: CLI_WINNER,
+        shadowed: if declared {
+            vec![PROFILE_WINNER, BUILTIN_WINNER]
+        } else {
+            vec![BUILTIN_WINNER]
+        },
     }
 }
 

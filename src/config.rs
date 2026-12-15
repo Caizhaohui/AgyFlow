@@ -7,13 +7,24 @@ use std::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+/// Global configuration defects, each with a code from the frozen Schema §8.1
+/// vocabulary. Codes are exposed through `cli::Error::code`; the human strings
+/// stay stable for scripts that already match on them.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("HOME must be an absolute directory")]
     Home,
     #[error("global configuration is unreadable or not a regular file")]
     Read,
-    #[error("global configuration has an invalid schema or path")]
+    #[error("global configuration schema must be 1 or 2")]
+    SchemaUnsupported,
+    #[error("global configuration has an unknown section or key")]
+    UnknownField,
+    #[error("global Profile settings are self-contradictory")]
+    ConfigInvalid,
+    #[error("global Profile settings contain an invalid Profile name")]
+    NameInvalid,
+    #[error("global configuration has an invalid schema, value or path")]
     Schema,
     #[error("policy directory override must be an absolute, canonical directory")]
     PolicyDir,
@@ -27,6 +38,19 @@ pub struct Executables {
     pub codex: Option<PathBuf>,
 }
 
+/// `[profiles]` from global schema 2 (Schema §2.2). Every field is optional;
+/// the frozen defaults live in `ProfileSettings::resolve`.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profiles {
+    dir: Option<PathBuf>,
+    default: Option<String>,
+    project_selection: Option<String>,
+    #[serde(default)]
+    allowed: Vec<String>,
+    require_project_fingerprint: Option<bool>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Global {
@@ -36,6 +60,24 @@ struct Global {
     expected_policy_fingerprint: Option<String>,
     #[serde(default)]
     cli: Executables,
+    profiles: Option<Profiles>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectSelection {
+    Deny,
+    Allowlist,
+}
+
+/// Resolved `[profiles]` selection policy. `dir` is absolute but is not
+/// required to exist: an absent directory means "no Profiles".
+#[derive(Debug, Clone)]
+pub struct ProfileSettings {
+    pub dir: PathBuf,
+    pub default: Option<String>,
+    pub project_selection: ProjectSelection,
+    pub allowed: Vec<String>,
+    pub require_project_fingerprint: bool,
 }
 
 pub struct Config {
@@ -45,6 +87,7 @@ pub struct Config {
     pub policy_source: &'static str,
     pub runtime_dir: Option<PathBuf>,
     pub expected_policy_fingerprint: Option<String>,
+    pub profiles: ProfileSettings,
     /// The global file that was actually read, with the SHA-256 of its raw
     /// bytes, for the `sources[]` audit trail.
     pub global_source: Option<(PathBuf, String)>,
@@ -69,6 +112,7 @@ impl Config {
             runtime_dir,
             expected_policy_fingerprint,
             cli,
+            profiles,
         } = global;
         let valid_paths = [
             &cli.agy,
@@ -86,9 +130,17 @@ impl Config {
                     .bytes()
                     .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         });
-        if schema != 1 || !valid_paths || !valid_fingerprint {
+        if !valid_paths || !valid_fingerprint {
             return Err(Error::Schema);
         }
+        // A schema-1 document cannot carry `[profiles]`; the deserialiser
+        // already rejected unknown sections, so the presence check is only
+        // defence in depth.
+        let settings = match schema {
+            1 if profiles.is_none() => default_profiles(&xdg),
+            2 => profiles_settings(profiles, &xdg)?,
+            _ => return Err(Error::SchemaUnsupported),
+        };
         let policy_dir = match policy_override {
             Some(path) if path.is_absolute() => {
                 let canonical = fs::canonicalize(path).map_err(|_| Error::PolicyDir)?;
@@ -112,18 +164,134 @@ impl Config {
             cli,
             runtime_dir,
             expected_policy_fingerprint,
+            profiles: settings,
             global_source,
         })
     }
 }
 
+fn default_profiles(xdg: &Path) -> ProfileSettings {
+    ProfileSettings {
+        dir: xdg.join("agyflow/profiles"),
+        default: None,
+        project_selection: ProjectSelection::Deny,
+        allowed: Vec::new(),
+        require_project_fingerprint: true,
+    }
+}
+
+fn profiles_settings(profiles: Option<Profiles>, xdg: &Path) -> Result<ProfileSettings, Error> {
+    let Profiles {
+        dir,
+        default,
+        project_selection,
+        mut allowed,
+        require_project_fingerprint,
+    } = profiles.unwrap_or_default();
+    let dir = match dir {
+        Some(dir) if dir.is_absolute() => dir,
+        Some(_) => return Err(Error::Schema),
+        None => xdg.join("agyflow/profiles"),
+    };
+    let default = match default {
+        Some(name) if crate::profile::name_pattern_ok(&name) => Some(name),
+        Some(_) => return Err(Error::NameInvalid),
+        None => None,
+    };
+    let project_selection = match project_selection.as_deref() {
+        None | Some("DENY") => ProjectSelection::Deny,
+        Some("ALLOWLIST") => ProjectSelection::Allowlist,
+        Some(_) => return Err(Error::Schema),
+    };
+    // v1 only defines the strict form: a project selection is always pinned to
+    // a fingerprint. Accepting `false` would silently weaken §4.
+    if require_project_fingerprint == Some(false) {
+        return Err(Error::ConfigInvalid);
+    }
+    if allowed
+        .iter()
+        .any(|name| !crate::profile::name_pattern_ok(name))
+    {
+        return Err(Error::NameInvalid);
+    }
+    allowed.sort();
+    allowed.dedup();
+    if project_selection == ProjectSelection::Allowlist && allowed.is_empty() {
+        return Err(Error::ConfigInvalid);
+    }
+    Ok(ProfileSettings {
+        dir,
+        default,
+        project_selection,
+        allowed,
+        require_project_fingerprint: true,
+    })
+}
+
 type GlobalSource = Option<(PathBuf, String)>;
+
+/// Top-level keys each schema defines. `[profiles]` exists only from schema 2,
+/// so a schema-1 document carrying it is an unknown section rather than a
+/// silently ignored one.
+const SCHEMA_1_KEYS: [&str; 5] = [
+    "schema",
+    "policy_dir",
+    "runtime_dir",
+    "expected_policy_fingerprint",
+    "cli",
+];
+const SCHEMA_2_KEYS: [&str; 6] = [
+    "schema",
+    "policy_dir",
+    "runtime_dir",
+    "expected_policy_fingerprint",
+    "cli",
+    "profiles",
+];
+const PROFILE_KEYS: [&str; 5] = [
+    "dir",
+    "default",
+    "project_selection",
+    "allowed",
+    "require_project_fingerprint",
+];
+
+/// Parses a global document with schema-specific vocabulary: an unsupported
+/// schema, an unknown section or key, and a structural defect each get their
+/// own code instead of collapsing into one opaque failure.
+fn parse_global(data: &str) -> Result<Global, Error> {
+    let root: toml::Table = toml::from_str(data).map_err(|_| Error::Schema)?;
+    let schema = match root.get("schema").and_then(toml::Value::as_integer) {
+        Some(schema @ (1 | 2)) => schema,
+        Some(_) => return Err(Error::SchemaUnsupported),
+        None => return Err(Error::Schema),
+    };
+    let known: &[&str] = if schema == 1 {
+        &SCHEMA_1_KEYS
+    } else {
+        &SCHEMA_2_KEYS
+    };
+    if root.keys().any(|key| !known.contains(&key.as_str())) {
+        return Err(Error::UnknownField);
+    }
+    if let Some(profiles) = root.get("profiles").and_then(toml::Value::as_table)
+        && profiles
+            .keys()
+            .any(|key| !PROFILE_KEYS.contains(&key.as_str()))
+    {
+        return Err(Error::UnknownField);
+    }
+    // `serde` still owns type checking and rejects a non-table `[profiles]`.
+    toml::Value::Table(root)
+        .try_into()
+        .map_err(|_| Error::Schema)
+}
 
 fn read_global(path: &Path, legacy_path: &Path) -> Result<(Global, GlobalSource), Error> {
     for candidate in [path, legacy_path] {
         match read_text(candidate) {
             Ok(data) => {
-                let global = toml::from_str(&data).map_err(|_| Error::Schema)?;
+                let global = parse_global(&data)?;
                 let sha256 = format!("{:x}", Sha256::digest(data.as_bytes()));
                 return Ok((global, Some((candidate.to_path_buf(), sha256))));
             }
@@ -138,6 +306,7 @@ fn read_global(path: &Path, legacy_path: &Path) -> Result<(Global, GlobalSource)
             runtime_dir: None,
             expected_policy_fingerprint: None,
             cli: Executables::default(),
+            profiles: None,
         },
         None,
     ))

@@ -1895,3 +1895,748 @@ fn config_validate_rejects_unknown_names_and_symlinked_sources()
     }));
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// 4A-3.4: CLI overrides (CFG-CLI-01…10), Profile selection (CFG-CFG-08…14) and
+// global schema 2 (CFG-CFG-04/06/07). Every fixture keeps HOME,
+// XDG_CONFIG_HOME, the policy directory and the Git worktree in its own
+// temporary tree.
+// ---------------------------------------------------------------------------
+
+fn allowlist_config(allowed: &[&str], default: Option<&str>) -> String {
+    let mut text = String::from(
+        "schema = 2\n[profiles]\nproject_selection = \"ALLOWLIST\"\nrequire_project_fingerprint = true\nallowed = [",
+    );
+    for name in allowed {
+        text.push_str(&format!("\"{name}\","));
+    }
+    text.push_str("]\n");
+    if let Some(default) = default {
+        text.push_str(&format!("default = \"{default}\"\n"));
+    }
+    text
+}
+
+fn selection_document(profile: &str, fingerprint: &str) -> String {
+    format!(
+        "schema = \"agyflow.project-profile\"\nversion = 1\nprofile = \"{profile}\"\nexpected_profile_fingerprint = \"{fingerprint}\"\n"
+    )
+}
+
+fn write_selection(f: &Fixture, text: &str) -> io::Result<()> {
+    let directory = f.project.join(".agyflow");
+    fs::create_dir_all(&directory)?;
+    fs::write(directory.join("profile.toml"), text)
+}
+
+fn initialize_project(f: &Fixture) -> Result<(), Box<dyn std::error::Error>> {
+    f.init_git()?;
+    assert!(f.run(&["init"])?.status.success());
+    Ok(())
+}
+
+#[test]
+fn diagnostic_overrides_require_the_dry_run_latch() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    let file: Value = serde_json::from_slice(
+        &f.run(&["config", "validate", "--profile", "standard", "--json"])?
+            .stdout,
+    )?;
+    assert_eq!(file["authorization"], "AUTHORIZED");
+    assert_eq!(file["effective"]["origin"], "FILE");
+
+    // CFG-CLI-05: without the latch the command fails before reading a Profile
+    // and produces no consumable Effective Configuration at all.
+    let output = f.run(&[
+        "config",
+        "validate",
+        "--profile",
+        "standard",
+        "--role-model",
+        "developer=codex_gpt_6_2_astra",
+        "--json",
+    ])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert_eq!(value["validation"], "FAIL");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["stage"], "STRUCTURE");
+    assert_eq!(value["binding"], "NOT_BOUND");
+    assert_eq!(value["dry_run"], Value::Bool(false));
+    assert!(value.get("effective").is_none());
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "DRY_RUN_REQUIRED_FOR_OVERRIDE")
+    }));
+
+    // CFG-CLI-10: an equal-valued override still changes `origin`, so the
+    // effective fingerprint can never reproduce the file authorization, while
+    // the Profile fingerprint stays the document's.
+    let output = f.run(&[
+        "config",
+        "validate",
+        "--profile",
+        "standard",
+        "--role-effort",
+        "controller=medium",
+        "--dry-run",
+        "--json",
+    ])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["dry_run"], Value::Bool(true));
+    assert_eq!(value["authorization"], "AUTHORIZED");
+    assert_eq!(value["effective"]["origin"], "CLI_OVERRIDE");
+    assert_eq!(
+        value["profile"]["fingerprint"],
+        file["profile"]["fingerprint"]
+    );
+    assert_ne!(value["fingerprint"], file["fingerprint"]);
+    assert_eq!(
+        value["fingerprint"],
+        Value::String(effective_fingerprint(
+            value["fingerprint_input"].as_str().ok_or("input")?
+        ))
+    );
+    let input: Value = serde_json::from_str(value["fingerprint_input"].as_str().ok_or("input")?)?;
+    assert_eq!(input, value["effective"]);
+    assert_eq!(
+        value["effective"]["roles"]["R0_CONTROLLER"]["model"],
+        file["effective"]["roles"]["R0_CONTROLLER"]["model"]
+    );
+    assert_eq!(
+        value["effective"]["roles"]["R0_CONTROLLER"]["effort"],
+        file["effective"]["roles"]["R0_CONTROLLER"]["effort"]
+    );
+    assert_eq!(
+        value["effective"]["roles"]["R0_CONTROLLER"]["binding_source"],
+        "CLI_OVERRIDE"
+    );
+    assert_eq!(
+        value["provenance"]["roles.R0_CONTROLLER.effort"]["winner"],
+        "CLI_OVERRIDE"
+    );
+    assert_eq!(
+        value["provenance"]["roles.R0_CONTROLLER.binding_source"]["winner"],
+        "CLI_OVERRIDE"
+    );
+    // Only the overridden role is marked; the rest keep the file winner.
+    assert_eq!(
+        value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["binding_source"],
+        "PROFILE"
+    );
+    assert_eq!(value["sources"][0]["sha256"], file["sources"][0]["sha256"]);
+
+    // A model override adopts the Registry key's agent and provider and is
+    // still judged by the authorization predicate: R2's key is not authorized
+    // for the developer slot, and the diagnostic PASS never widens it.
+    let output = f.run(&[
+        "config",
+        "validate",
+        "--profile",
+        "standard",
+        "--role-model",
+        "developer=codex_gpt_6_2_astra",
+        "--dry-run",
+        "--json",
+    ])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "PASS");
+    assert_eq!(value["validation"], "PASS");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["binding"], "NOT_BOUND");
+    assert_eq!(
+        value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["agent"],
+        "codex"
+    );
+    assert_eq!(
+        value["effective"]["roles"]["R3_PRIMARY_DEVELOPER"]["model"],
+        "codex_gpt_6_2_astra"
+    );
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        let codes: Vec<&str> = violations
+            .iter()
+            .filter_map(|item| item["code"].as_str())
+            .collect();
+        codes.contains(&"MODEL_NOT_AUTHORIZED_FOR_ROLE")
+            && codes.contains(&"PROFILE_NOT_AUTHORIZED")
+    }));
+    Ok(())
+}
+
+#[test]
+fn diagnostic_overrides_use_one_error_vocabulary() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    let cases: [(&[&str], &str, &str); 8] = [
+        (
+            &["--role-model", "developer"],
+            "OVERRIDE_SYNTAX_INVALID",
+            "",
+        ),
+        (
+            &["--role-model", "developer="],
+            "OVERRIDE_SYNTAX_INVALID",
+            "",
+        ),
+        (
+            &["--role-model", "developer=-x"],
+            "OVERRIDE_SYNTAX_INVALID",
+            "-x",
+        ),
+        (&["--role-model", "nobody=key"], "ROLE_UNKNOWN", "nobody"),
+        (
+            &["--role-model", "R9_FINAL_AUDITOR=key"],
+            "ROLE_NOT_AUTHORIZED",
+            "R9_FINAL_AUDITOR",
+        ),
+        (
+            &["--role-model", "developer=provider/model-id"],
+            "OVERRIDE_FIELD_NOT_ALLOWED",
+            "provider/model-id",
+        ),
+        (
+            &["--role-effort", "developer=turbo"],
+            "EFFORT_UNSUPPORTED",
+            "turbo",
+        ),
+        (
+            &[
+                "--role-model",
+                "developer=opencode_glm_5_4",
+                "--role-model",
+                "complex_developer=opencode_glm_5_3_flash",
+            ],
+            "CONFIG_SOURCE_CONFLICT",
+            "",
+        ),
+    ];
+    for (case, code, leaked) in cases {
+        let mut args = vec![
+            "config",
+            "validate",
+            "--profile",
+            "standard",
+            "--dry-run",
+            "--json",
+        ];
+        args.extend_from_slice(case);
+        let output = f.run(&args)?;
+        assert_eq!(output.status.code(), Some(2), "{case:?}");
+        let body = String::from_utf8_lossy(&output.stdout).into_owned();
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["state"], "FAIL", "{case:?}");
+        assert_eq!(value["validation"], "FAIL", "{case:?}");
+        assert_eq!(value["authorization"], "NOT_AUTHORIZED", "{case:?}");
+        assert_eq!(value["stage"], "STRUCTURE", "{case:?}");
+        assert_eq!(value["binding"], "NOT_BOUND", "{case:?}");
+        assert!(value.get("effective").is_none(), "{case:?}");
+        assert!(
+            value["violations"]
+                .as_array()
+                .is_some_and(|violations| { violations.iter().any(|item| item["code"] == code) }),
+            "{case:?} must report {code}"
+        );
+        if !leaked.is_empty() {
+            assert!(!body.contains(leaked), "{case:?} must not echo {leaked}");
+            assert!(
+                !String::from_utf8_lossy(&output.stderr).contains(leaked),
+                "{case:?} must not echo {leaked} on stderr"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn authorization_commands_never_accept_overrides() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    // Baseline: no Profile is selected, so no Profile blocker is invented.
+    let output = f.run(&["gate", "--json"])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    let blockers = value["blockers"].as_array().ok_or("blockers")?;
+    assert!(!blockers.iter().any(|item| item == "PROFILE_UNBOUND"));
+    assert!(!blockers.iter().any(|item| item == "PROFILE_NOT_RESOLVED"));
+
+    // CFG-CLI-01/02: overrides are refused, never silently ignored.
+    for case in [
+        &[
+            "gate",
+            "--json",
+            "--role-model",
+            "developer=opencode_glm_5_4",
+        ][..],
+        &["gate", "--json", "--role-effort", "developer=medium"][..],
+    ] {
+        let output = f.run(case)?;
+        assert_eq!(output.status.code(), Some(2), "{case:?}");
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["decision"], "DENY");
+        assert!(
+            value["blockers"].as_array().is_some_and(|blockers| blockers
+                .iter()
+                .any(|item| item == "OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION")),
+            "{case:?}"
+        );
+    }
+    for case in [
+        &[
+            "start",
+            "--dry-run",
+            "--role-model",
+            "developer=opencode_glm_5_4",
+        ][..],
+        &["resume", "--dry-run", "--role-effort", "developer=medium"][..],
+    ] {
+        let output = f.run(case)?;
+        assert_eq!(output.status.code(), Some(2), "{case:?}");
+        let text = String::from_utf8(output.stdout)?;
+        assert!(text.contains("result = \"BLOCKED\""), "{case:?}");
+        assert!(
+            text.contains("OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION"),
+            "{case:?}"
+        );
+        assert!(text.contains("verified_launch_arguments = []"), "{case:?}");
+    }
+
+    // CFG-CLI-03/04: with no resolution, a restated name has nothing to match.
+    let output = f.run(&["gate", "--json", "--profile", "standard"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(
+        value["blockers"]
+            .as_array()
+            .is_some_and(|blockers| { blockers.iter().any(|item| item == "PROFILE_NOT_RESOLVED") })
+    );
+    Ok(())
+}
+
+#[test]
+fn selected_profile_is_bound_only_diagnostically() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    f.profile(
+        "unbound",
+        &VALID_PROFILE
+            .replace("name = \"standard\"", "name = \"unbound\"")
+            .replace(
+                "model = \"opencode_glm_5_4\"",
+                "model = \"fixture_primary\"",
+            ),
+    )?;
+    let fingerprint = profile_fingerprint(VALID_PROFILE)?;
+    let unbound_fingerprint = profile_fingerprint(
+        &VALID_PROFILE
+            .replace("name = \"standard\"", "name = \"unbound\"")
+            .replace(
+                "model = \"opencode_glm_5_4\"",
+                "model = \"fixture_primary\"",
+            ),
+    )?;
+    f.global(&allowlist_config(&["standard", "unbound"], None))?;
+    initialize_project(&f)?;
+    write_selection(&f, &selection_document("standard", &fingerprint))?;
+
+    // CFG-RT-01: the resolved Profile is authorized but the Runtime has no
+    // binding, so the gate gains exactly that blocker.
+    let output = f.run(&["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["decision"], "DENY");
+    assert!(
+        value["blockers"]
+            .as_array()
+            .is_some_and(|blockers| blockers.iter().any(|item| item == "PROFILE_UNBOUND"))
+    );
+
+    // Restating the resolved name is allowed; a different name is not.
+    let output = f.run(&["gate", "--json", "--profile", "standard"])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["blockers"].as_array().is_some_and(|blockers| {
+        blockers.iter().any(|item| item == "PROFILE_UNBOUND")
+            && !blockers
+                .iter()
+                .any(|item| item == "PROFILE_OVERRIDE_NOT_ALLOWED")
+    }));
+    let output = f.run(&["gate", "--json", "--profile", "unbound"])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["blockers"].as_array().is_some_and(|blockers| {
+        blockers
+            .iter()
+            .any(|item| item == "PROFILE_OVERRIDE_NOT_ALLOWED")
+            && !blockers.iter().any(|item| item == "PROFILE_UNBOUND")
+    }));
+
+    // A selection that does not satisfy the predicate must not fall back.
+    write_selection(&f, &selection_document("unbound", &unbound_fingerprint))?;
+    let output = f.run(&["gate", "--json"])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["blockers"].as_array().is_some_and(|blockers| {
+        blockers.iter().any(|item| item == "PROFILE_NOT_AUTHORIZED")
+            && !blockers.iter().any(|item| item == "PROFILE_UNBOUND")
+    }));
+
+    // A malformed selection file fails closed with the documented gate
+    // blocker instead of reading as "no selection".
+    write_selection(&f, &selection_document("standard", &"0".repeat(64)))?;
+    let output = f.run(&["gate", "--json"])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["blockers"].as_array().is_some_and(|blockers| {
+        blockers.iter().any(|item| item == "PROFILE_NOT_AUTHORIZED")
+            && !blockers.iter().any(|item| item == "PROFILE_UNBOUND")
+    }));
+    Ok(())
+}
+
+#[test]
+fn project_profile_selection_is_validated() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    f.profile(
+        "second",
+        &VALID_PROFILE.replace("name = \"standard\"", "name = \"second\""),
+    )?;
+    let fingerprint = profile_fingerprint(VALID_PROFILE)?;
+    let second =
+        profile_fingerprint(&VALID_PROFILE.replace("name = \"standard\"", "name = \"second\""))?;
+    assert_ne!(fingerprint, second);
+    f.global(&allowlist_config(&["standard"], None))?;
+    initialize_project(&f)?;
+    write_selection(&f, &selection_document("standard", &fingerprint))?;
+
+    // A validated selection resolves without `--profile` and is audited as a
+    // PROJECT source next to the GLOBAL one.
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["profile"]["name"], "standard");
+    assert_eq!(value["authorization"], "AUTHORIZED");
+    let sources = value["sources"].as_array().ok_or("sources")?;
+    let kinds: Vec<&str> = sources
+        .iter()
+        .filter_map(|source| source["kind"].as_str())
+        .collect();
+    assert_eq!(kinds, vec!["GLOBAL", "PROJECT", "PROFILE"]);
+    let selection_text = selection_document("standard", &fingerprint);
+    assert_eq!(
+        sources[1]["sha256"],
+        format!("{:x}", Sha256::digest(selection_text.as_bytes()))
+    );
+
+    // CFG-CFG-10: the pin is compared against the canonical content digest.
+    write_selection(&f, &selection_document("standard", &"0".repeat(64)))?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_FINGERPRINT_MISMATCH")
+    }));
+
+    // CFG-CFG-09: only globally allowed names may be selected.
+    write_selection(&f, &selection_document("second", &second))?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_NOT_ALLOWED_FOR_PROJECT")
+    }));
+
+    // CFG-CFG-14: selection may not declare roles, defaults or a policy dir.
+    write_selection(
+        &f,
+        &format!(
+            "{}[roles.R3_PRIMARY_DEVELOPER]\nmodel = \"opencode_glm_5_4\"\n",
+            selection_document("standard", &fingerprint)
+        ),
+    )?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_UNKNOWN_FIELD")
+    }));
+
+    // CFG-CFG-12: a selection file without project metadata fails closed.
+    write_selection(&f, &selection_document("standard", &fingerprint))?;
+    fs::remove_file(f.project.join(".agyflow/project.toml"))?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROJECT_NOT_INITIALIZED")
+    }));
+
+    // CFG-CFG-08: a symlinked selection leaf is refused by the NOFOLLOW open.
+    f.run(&["init"])?;
+    let elsewhere = f.temp.path().join("elsewhere-selection");
+    fs::create_dir_all(&elsewhere)?;
+    let selection_text = selection_document("standard", &fingerprint);
+    fs::write(elsewhere.join("profile.toml"), &selection_text)?;
+    let selection_path = f.project.join(".agyflow/profile.toml");
+    fs::remove_file(&selection_path)?;
+    symlink(elsewhere.join("profile.toml"), &selection_path)?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_PATH_INVALID")
+    }));
+
+    // A symlinked `.agyflow` directory is refused even earlier, by the project
+    // metadata walk, so nothing downstream can ever read through it.
+    fs::remove_file(&selection_path)?;
+    let metadata = fs::read(f.project.join(".agyflow/project.toml"))?;
+    fs::write(elsewhere.join("project.toml"), metadata)?;
+    fs::remove_dir_all(f.project.join(".agyflow"))?;
+    symlink(&elsewhere, f.project.join(".agyflow"))?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert!(
+        value.get("profile").is_none(),
+        "a linked project directory must not resolve a Profile"
+    );
+    Ok(())
+}
+
+#[test]
+fn project_selection_deny_and_global_default() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    let fingerprint = profile_fingerprint(VALID_PROFILE)?;
+    f.global("schema = 2\n")?;
+    initialize_project(&f)?;
+
+    // DENY is the default: a project selection is refused outright.
+    write_selection(&f, &selection_document("standard", &fingerprint))?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROJECT_PROFILE_NOT_ALLOWED")
+    }));
+
+    // The global default still applies when the project selects nothing.
+    fs::remove_file(f.project.join(".agyflow/profile.toml"))?;
+    f.global("schema = 2\n[profiles]\ndefault = \"standard\"\n")?;
+    let output = f.run(&["config", "validate", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["profile"]["name"], "standard");
+    assert_eq!(value["authorization"], "AUTHORIZED");
+    let sources = value["sources"].as_array().ok_or("sources")?;
+    assert!(
+        !sources.iter().any(|source| source["kind"] == "PROJECT"),
+        "a global default must not claim a project source"
+    );
+    Ok(())
+}
+
+#[test]
+fn global_schema_two_is_structured_and_fail_closed() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    // Schema 2 itself is accepted.
+    f.global("schema = 2\n")?;
+    assert!(f.run(&["status", "--json"])?.status.success());
+
+    for (text, code) in [
+        ("schema = 3\n", "GLOBAL_CONFIG_SCHEMA_UNSUPPORTED"),
+        (
+            "schema = 2\n[profiles]\nbogus = 1\n",
+            "PROFILE_UNKNOWN_FIELD",
+        ),
+        (
+            "schema = 1\n[profiles]\ndir = \"/tmp/x\"\n",
+            "PROFILE_UNKNOWN_FIELD",
+        ),
+        (
+            "schema = 2\n[profiles]\nproject_selection = \"ALLOWLIST\"\n",
+            "PROFILE_CONFIG_INVALID",
+        ),
+        (
+            "schema = 2\n[profiles]\ndefault = \"Standard\"\n",
+            "PROFILE_NAME_INVALID",
+        ),
+        (
+            "schema = 2\n[profiles]\nrequire_project_fingerprint = false\n",
+            "PROFILE_CONFIG_INVALID",
+        ),
+        (
+            "schema = 2\n[profiles]\nallowed = [\"../escape\"]\n",
+            "PROFILE_NAME_INVALID",
+        ),
+    ] {
+        f.global(text)?;
+        let output = f.run(&["status", "--json"])?;
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        let body = String::from_utf8_lossy(&output.stdout).into_owned();
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["state"], "FAIL", "{text}");
+        assert_eq!(value["error_code"], code, "{text}");
+        assert!(!body.contains("bogus"), "{text} must not echo a raw key");
+    }
+    Ok(())
+}
+
+#[test]
+fn resolve_stage_and_explain_indices_fail_closed() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    // A missing Registry cannot be silently treated as "no model rules".
+    fs::remove_file(f.policies.join("MODEL_REGISTRY.yaml"))?;
+    let output = f.run(&["config", "validate", "--profile", "standard", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["state"], "FAIL");
+    assert_eq!(value["stage"], "RESOLVE");
+    assert_eq!(value["pending"], serde_json::json!(["AUTHORIZE", "BIND"]));
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["binding"], "NOT_BOUND");
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        violations
+            .iter()
+            .any(|item| item["code"] == "PROFILE_NOT_AUTHORIZED" && item["path"] == "registry")
+    }));
+    Ok(())
+}
+
+#[test]
+fn explain_rejects_out_of_range_indices() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    for field in [
+        "roles.R3_PRIMARY_DEVELOPER.fallbacks.9",
+        "roles.R3_PRIMARY_DEVELOPER.fallbacks.0.model.extra",
+    ] {
+        let output = f.run(&[
+            "config",
+            "explain",
+            "--profile",
+            "standard",
+            "--field",
+            field,
+            "--json",
+        ])?;
+        assert_eq!(output.status.code(), Some(2), "{field}");
+        let value: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(value["state"], "FAIL", "{field}");
+        assert_eq!(value["authorization"], "NOT_AUTHORIZED", "{field}");
+        assert!(value["violations"].as_array().is_some_and(|violations| {
+            violations
+                .iter()
+                .any(|item| item["code"] == "CONFIG_FIELD_UNKNOWN")
+        }));
+    }
+    Ok(())
+}
+
+#[test]
+fn profiles_list_reports_selection_state() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    f.profile(
+        "second",
+        &VALID_PROFILE.replace("name = \"standard\"", "name = \"second\""),
+    )?;
+    let fingerprint = profile_fingerprint(VALID_PROFILE)?;
+    f.global(&allowlist_config(&["standard"], None))?;
+    initialize_project(&f)?;
+    write_selection(&f, &selection_document("standard", &fingerprint))?;
+
+    let output = f.run(&["profiles", "list", "--json"])?;
+    assert_eq!(output.status.code(), Some(0));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    // Listing is a structure view: it never claims a dispatch authorization.
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(value["binding"], "NOT_BOUND");
+    let profiles = value["profiles"].as_array().ok_or("profiles")?;
+    let standard = profiles
+        .iter()
+        .find(|entry| entry["name"] == "standard")
+        .ok_or("standard")?;
+    assert_eq!(standard["selected"], Value::Bool(true));
+    assert_eq!(standard["allowed_for_project"], Value::Bool(true));
+    assert_eq!(standard["authorization"], "AUTHORIZED");
+    let second = profiles
+        .iter()
+        .find(|entry| entry["name"] == "second")
+        .ok_or("second")?;
+    assert_eq!(second["selected"], Value::Bool(false));
+    assert_eq!(second["allowed_for_project"], Value::Bool(false));
+    Ok(())
+}
+
+#[test]
+fn doctor_reports_a_profile_as_diagnostic_only() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    let plain: Value = serde_json::from_slice(&f.run(&["doctor", "--json"])?.stdout)?;
+    for key in ["profile_binding", "effective_fingerprint", "authorization"] {
+        assert!(plain.get(key).is_none(), "{key} must be opt-in");
+    }
+    assert_eq!(plain["launch"], "BLOCKED");
+
+    let output = f.run(&["doctor", "--json", "--profile", "standard"])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["profile_binding"], "DIAGNOSTIC_ONLY");
+    assert_eq!(value["authorization"], "AUTHORIZED");
+    assert_eq!(
+        value["effective_fingerprint"].as_str().map(str::len),
+        Some(64)
+    );
+    assert_eq!(value["launch"], "BLOCKED");
+    Ok(())
+}
+
+#[test]
+fn overrides_cannot_bypass_mandatory_constraints() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    f.profile("standard", VALID_PROFILE)?;
+    // R8 mandates `high`; an override is reported, never silently corrected,
+    // and the authorization predicate still withholds the pass.
+    let output = f.run(&[
+        "config",
+        "validate",
+        "--profile",
+        "standard",
+        "--role-effort",
+        "reviewer=low",
+        "--dry-run",
+        "--json",
+    ])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["validation"], "PASS");
+    assert_eq!(value["authorization"], "NOT_AUTHORIZED");
+    assert_eq!(
+        value["effective"]["roles"]["R8_INDEPENDENT_REVIEWER"]["effort"],
+        "low"
+    );
+    assert!(value["violations"].as_array().is_some_and(|violations| {
+        let codes: Vec<&str> = violations
+            .iter()
+            .filter_map(|item| item["code"].as_str())
+            .collect();
+        codes.contains(&"EFFORT_CONSTRAINT_CONFLICT") && codes.contains(&"PROFILE_NOT_AUTHORIZED")
+    }));
+    Ok(())
+}

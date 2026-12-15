@@ -11,13 +11,15 @@ use crate::{
     agents::{self, Capability},
     config::{self, Config},
     constraints, contract,
-    effective::{self, Effective, EffectiveConfig, PolicyRef, Provenance},
+    effective::{self, Effective, EffectiveConfig, EffectiveOrigin, PolicyRef, Provenance},
     gate,
+    overrides::Overrides,
     policy::{self, Policy},
     probe::{self, Probe, Tool},
     profile,
     project::{self, Project},
     registry, runtime_adapter,
+    selection::{self, Selection},
 };
 
 #[derive(Parser)]
@@ -34,7 +36,7 @@ impl Args {
     pub const fn json(&self) -> bool {
         matches!(
             self.command,
-            Some(Command::Doctor { json: true })
+            Some(Command::Doctor { json: true, .. })
                 | Some(Command::Status { json: true })
                 | Some(Command::Policy { json: true })
                 | Some(Command::Gate { json: true, .. })
@@ -66,6 +68,9 @@ enum Command {
     Doctor {
         #[arg(long)]
         json: bool,
+        /// Resolve this Profile as a diagnostic only
+        #[arg(long)]
+        profile: Option<String>,
     },
     /// Initialize this worktree's local metadata
     Init,
@@ -89,6 +94,15 @@ enum Command {
         /// Git revision to bind; defaults to the current HEAD
         #[arg(long)]
         revision: Option<String>,
+        /// Diagnostic-only; rejected by authorization commands
+        #[arg(long = "role-model", value_name = "ROLE=KEY")]
+        role_model: Vec<String>,
+        /// Diagnostic-only; rejected by authorization commands
+        #[arg(long = "role-effort", value_name = "ROLE=EFFORT")]
+        role_effort: Vec<String>,
+        /// Restate the resolved Profile; a mismatch is rejected
+        #[arg(long)]
+        profile: Option<String>,
     },
     /// Print the Runtime interface contract
     Contract {
@@ -124,11 +138,29 @@ enum Command {
     Start {
         #[arg(long)]
         dry_run: bool,
+        /// Diagnostic-only; rejected by authorization commands
+        #[arg(long = "role-model", value_name = "ROLE=KEY")]
+        role_model: Vec<String>,
+        /// Diagnostic-only; rejected by authorization commands
+        #[arg(long = "role-effort", value_name = "ROLE=EFFORT")]
+        role_effort: Vec<String>,
+        /// Restate the resolved Profile; a mismatch is rejected
+        #[arg(long)]
+        profile: Option<String>,
     },
     /// Check whether an existing dedicated native session can be resumed
     Resume {
         #[arg(long)]
         dry_run: bool,
+        /// Diagnostic-only; rejected by authorization commands
+        #[arg(long = "role-model", value_name = "ROLE=KEY")]
+        role_model: Vec<String>,
+        /// Diagnostic-only; rejected by authorization commands
+        #[arg(long = "role-effort", value_name = "ROLE=EFFORT")]
+        role_effort: Vec<String>,
+        /// Restate the resolved Profile; a mismatch is rejected
+        #[arg(long)]
+        profile: Option<String>,
     },
 }
 
@@ -136,28 +168,55 @@ enum Command {
 enum ConfigCommand {
     /// Resolve a Profile and report the full validation pipeline
     Validate {
-        /// Profile name under $XDG_CONFIG_HOME/agyflow/profiles
+        /// Profile name under the configured Profiles directory
         #[arg(long)]
         profile: Option<String>,
+        /// Override one role model with a Registry key
+        #[arg(long = "role-model", value_name = "ROLE=KEY")]
+        role_model: Vec<String>,
+        /// Override one role reasoning effort
+        #[arg(long = "role-effort", value_name = "ROLE=EFFORT")]
+        role_effort: Vec<String>,
+        /// Required when overrides are present
+        #[arg(long)]
+        dry_run: bool,
         #[arg(long)]
         json: bool,
     },
     /// Print the Effective Configuration of a Profile
     Show {
-        /// Profile name under $XDG_CONFIG_HOME/agyflow/profiles
+        /// Profile name under the configured Profiles directory
         #[arg(long)]
         profile: Option<String>,
+        /// Override one role model with a Registry key
+        #[arg(long = "role-model", value_name = "ROLE=KEY")]
+        role_model: Vec<String>,
+        /// Override one role reasoning effort
+        #[arg(long = "role-effort", value_name = "ROLE=EFFORT")]
+        role_effort: Vec<String>,
+        /// Required when overrides are present
+        #[arg(long)]
+        dry_run: bool,
         #[arg(long)]
         json: bool,
     },
     /// Explain the source of one Effective Configuration field
     Explain {
-        /// Profile name under $XDG_CONFIG_HOME/agyflow/profiles
+        /// Profile name under the configured Profiles directory
         #[arg(long)]
         profile: Option<String>,
         /// Dotted field path, for example roles.R3_PRIMARY_DEVELOPER.model
         #[arg(long)]
         field: String,
+        /// Override one role model with a Registry key
+        #[arg(long = "role-model", value_name = "ROLE=KEY")]
+        role_model: Vec<String>,
+        /// Override one role reasoning effort
+        #[arg(long = "role-effort", value_name = "ROLE=EFFORT")]
+        role_effort: Vec<String>,
+        /// Required when overrides are present
+        #[arg(long)]
+        dry_run: bool,
         #[arg(long)]
         json: bool,
     },
@@ -196,6 +255,30 @@ pub enum Error {
     Output,
 }
 
+impl Error {
+    /// Stable code for the structured JSON error envelope, drawn only from the
+    /// frozen Schema §8.1 vocabulary. Infrastructure failures with no frozen
+    /// term keep the human `error` string and omit the key rather than
+    /// inventing a code.
+    const fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::Config(config::Error::SchemaUnsupported) => {
+                Some("GLOBAL_CONFIG_SCHEMA_UNSUPPORTED")
+            }
+            Self::Config(config::Error::UnknownField) => Some("PROFILE_UNKNOWN_FIELD"),
+            Self::Config(config::Error::ConfigInvalid) => Some("PROFILE_CONFIG_INVALID"),
+            Self::Config(config::Error::NameInvalid) => Some("PROFILE_NAME_INVALID"),
+            Self::Config(config::Error::Schema) => Some("PROFILE_SCHEMA_INVALID"),
+            Self::Config(config::Error::Home)
+            | Self::Config(config::Error::Read)
+            | Self::Config(config::Error::PolicyDir)
+            | Self::Project(_)
+            | Self::PolicyOverride
+            | Self::Output => None,
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Status<'a> {
     project: &'a Project,
@@ -216,6 +299,12 @@ struct Doctor<'a> {
     model_availability: &'static str,
     native_plugin: &'static str,
     launch: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile_binding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effective_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    authorization: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -346,7 +435,13 @@ struct Launch<'a> {
 
 pub fn report_error(error: &Error, json: bool) {
     if json && !matches!(error, Error::Output) {
-        let value = serde_json::json!({ "state": "FAIL", "error": error.to_string() });
+        let mut value = serde_json::json!({
+            "state": "FAIL",
+            "error": error.to_string()
+        });
+        if let (Some(code), Some(object)) = (error.code(), value.as_object_mut()) {
+            object.insert("error_code".to_owned(), serde_json::Value::from(code));
+        }
         if emit(&value, true, 2).is_ok() {
             return;
         }
@@ -391,6 +486,17 @@ pub fn run(args: Args) -> Result<u8, Error> {
             .is_none()
             .then_some("agyflow start --dry-run or agyflow doctor"),
     };
+    // Only commands that can observe a Profile read the selection file.
+    // Everything else keeps its pre-existing behaviour and blocker bytes.
+    let selection = match &args.command {
+        Some(Command::Config { .. })
+        | Some(Command::Gate { .. })
+        | Some(Command::Start { .. })
+        | Some(Command::Resume { .. })
+        | Some(Command::Profiles { .. })
+        | Some(Command::Doctor { .. }) => selection::resolve(&config, &project, initialized),
+        _ => Ok(Selection::none()),
+    };
     match args.command {
         None | Some(Command::Status { json: false }) => emit(&status, false, 0),
         Some(Command::Status { json: true }) => emit(&status, true, 0),
@@ -404,13 +510,16 @@ pub fn run(args: Args) -> Result<u8, Error> {
             json,
             role,
             revision,
+            role_model,
+            role_effort,
+            profile,
         }) => {
             let role = role.as_deref().unwrap_or("developer");
             let revision = revision
                 .as_deref()
                 .or(project.revision.as_deref())
                 .unwrap_or("");
-            let decision = gate::evaluate(
+            let mut decision = gate::evaluate(
                 &policy,
                 &project,
                 initialized,
@@ -418,26 +527,80 @@ pub fn run(args: Args) -> Result<u8, Error> {
                 revision,
                 &runtime_adapter::UnavailableRuntime,
             );
+            let overrides_present = !role_model.is_empty() || !role_effort.is_empty();
+            for blocker in authorization_profile_blockers(
+                &config,
+                &policy,
+                &selection,
+                profile.as_deref(),
+                overrides_present,
+            ) {
+                if !decision.blockers.iter().any(|existing| existing == blocker) {
+                    decision.blockers.push(blocker.to_owned());
+                }
+            }
+            if !decision.blockers.is_empty() {
+                decision.decision = "DENY";
+            }
             let code = if decision.decision == "ALLOW" { 0 } else { 2 };
             emit(&decision, json, code)
         }
         Some(Command::Contract { json }) => emit(&contract::document(), json, 0),
         Some(Command::Config { command }) => match command {
-            ConfigCommand::Validate { profile, json } => {
-                validate(&config, &policy, profile.as_deref(), json)
-            }
-            ConfigCommand::Show { profile, json } => {
-                show(&config, &policy, profile.as_deref(), json)
-            }
+            ConfigCommand::Validate {
+                profile,
+                role_model,
+                role_effort,
+                dry_run,
+                json,
+            } => validate(
+                &config,
+                &policy,
+                &selection,
+                profile.as_deref(),
+                &role_model,
+                &role_effort,
+                dry_run,
+                json,
+            ),
+            ConfigCommand::Show {
+                profile,
+                role_model,
+                role_effort,
+                dry_run,
+                json,
+            } => show(
+                &config,
+                &policy,
+                &selection,
+                profile.as_deref(),
+                &role_model,
+                &role_effort,
+                dry_run,
+                json,
+            ),
             ConfigCommand::Explain {
                 profile,
                 field,
+                role_model,
+                role_effort,
+                dry_run,
                 json,
-            } => explain(&config, &policy, profile.as_deref(), &field, json),
+            } => explain(
+                &config,
+                &policy,
+                &selection,
+                profile.as_deref(),
+                &field,
+                &role_model,
+                &role_effort,
+                dry_run,
+                json,
+            ),
         },
         Some(Command::Profiles {
             command: ListCommand::List { json },
-        }) => profiles_list(&config, &policy, json),
+        }) => profiles_list(&config, &policy, &selection, json),
         Some(Command::Roles {
             command: ListCommand::List { json },
         }) => roles_list(json),
@@ -447,7 +610,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
         Some(Command::Models {
             command: ModelsCommand::List { role, json },
         }) => models_list(&config, role.as_deref(), json),
-        Some(Command::Doctor { json }) => {
+        Some(Command::Doctor { json, profile }) => {
             let cli = [
                 (Tool::Antigravity, &config.cli.agy),
                 (Tool::OpenCode, &config.cli.opencode),
@@ -460,6 +623,24 @@ pub fn run(args: Args) -> Result<u8, Error> {
                     &project.root,
                 )
             });
+            let (profile_binding, effective_fingerprint, authorization) = match profile.as_deref() {
+                Some(name) => {
+                    let (report, _) = pipeline(
+                        &config,
+                        &policy,
+                        "doctor",
+                        &selection,
+                        Some(name),
+                        &Overrides::default(),
+                    );
+                    (
+                        Some("DIAGNOSTIC_ONLY"),
+                        report.fingerprint,
+                        Some(report.authorization),
+                    )
+                }
+                None => (None, None, None),
+            };
             let fail = policy.validation() != "PASS"
                 || policy.runtime.binding != "PASS"
                 || cli.iter().any(|probe| probe.state == "FAIL");
@@ -473,13 +654,114 @@ pub fn run(args: Args) -> Result<u8, Error> {
                     model_availability: "UNVERIFIED",
                     native_plugin: "UNVERIFIED",
                     launch: "BLOCKED",
+                    profile_binding,
+                    effective_fingerprint,
+                    authorization,
                 },
                 json,
                 if fail { 2 } else { 0 },
             )
         }
-        Some(Command::Start { dry_run }) => launch(status, &config, "start", dry_run),
-        Some(Command::Resume { dry_run }) => launch(status, &config, "resume", dry_run),
+        Some(Command::Start {
+            dry_run,
+            role_model,
+            role_effort,
+            profile,
+        }) => {
+            let overrides_present = !role_model.is_empty() || !role_effort.is_empty();
+            let blockers = authorization_profile_blockers(
+                &config,
+                &policy,
+                &selection,
+                profile.as_deref(),
+                overrides_present,
+            );
+            launch(status, &config, "start", dry_run, blockers)
+        }
+        Some(Command::Resume {
+            dry_run,
+            role_model,
+            role_effort,
+            profile,
+        }) => {
+            let overrides_present = !role_model.is_empty() || !role_effort.is_empty();
+            let blockers = authorization_profile_blockers(
+                &config,
+                &policy,
+                &selection,
+                profile.as_deref(),
+                overrides_present,
+            );
+            launch(status, &config, "resume", dry_run, blockers)
+        }
+    }
+}
+
+type SelectionResult = Result<Selection, Vec<profile::Violation>>;
+
+/// Adds only the Profile-related blockers the CLI contract allows. With no
+/// selection and no override flag the result is empty, so `gate`/`start`/
+/// `resume` output is byte-for-byte unchanged.
+fn authorization_profile_blockers(
+    config: &Config,
+    policy: &Policy,
+    selection: &SelectionResult,
+    explicit: Option<&str>,
+    overrides_present: bool,
+) -> Vec<&'static str> {
+    let mut blockers = Vec::new();
+    if overrides_present {
+        add_blocker(&mut blockers, "OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION");
+    }
+    let selected = match selection {
+        // A selection defect is not "nothing selected": the gate keeps its
+        // documented Profile blocker rather than extending the gate vocabulary
+        // with every parsing code. `config validate` reports the detail.
+        Err(_) => {
+            add_blocker(&mut blockers, "PROFILE_NOT_AUTHORIZED");
+            return blockers;
+        }
+        Ok(selection) => selection,
+    };
+    let mut restated = false;
+    if let Some(name) = explicit {
+        match &selected.name {
+            None => add_blocker(&mut blockers, "PROFILE_NOT_RESOLVED"),
+            Some(selected) if selected != name => {
+                add_blocker(&mut blockers, "PROFILE_OVERRIDE_NOT_ALLOWED");
+            }
+            Some(_) => restated = true,
+        }
+    }
+    let name = explicit
+        .map(str::to_owned)
+        .or_else(|| selected.name.clone());
+    if (restated || explicit.is_none())
+        && let Some(name) = name
+    {
+        let (report, _) = pipeline(
+            config,
+            policy,
+            "authorization",
+            selection,
+            Some(&name),
+            &Overrides::default(),
+        );
+        add_blocker(
+            &mut blockers,
+            if report.authorization == "AUTHORIZED" {
+                "PROFILE_UNBOUND"
+            } else {
+                "PROFILE_NOT_AUTHORIZED"
+            },
+        );
+    }
+    blockers
+}
+
+fn add_blocker(blockers: &mut Vec<&'static str>, code: &'static str) {
+    if !blockers.contains(&code) {
+        blockers.push(code);
     }
 }
 
@@ -542,7 +824,9 @@ fn pipeline(
     config: &Config,
     policy: &Policy,
     command: &'static str,
-    name: Option<&str>,
+    selection: &SelectionResult,
+    explicit: Option<&str>,
+    overrides: &Overrides,
 ) -> (ConfigReport, Option<EffectiveConfig>) {
     let mut report = empty_report(command);
     if let Some((path, sha256)) = &config.global_source {
@@ -554,12 +838,37 @@ fn pipeline(
         });
     }
     report.policy = Some(policy_summary(policy));
+    // The project selection is only an input when it produced the name; an
+    // explicit `--profile` supersedes it, so its bytes are not claimed.
+    if explicit.is_none()
+        && let Ok(selection) = selection
+        && let Some(project) = &selection.project
+    {
+        report.sources.push(profile::Source {
+            kind: "PROJECT",
+            id: None,
+            path: project.path.clone(),
+            sha256: project.sha256.clone(),
+        });
+    }
+    let name = match explicit {
+        Some(name) => Some(name.to_owned()),
+        None => match selection {
+            Ok(selection) => selection.name.clone(),
+            Err(violations) => {
+                report.state = "FAIL";
+                report.validation = "FAIL";
+                report.violations = violations.clone();
+                return (report, None);
+            }
+        },
+    };
     let Some(name) = name else {
         // Nothing was read, so nothing can be reported as valid.
         fail(&mut report, "PROFILE_NOT_RESOLVED", "profile");
         return (report, None);
     };
-    let (parsed, path) = match profile::load(name) {
+    let (mut parsed, path) = match profile::load_at(&config.profiles.dir, &name) {
         Ok(loaded) => loaded,
         Err(profile::LoadError::Invalid(violations)) => {
             report.state = "FAIL";
@@ -576,6 +885,8 @@ fn pipeline(
             return (report, None);
         }
     };
+    // The Profile fingerprint covers the file document; CLI overrides must not
+    // change it (CLI contract §5).
     let fingerprint = profile::fingerprint(&parsed);
     report.sources.push(profile::Source {
         kind: "PROFILE",
@@ -606,7 +917,20 @@ fn pipeline(
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "policy");
         return (report, None);
     };
-    let Ok(resolved) = effective::resolve(&parsed, &registry, &constraints, policy_ref) else {
+    let changed = overrides.apply(&mut parsed, &registry);
+    let origin = if changed.is_empty() {
+        EffectiveOrigin::File
+    } else {
+        EffectiveOrigin::CliOverride
+    };
+    let Ok(resolved) = effective::resolve_with(
+        &parsed,
+        &registry,
+        &constraints,
+        policy_ref,
+        origin,
+        &changed,
+    ) else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "authorization");
         return (report, None);
     };
@@ -624,14 +948,91 @@ fn pipeline(
     (report, Some(resolved))
 }
 
-fn validate(config: &Config, policy: &Policy, name: Option<&str>, json: bool) -> Result<u8, Error> {
-    let (report, _) = pipeline(config, policy, "config.validate", name);
+/// Parses diagnostic overrides and enforces the `--dry-run` latch. A failure
+/// returns a complete report at the STRUCTURE stage so the caller can emit it
+/// with exit code 2 without reading a Profile.
+// A failed override parse returns a complete STRUCTURE report; boxing it keeps
+// the common success path small.
+fn diagnostic_overrides(
+    config: &Config,
+    policy: &Policy,
+    command: &'static str,
+    models: &[String],
+    efforts: &[String],
+    dry_run: bool,
+) -> Result<Overrides, Box<ConfigReport>> {
+    let mut report = empty_report(command);
+    if let Some((path, sha256)) = &config.global_source {
+        report.sources.push(profile::Source {
+            kind: "GLOBAL",
+            id: None,
+            path: path.to_string_lossy().into_owned(),
+            sha256: sha256.clone(),
+        });
+    }
+    report.policy = Some(policy_summary(policy));
+    match Overrides::parse(models, efforts) {
+        Ok(overrides) if overrides.is_empty() || dry_run => Ok(overrides),
+        Ok(_) => {
+            report.dry_run = false;
+            fail(&mut report, "DRY_RUN_REQUIRED_FOR_OVERRIDE", "dry_run");
+            Err(Box::new(report))
+        }
+        Err(violations) => {
+            report.state = "FAIL";
+            report.validation = "FAIL";
+            report.violations = violations;
+            Err(Box::new(report))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate(
+    config: &Config,
+    policy: &Policy,
+    selection: &SelectionResult,
+    name: Option<&str>,
+    models: &[String],
+    efforts: &[String],
+    dry_run: bool,
+    json: bool,
+) -> Result<u8, Error> {
+    let overrides =
+        match diagnostic_overrides(config, policy, "config.validate", models, efforts, dry_run) {
+            Ok(overrides) => overrides,
+            Err(report) => return emit(&report, json, 2),
+        };
+    let (report, _) = pipeline(
+        config,
+        policy,
+        "config.validate",
+        selection,
+        name,
+        &overrides,
+    );
     let code = u8::from(report.validation != "PASS" || report.authorization != "AUTHORIZED") * 2;
     emit(&report, json, code)
 }
 
-fn show(config: &Config, policy: &Policy, name: Option<&str>, json: bool) -> Result<u8, Error> {
-    let (mut report, resolved) = pipeline(config, policy, "config.show", name);
+#[allow(clippy::too_many_arguments)]
+fn show(
+    config: &Config,
+    policy: &Policy,
+    selection: &SelectionResult,
+    name: Option<&str>,
+    models: &[String],
+    efforts: &[String],
+    dry_run: bool,
+    json: bool,
+) -> Result<u8, Error> {
+    let overrides =
+        match diagnostic_overrides(config, policy, "config.show", models, efforts, dry_run) {
+            Ok(overrides) => overrides,
+            Err(report) => return emit(&report, json, 2),
+        };
+    let (mut report, resolved) =
+        pipeline(config, policy, "config.show", selection, name, &overrides);
     if !json {
         // The text view stays a binding summary; provenance detail is JSON-only.
         report.provenance = None;
@@ -643,14 +1044,31 @@ fn show(config: &Config, policy: &Policy, name: Option<&str>, json: bool) -> Res
     emit(&report, json, code)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn explain(
     config: &Config,
     policy: &Policy,
+    selection: &SelectionResult,
     name: Option<&str>,
     field: &str,
+    models: &[String],
+    efforts: &[String],
+    dry_run: bool,
     json: bool,
 ) -> Result<u8, Error> {
-    let (mut report, resolved) = pipeline(config, policy, "config.explain", name);
+    let overrides =
+        match diagnostic_overrides(config, policy, "config.explain", models, efforts, dry_run) {
+            Ok(overrides) => overrides,
+            Err(report) => return emit(&report, json, 2),
+        };
+    let (mut report, resolved) = pipeline(
+        config,
+        policy,
+        "config.explain",
+        selection,
+        name,
+        &overrides,
+    );
     let Some(resolved) = resolved else {
         return emit(&report, json, 2);
     };
@@ -706,7 +1124,12 @@ fn lookup_path<'a>(value: &'a serde_json::Value, field: &str) -> Option<&'a serd
     })
 }
 
-fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Error> {
+fn profiles_list(
+    config: &Config,
+    policy: &Policy,
+    selection: &SelectionResult,
+    json: bool,
+) -> Result<u8, Error> {
     let mut report = empty_report("profiles.list");
     report.stage = "STRUCTURE";
     report.pending = Vec::new();
@@ -720,7 +1143,26 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
         });
     }
     report.policy = Some(policy_summary(policy));
-    let names = match profile::list_names() {
+    if let Ok(selection) = selection
+        && let Some(project) = &selection.project
+    {
+        report.sources.push(profile::Source {
+            kind: "PROJECT",
+            id: None,
+            path: project.path.clone(),
+            sha256: project.sha256.clone(),
+        });
+    }
+    let selected = match selection {
+        Ok(selection) => selection.name.clone(),
+        Err(violations) => {
+            report.state = "FAIL";
+            report.validation = "FAIL";
+            report.violations = violations.clone();
+            None
+        }
+    };
+    let names = match profile::list_names_at(&config.profiles.dir) {
         Ok(names) => names,
         // Enumeration is all-or-nothing: any failure would otherwise read as
         // "no Profiles" and pass.
@@ -730,7 +1172,7 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
         }
     };
     // Resolve every parseable Profile so `authorization` is the resolver's
-    // answer, not a placeholder. Selection itself waits for global schema 2.
+    // answer, not a placeholder.
     let registry = policy::registry(config);
     let constraints = constraints::load().ok();
     if constraints.is_some() {
@@ -742,14 +1184,16 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
     let policy_ref = PolicyRef::new(policy);
     let mut profiles = Vec::new();
     for (name, path) in names {
-        match profile::load(&name) {
+        let allowed_for_project = selection::allowed_for_project(config, &name);
+        let is_selected = selected.as_deref() == Some(name.as_str());
+        match profile::load_at(&config.profiles.dir, &name) {
             Ok((parsed, _)) => {
                 let mut entry = ProfileEntry {
                     name,
                     path,
                     fingerprint: Some(profile::fingerprint(&parsed)),
-                    selected: false,
-                    allowed_for_project: false,
+                    selected: is_selected,
+                    allowed_for_project,
                     validation: "PASS",
                     authorization: "NOT_AUTHORIZED",
                     violations: Vec::new(),
@@ -777,8 +1221,8 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
                 name,
                 path,
                 fingerprint: None,
-                selected: false,
-                allowed_for_project: false,
+                selected: is_selected,
+                allowed_for_project,
                 validation: "FAIL",
                 authorization: "NOT_AUTHORIZED",
                 violations,
@@ -787,8 +1231,8 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
                 name,
                 path,
                 fingerprint: None,
-                selected: false,
-                allowed_for_project: false,
+                selected: is_selected,
+                allowed_for_project,
                 validation: "FAIL",
                 authorization: "NOT_AUTHORIZED",
                 violations: vec![profile::Violation {
@@ -800,8 +1244,8 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
                 name,
                 path,
                 fingerprint: None,
-                selected: false,
-                allowed_for_project: false,
+                selected: is_selected,
+                allowed_for_project,
                 validation: "FAIL",
                 authorization: "NOT_AUTHORIZED",
                 violations: vec![profile::Violation {
@@ -812,7 +1256,8 @@ fn profiles_list(config: &Config, policy: &Policy, json: bool) -> Result<u8, Err
         }
     }
     report.profiles = Some(profiles);
-    emit(&report, json, 0)
+    let code = if report.validation == "PASS" { 0 } else { 2 };
+    emit(&report, json, code)
 }
 
 fn roles_list(json: bool) -> Result<u8, Error> {
@@ -860,10 +1305,7 @@ fn agents_list(config: &Config, project: &Project, json: bool) -> Result<u8, Err
         let Some(tool) = cli_tool(agent.cli) else {
             // The frozen table only holds reviewed CLIs; if it grows, report
             // the gap instead of probing another tool's configured path.
-            violations.push(profile::Violation {
-                code: "AGENT_UNREGISTERED",
-                path: format!("agents.{}", agent.cli),
-            });
+            violations.push(unregistered_agent(agent.cli));
             continue;
         };
         let configured = match tool {
@@ -911,6 +1353,13 @@ fn cli_tool(cli: &str) -> Option<Tool> {
         "opencode" => Some(Tool::OpenCode),
         "codex" => Some(Tool::Codex),
         _ => None,
+    }
+}
+
+fn unregistered_agent(cli: &str) -> profile::Violation {
+    profile::Violation {
+        code: "AGENT_UNREGISTERED",
+        path: format!("agents.{cli}"),
     }
 }
 
@@ -981,6 +1430,7 @@ fn launch(
     config: &Config,
     mode: &'static str,
     dry_run: bool,
+    profile_blockers: Vec<&'static str>,
 ) -> Result<u8, Error> {
     let executable = probe::resolve(
         Tool::Antigravity,
@@ -1006,6 +1456,7 @@ fn launch(
         blockers
             .push("No verified Runtime session reference tied to project, policy and Git revision");
     }
+    blockers.extend(profile_blockers);
     // The installed Runtime has no verified handoff API. Do not construct a
     // process or accept a caller-supplied session as a substitute.
     emit(
@@ -1057,4 +1508,17 @@ fn print_fields(writer: &mut impl Write, key: &str, value: &serde_json::Value) -
 
 fn write_line(line: &str) -> Result<(), Error> {
     writeln!(io::stdout().lock(), "{line}").map_err(|_| Error::Output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unregistered_agents_are_reported_with_their_symbolic_path() {
+        assert!(cli_tool("mystery").is_none());
+        let violation = unregistered_agent("mystery");
+        assert_eq!(violation.code, "AGENT_UNREGISTERED");
+        assert_eq!(violation.path, "agents.mystery");
+    }
 }

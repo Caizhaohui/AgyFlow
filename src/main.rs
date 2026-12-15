@@ -5,6 +5,7 @@ mod constraints;
 mod contract;
 mod effective;
 mod gate;
+mod overrides;
 mod policy;
 mod probe;
 mod profile;
@@ -13,6 +14,7 @@ mod project_metadata;
 mod registry;
 mod runtime;
 mod runtime_adapter;
+mod selection;
 
 use std::{ffi::OsStr, io::Write, process::ExitCode};
 
