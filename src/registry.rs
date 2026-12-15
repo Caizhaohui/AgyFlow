@@ -173,6 +173,7 @@ impl Registry {
             excluded.segments().any(|entry| {
                 entry == model.cli
                     || entry == model.model_id
+                    || has_provider(model, entry)
                     || explicit_provider.is_some_and(|provider| {
                         entry == provider
                             || entry
@@ -378,6 +379,14 @@ excluded_providers:
         let mut provider_model = model("opencode", "deepseek-v4-pro");
         provider_model.provider = Some("deepseek".to_string());
         assert!(qualified.is_excluded(&provider_model));
+        let bare_doc = DOC.replace(
+            "  - provider: \"cursor / cursor/* / omo/*-free\"",
+            "  - provider: \"opencode-go\"",
+        );
+        let bare = parse(&bare_doc).expect("bare exclusion registry");
+        let mut bare_model = model("opencode", "opencode-go/glm");
+        bare_model.provider = Some("fixture".to_string());
+        assert!(bare.is_excluded(&bare_model));
     }
 
     #[test]

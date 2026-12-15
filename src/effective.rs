@@ -714,7 +714,12 @@ fn resolve_role(
             );
         }
         let capabilities = effective_capabilities(slot, &entry.capabilities);
-        check_capabilities(&entry.agent, &capabilities, &entry_path, violations);
+        if !check_capabilities(&entry.agent, &capabilities, &entry_path, violations) {
+            violations.push(violation(
+                "FALLBACK_UNAUTHORIZED",
+                format!("{entry_path}.required_capabilities"),
+            ));
+        }
         if slot == "R8_INDEPENDENT_REVIEWER" && entry.agent == "codex" {
             violations.push(violation(
                 "REVIEWER_FALLBACK_MUST_BE_NON_GPT",
@@ -859,23 +864,31 @@ fn check_capabilities(
     capabilities: &[String],
     path: &str,
     violations: &mut Vec<Violation>,
-) {
+) -> bool {
     let Some(agent) = agents::lookup(agent) else {
-        return;
+        return true;
     };
+    let mut ok = true;
     for capability in capabilities {
         match agent.capability(capability) {
             Some(Capability::Verified) => {}
-            Some(Capability::Declared | Capability::Unverified) => violations.push(violation(
-                "CAPABILITY_UNVERIFIED",
-                format!("{path}.required_capabilities"),
-            )),
-            None => violations.push(violation(
-                "CAPABILITY_MISSING",
-                format!("{path}.required_capabilities"),
-            )),
+            Some(Capability::Declared | Capability::Unverified) => {
+                ok = false;
+                violations.push(violation(
+                    "CAPABILITY_UNVERIFIED",
+                    format!("{path}.required_capabilities"),
+                ));
+            }
+            None => {
+                ok = false;
+                violations.push(violation(
+                    "CAPABILITY_MISSING",
+                    format!("{path}.required_capabilities"),
+                ));
+            }
         }
     }
+    ok
 }
 
 /// Default lower bounds from Schema §3.4.
@@ -1672,6 +1685,21 @@ effort = "high"
             );
             assert_eq!(config.authorization, "NOT_AUTHORIZED", "{capability}");
         }
+    }
+
+    #[test]
+    fn fallback_capability_gaps_also_report_fallback_unauthorized() {
+        let registry = registry();
+        let doc = PROFILE.replace(
+            "[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"opencode_gemini_4_hydrogen\"",
+            "[[roles.R3_PRIMARY_DEVELOPER.fallbacks]]\nagent = \"opencode\"\nprovider = \"google\"\nmodel = \"opencode_gemini_4_hydrogen\"\nrequired_capabilities = [\"model_call\", \"worktree_write\", \"effort_control\"]",
+        );
+        assert_ne!(doc, PROFILE);
+        let config = resolve_profile(&doc, &registry);
+        let found = codes(&config);
+        assert!(found.contains(&"CAPABILITY_UNVERIFIED"), "{found:?}");
+        assert!(found.contains(&"FALLBACK_UNAUTHORIZED"), "{found:?}");
+        assert_eq!(config.authorization, "NOT_AUTHORIZED");
     }
 
     #[test]
@@ -2863,17 +2891,17 @@ effort = "high"
             baseline_case["now"].as_str().expect("baseline now"),
         )
         .expect("baseline now");
-        for (directory, expected_authorization, expected_code) in [
-            ("records_initial", "AUTHORIZED", None),
+        for (directory, expected_authorization, expected_codes_key) in [
+            ("records_initial", "AUTHORIZED", "expected_initial_codes"),
             (
                 "records_overlap",
                 "NOT_AUTHORIZED",
-                Some("AUTHORIZATION_RECORD_AMBIGUOUS"),
+                "expected_overlap_codes",
             ),
             (
                 "records_duplicate",
                 "NOT_AUTHORIZED",
-                Some("AUTHORIZATION_RECORD_DUPLICATE"),
+                "expected_duplicate_codes",
             ),
         ] {
             let snapshot = RecordSnapshot::load(
@@ -2906,16 +2934,19 @@ effort = "high"
                 "{directory}"
             );
             assert!(resolved.authorization_record.is_none(), "{directory}");
-            if let Some(code) = expected_code {
-                assert!(
-                    resolved
-                        .violations
-                        .iter()
-                        .any(|violation| violation.code == code),
-                    "{directory}: {:?}",
-                    resolved.violations
-                );
-            }
+            let actual_codes: Vec<&str> = resolved
+                .violations
+                .iter()
+                .map(|violation| violation.code)
+                .collect();
+            let expected_codes: Vec<&str> =
+                blocked["runtime_v2"]["baseline_overlap_or_duplicate_added"][expected_codes_key]
+                    .as_array()
+                    .expect("expected codes")
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect();
+            assert_eq!(actual_codes, expected_codes, "{directory}");
         }
         assert_eq!(
             blocked["runtime_v2"]["baseline_overlap_or_duplicate_added"]["records_overlap"],

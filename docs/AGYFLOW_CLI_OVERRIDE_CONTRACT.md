@@ -42,7 +42,7 @@
 - 接受 `--profile <name>` 仅当它等于解析结果（项目选择优先，其次全局默认）。不一致 → `PROFILE_OVERRIDE_NOT_ALLOWED`；无解析结果 → `PROFILE_NOT_RESOLVED`。
 - 继续拒绝 `--policy-dir`（现状不变）。
 - 当**已解析出 Profile 且授权通过**、但 Effective Configuration 未被 Runtime 绑定时，追加 `PROFILE_UNBOUND` 阻断码。v4.2 契约下这是恒定状态，因此 `gate` 仍为 `DENY`。
-- 未选择任何 Profile 时，`blockers` 与现状逐字节相同，**不**追加 `PROFILE_UNBOUND`。
+- 未选择任何 Profile 时，`blockers` 与现状逐字节相同，**不**追加 `PROFILE_UNBOUND`；唯一例外是授权记录目录结构非法/枚举失败等记录集全局前置失败，仍折叠追加既有的 `PROFILE_NOT_AUTHORIZED`（不含任何 `AUTHORIZATION_RECORD_*` 码）。
 - 已选择 Profile 但未通过授权谓词时，追加 `PROFILE_NOT_AUTHORIZED`，不得静默回退到默认绑定。
 - `start` / `resume` 继续返回 `BLOCKED`，不构造 launch argv。
 
@@ -107,7 +107,7 @@ Profile 名称解析优先级（4A-3.4 起）：
 
 沿用现有约定：`policy` 在 `validation != PASS` 或 `runtime.binding != PASS` 时返回 2。新命令不引入第三个退出码，避免调用方需要新增分支。
 
-`config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。4A-4 起偏离 `ROUTING.yaml` 的主模型可由唯一有效且匹配的授权记录覆盖（`validation = PASS`、`authorization = AUTHORIZED`、`binding = NOT_BOUND`）；`config validate` 退出码只由 `validation` 与 `authorization` 决定（`PASS` + `AUTHORIZED` 返回 0，与 `binding = NOT_BOUND` 无关；Runtime 未绑定只影响派发门禁的 `PROFILE_UNBOUND`/`gate DENY`）；无有效记录或任意 Schema §6 第 1–10 步约束违反返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0。
+`config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。4A-4 起偏离 `ROUTING.yaml` 的主模型可由唯一有效且匹配的授权记录覆盖（`validation = PASS`、`authorization = AUTHORIZED`、`binding = NOT_BOUND`）；`config validate` 退出码只由 `validation` 与 `authorization` 决定（`PASS` + `AUTHORIZED` 返回 0，与 `binding = NOT_BOUND` 无关；Runtime 未绑定只影响派发门禁的 `PROFILE_UNBOUND`/`gate DENY`）；等于 `ROUTING.yaml` 基线的 Profile 无需任何记录即 `AUTHORIZED`/退出 0（记录集中可存在非阻断生命周期诊断）；偏离基线的槽位需要唯一有效记录覆盖，否则或任意 Schema §6 第 1–10 步约束违反返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0（选择/枚举级失败另见 §8.1）。
 
 4A-3.1 的 `STRUCTURE` 阶段尚未求值授权与绑定：此时 `0` 仅表示「Profile 文档结构通过」，`authorization = NOT_AUTHORIZED`、`binding = NOT_BOUND`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`。未提供 `--profile` 时命令**不读取任何 Profile 文件**（全局配置与项目元数据仍照常加载），返回 `PROFILE_NOT_RESOLVED` 与退出码 2，绝不返回 `0`；全局配置本身不可读或版本不符时更早失败关闭。
 
@@ -199,7 +199,7 @@ Profile 名称解析优先级（4A-3.4 起）：
 ]}
 ```
 
-任一 Profile 解析失败或最终有效绑定校验（Schema §6 第 1–10 步）失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2/记录谓词的真实结果，不是占位值。4A-3.4 起 `selected` 来自项目选择或全局默认的解析结果，`allowed_for_project` 来自 `[profiles]` 允许列表；两者都是结构视图，不产生绑定，因此列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接（2）。
+任一 Profile 解析失败或最终有效绑定校验（Schema §6 第 1–10 步）失败不使整个命令失败；该条目 `validation = "FAIL"` 并带 `violations`。可解析的条目逐条交给 resolver，`authorization` 是 Schema §7.2/记录谓词的真实结果，不是占位值。4A-3.4 起 `selected` 来自项目选择或全局默认的解析结果，`allowed_for_project` 来自 `[profiles]` 允许列表；两者都是结构视图，不产生绑定，因此列表不选择 Profile，顶层 `authorization` 恒为 `NOT_AUTHORIZED`。信封的 `sources` 含 `Config::load` 实际读取的 GLOBAL 来源，`policy`/`constraints` 为同一命令读取的摘要。退出码 0，除非 Profile 目录本身不可读或是符号链接、项目选择文件存在缺陷（未初始化/不允许/指纹不匹配/格式非法等），或配置的全局默认/项目选择指向未在枚举集中出现的 Profile 等选择/枚举级失败（2）；单个可枚举 Profile 的解析/绑定/授权失败只在该行输出 `validation = FAIL`/`violations`，不改变列表命令退出码 0。
 
 ### 8.2 `roles list`
 
@@ -257,7 +257,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 ### 8.9 `gate` / `start` / `resume`
 
 - 仅新增阻断码，不改变既有阻断码含义。
-- 未选择 Profile 时，`blockers` 与现状逐字节相同。
+- 未选择 Profile 时，`blockers` 与现状逐字节相同（记录集结构非法/枚举失败时仅折叠追加 `PROFILE_NOT_AUTHORIZED`）。
 - 选择 Profile 后允许新增：`PROFILE_UNBOUND`、`PROFILE_NOT_AUTHORIZED`、`PROFILE_OVERRIDE_NOT_ALLOWED`、`PROFILE_NOT_RESOLVED`、`OVERRIDE_NOT_ALLOWED_FOR_AUTHORIZATION`。
 - `gate --json` 信封保持不变；`effective_config` 作为**可选**对象字段追加（`fingerprint` 与 `authorization`）。
 
@@ -280,7 +280,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 | 现有退出码 | 不变 |
 | 现有 JSON 键 | 不变；只追加 |
 | `--policy-dir` 边界 | 不变：`gate`/`start`/`resume` 拒绝 |
-| 未配置 Profile | 解析结果等于当前 `v4.2-contract.toml` 绑定，`gate` 的 `blockers` 逐字节不变 |
+| 未配置 Profile | 解析结果等于当前 `v4.2-contract.toml` 绑定，`gate` 的 `blockers` 逐字节不变（唯一例外：授权记录集结构非法/枚举失败时折叠追加 `PROFILE_NOT_AUTHORIZED`，不含记录码） |
 | CLI 覆盖指纹 | 覆盖结果必带 `origin=CLI_OVERRIDE`，指纹与等值文件不同，不能冒充授权配置 |
 | 旧二进制（`5984036`）+ `schema = 2` | 退出码 2 的通用 JSON 错误（无 `error_code`），fail closed、不静默忽略 `[profiles]`；当前二进制接受 `schema = 2`，仅对其它整数 schema 报 `GLOBAL_CONFIG_SCHEMA_UNSUPPORTED` |
 | 文本输出 | 沿用扁平分栏；不引入表格对齐 |
@@ -295,7 +295,7 @@ roles.R3_PRIMARY_DEVELOPER.model = opencode_glm_5_4
 | 4 | `profiles/roles/agents/models list` | 空目录、坏文件隔离、脱敏 |
 | 5 | `doctor --profile` | 现有 doctor 测试不回归 |
 | 6 | 授权命令拒绝覆盖 | `gate/start/resume` 三类覆盖拒绝 |
-| 7 | 授权记录与 Runtime 绑定 | 已解析 Profile 但未绑定时追加 `PROFILE_UNBOUND`；未选择 Profile 时 blockers 不变 |
+| 7 | 授权记录与 Runtime 绑定 | 已解析 Profile 但未绑定时追加 `PROFILE_UNBOUND`；未选择 Profile 时 blockers 不变（记录集结构非法/枚举失败仅追加折叠的 `PROFILE_NOT_AUTHORIZED`，不含记录码） |
 
 所有测试使用隔离 fixture（临时 HOME、临时 XDG、临时策略目录），不得读取生产配置。4A-3.3 的实际测试位于 `tests/cli.rs`（计划中的 `tests/cli_config.rs` 等为拆分目标，不是当前文件名）。
 

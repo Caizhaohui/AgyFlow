@@ -6,7 +6,7 @@
 
 配套文档：[架构](AGYFLOW_ROLE_CONFIGURATION_ARCHITECTURE.md)、[CLI 覆盖契约](AGYFLOW_CLI_OVERRIDE_CONTRACT.md)、[Runtime 兼容性](AGYFLOW_RUNTIME_CONFIGURATION_COMPATIBILITY.md)、[验证矩阵](AGYFLOW_ROLE_ROUTING_VALIDATION_MATRIX.md)。
 
-实现约束：所有文档使用 TOML，`deny_unknown_fields` 语义，UTF-8，无 BOM，禁止类型强转，禁止环境变量插值。配置**位置**只由 `HOME` 与 `XDG_CONFIG_HOME` 两个环境变量决定；其余环境变量不参与解析。
+实现约束：所有文档使用 TOML 1.0 方言（不接受 TOML 1.1 的短十六进制字符串转义 `\xHH` 等扩展），`deny_unknown_fields` 语义，UTF-8，无 BOM，禁止类型强转，禁止环境变量插值。配置**位置**只由 `HOME` 与 `XDG_CONFIG_HOME` 两个环境变量决定；其余环境变量不参与解析。
 
 **错误码唯一权威**：本文件 §8 是全部 AgyFlow 错误码与 Runtime reason code 的唯一词表。其他文档引用错误码时必须与 §8 一致；新增码需要一次独立复审。
 
@@ -281,7 +281,7 @@ Profile **不得**声明：货币预算、配额豁免、凭据、API key、Prov
 
 映射表是封闭集合；新增伪槽位需要策略修订与独立复审。
 
-回退候选同样必须满足：enabled、未排除、ID 安全、`authorization_scope` 覆盖上表伪槽位、`fallback_eligible = true`、能力下限满足。任一候选不满足 → `FALLBACK_UNAUTHORIZED`，而不是跳过该候选继续。
+回退候选同样必须满足：enabled、未排除、ID 安全、`authorization_scope` 覆盖上表伪槽位、`fallback_eligible = true`、能力下限满足。任一候选不满足 → `FALLBACK_UNAUTHORIZED`，而不是跳过该候选继续；能力下限失败同时保留具体 `CAPABILITY_UNVERIFIED`/`CAPABILITY_MISSING` 诊断码。
 
 顺序即优先级；不允许空候选占位、重复 key、与主绑定相同。冲突分别返回 `FALLBACK_DUPLICATE`（重复/占位）与 `FALLBACK_UNAUTHORIZED`（成员不合法）。
 

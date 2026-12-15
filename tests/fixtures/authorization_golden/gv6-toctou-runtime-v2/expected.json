@@ -5,8 +5,18 @@
       "baseline_profile": "baseline/profile.toml",
       "duplicate_code": "AUTHORIZATION_RECORD_DUPLICATE",
       "expected_duplicate_authorization": "NOT_AUTHORIZED",
+      "expected_duplicate_codes": [
+        "AUTHORIZATION_RECORD_DUPLICATE",
+        "PROFILE_NOT_AUTHORIZED"
+      ],
       "expected_initial_authorization": "AUTHORIZED",
+      "expected_initial_codes": [],
       "expected_overlap_authorization": "NOT_AUTHORIZED",
+      "expected_overlap_codes": [
+        "AUTHORIZATION_RECORD_AMBIGUOUS",
+        "AUTHORIZATION_RECORD_AMBIGUOUS",
+        "PROFILE_NOT_AUTHORIZED"
+      ],
       "overlap_code": "AUTHORIZATION_RECORD_AMBIGUOUS",
       "reason": "ROUTE_UNAUTHORIZED",
       "records_duplicate": "baseline/records_duplicate",

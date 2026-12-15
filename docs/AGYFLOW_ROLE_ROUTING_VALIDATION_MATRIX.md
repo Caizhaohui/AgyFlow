@@ -93,6 +93,7 @@
 | CFG-FB-02 | 第 1 回退必须是 `opencode_gemini_4_hydrogen`（`google` / opencode） | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2） |
 | CFG-FB-03 | 第 2 回退必须是 `opencode_deepseek_flash` | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2） |
 | CFG-FB-04 | 回退候选必须 `fallback_eligible` | `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-3.2） |
+| CFG-FB-05 | 回退候选能力下限必须满足 | `CAPABILITY_UNVERIFIED` / `CAPABILITY_MISSING` 且 `FALLBACK_UNAUTHORIZED` | A | IMPLEMENTED（4A-4） |
 | CFG-FB-05 | 回退候选必须经过与主绑定相同的 `check_model`（Agent/Provider/启用/排除/标识符/scope） | 专用码（如 `MODEL_ID_UNSAFE`、`MODEL_DISABLED`、`AGENT_UNREGISTERED`） | A | IMPLEMENTED（4A-3.2） |
 | CFG-FB-06 | Reviewer 回退 Agent 必须非 `codex`；模型家族分离在无 `family` 字段前为 `UNVERIFIED` | `REVIEWER_FALLBACK_MUST_BE_NON_GPT` | A+R | IMPLEMENTED（4A-3.2） |
 | CFG-FB-07 | 回退顺序即优先级，不允许重复、占位或与主绑定相同 | `FALLBACK_DUPLICATE` | A | IMPLEMENTED（4A-3.2） |

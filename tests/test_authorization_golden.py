@@ -129,7 +129,7 @@ def reason_ok(value: object) -> bool:
     if "://" in value:
         for segment in value.split("://")[1:]:
             authority = re.split(r"\s", segment, maxsplit=1)[0]
-            before_path = authority.split("/", 1)[0]
+            before_path = re.split(r"[/?#]", authority, maxsplit=1)[0]
             if "@" in before_path:
                 userinfo, _host = before_path.rsplit("@", 1)
                 if ":" in userinfo:
@@ -193,6 +193,7 @@ def reason_ok(value: object) -> bool:
                 "ghu_",
                 "ghs_",
                 "ghr_",
+                "github_pat_",
                 "aiza",
                 "ya29.",
                 "xoxb-",
@@ -372,7 +373,9 @@ def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str,
             if not ok:
                 set_ok = False
                 violations.append(("AUTHORIZATION_RECORD_INVALID", "", ""))
-            revocations = ids
+                revocations = set()
+            else:
+                revocations = ids
             continue
         record, found = parse_record(text, raw)
         violations.extend(found)
@@ -383,13 +386,13 @@ def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str,
     counts: dict[str, int] = {}
     for record in records:
         counts[record["id"]] = counts.get(record["id"], 0) + 1
-    unique_records = []
-    for record in records:
-        if counts[record["id"]] > 1:
+    for record_id in sorted(counts):
+        if counts[record_id] > 1:
             set_ok = False
-            violations.append(("AUTHORIZATION_RECORD_DUPLICATE", record["id"], ""))
-        else:
-            unique_records.append(record)
+            violations.append(("AUTHORIZATION_RECORD_DUPLICATE", record_id, ""))
+    unique_records = [
+        record for record in records if counts[record["id"]] == 1
+    ]
     return unique_records, revocations, violations, set_ok
 
 
@@ -616,31 +619,27 @@ class AuthorizationGoldenTests(unittest.TestCase):
             digests.append(contributor["sha256"])
         self.assertNotEqual(digests[0], digests[1])
 
-        baseline = json.loads(
-            (directory / expected["runtime_v2"]["baseline_overlap_or_duplicate_added"]["baseline_case"]).read_text()
-        )
-        for key, expected_auth, expected_code in (
-            ("records_initial", "AUTHORIZED", None),
-            (
-                "records_overlap",
-                "NOT_AUTHORIZED",
-                "AUTHORIZATION_RECORD_AMBIGUOUS",
-            ),
-            (
-                "records_duplicate",
-                "NOT_AUTHORIZED",
-                "AUTHORIZATION_RECORD_DUPLICATE",
-            ),
+        baseline_expected = expected["runtime_v2"]["baseline_overlap_or_duplicate_added"]
+        baseline = json.loads((directory / baseline_expected["baseline_case"]).read_text())
+        for key, expected_auth, codes_key in (
+            ("records_initial", "AUTHORIZED", "expected_initial_codes"),
+            ("records_overlap", "NOT_AUTHORIZED", "expected_overlap_codes"),
+            ("records_duplicate", "NOT_AUTHORIZED", "expected_duplicate_codes"),
         ):
-            relative = expected["runtime_v2"]["baseline_overlap_or_duplicate_added"][key]
+            relative = baseline_expected[key]
             records, revocations, structural, set_ok = load_records(directory / relative)
             authorization, contributor, codes = evaluate(
                 baseline, records, revocations, structural, set_ok
             )
             self.assertEqual(authorization, expected_auth, key)
             self.assertIsNone(contributor, key)
-            if expected_code is not None:
-                self.assertIn(expected_code, codes, key)
+            self.assertEqual(codes, baseline_expected[codes_key], key)
+
+    def test_shared_toml_dialect_rejects_short_hex_escapes(self) -> None:
+        text = (ROOT / "dialect_short_hex_escape.toml").read_text()
+        record, violations = parse_record(text, text.encode())
+        self.assertIsNone(record)
+        self.assertEqual(violations[0][0], "AUTHORIZATION_RECORD_INVALID")
 
     def test_strict_toml_integer_and_regex_anchors(self) -> None:
         for version in ("true", "1.0"):
@@ -671,11 +670,14 @@ class AuthorizationGoldenTests(unittest.TestCase):
     def test_reason_rejects_credentials_and_unicode_line_separators(self) -> None:
         self.assertTrue(reason_ok("golden fixture authorization"))
         self.assertTrue(reason_ok("本项目需使用已授权的 GLM 主路由"))
+        self.assertTrue(reason_ok("audit https://example.com:443?email=user@example.com"))
+        self.assertTrue(reason_ok("audit https://example.com:443#user:pass@example.com"))
         for bad in [
             "line\nbreak",
             "line\u2028break",
             "line\u2029break",
             "sk-live-secret",
+            "github_pat_11ABCDEF0123456789",
             "password = secret",
             "password: fixture-value",
             '{"password":"fixture-value"}',

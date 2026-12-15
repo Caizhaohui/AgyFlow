@@ -432,7 +432,7 @@ fn open_pinned_directory(path: &Path) -> Result<Option<OwnedFd>, ()> {
 
 fn custom_components(dir: &Path) -> Result<Vec<&OsStr>, ()> {
     let raw = dir.as_os_str().as_bytes();
-    if raw.first() != Some(&b'/') {
+    if raw.first() != Some(&b'/') || raw.contains(&0) {
         return Err(());
     }
     let mut components = Vec::new();
@@ -608,7 +608,110 @@ fn decode_text(bytes: &[u8]) -> Option<&str> {
     std::str::from_utf8(bytes).ok()
 }
 
+/// Shared TOML 1.0 dialect guard: reject TOML 1.1-only string escapes
+/// (`\xHH`, `\e`) inside basic strings so Rust and the Python tomllib oracle
+/// accept the same record language.
+fn toml_dialect_supported(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'#' => {
+                index += 1;
+                while index < bytes.len() && bytes[index] != b'\n' {
+                    index += 1;
+                }
+            }
+            b'"' => {
+                let triple = bytes.get(index) == Some(&b'"')
+                    && bytes.get(index + 1) == Some(&b'"')
+                    && bytes.get(index + 2) == Some(&b'"');
+                if triple {
+                    index += 3;
+                    while index < bytes.len() {
+                        if bytes[index] == b'\\' {
+                            index += 1;
+                            if index < bytes.len() && matches!(bytes[index], b'x' | b'e') {
+                                return false;
+                            }
+                            index += usize::from(index < bytes.len());
+                        } else if bytes[index] == b'"' {
+                            let run = bytes[index..]
+                                .iter()
+                                .take_while(|byte| **byte == b'"')
+                                .count();
+                            index += run;
+                            if run >= 3 {
+                                break;
+                            }
+                        } else {
+                            index += 1;
+                        }
+                    }
+                } else {
+                    index += 1;
+                    while index < bytes.len() && bytes[index] != b'"' && bytes[index] != b'\n' {
+                        if bytes[index] == b'\\' {
+                            index += 1;
+                            if index < bytes.len() && matches!(bytes[index], b'x' | b'e') {
+                                return false;
+                            }
+                            index += usize::from(index < bytes.len());
+                        } else {
+                            index += 1;
+                        }
+                    }
+                    if index < bytes.len() && bytes[index] == b'"' {
+                        index += 1;
+                    }
+                }
+            }
+            b'\'' => {
+                let triple = bytes.get(index) == Some(&b'\'')
+                    && bytes.get(index + 1) == Some(&b'\'')
+                    && bytes.get(index + 2) == Some(&b'\'');
+                if triple {
+                    index += 3;
+                    while index < bytes.len() {
+                        if bytes[index] == b'\'' {
+                            let run = bytes[index..]
+                                .iter()
+                                .take_while(|byte| **byte == b'\'')
+                                .count();
+                            index += run;
+                            if run >= 3 {
+                                break;
+                            }
+                        } else {
+                            index += 1;
+                        }
+                    }
+                } else {
+                    index += 1;
+                    while index < bytes.len() && bytes[index] != b'\'' && bytes[index] != b'\n' {
+                        index += 1;
+                    }
+                    if index < bytes.len() && bytes[index] == b'\'' {
+                        index += 1;
+                    }
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    true
+}
+
 fn parse_record(text: &str, raw: &[u8]) -> (Option<Record>, Vec<Violation>) {
+    if !toml_dialect_supported(text) {
+        return (
+            None,
+            vec![violation(
+                AUTHORIZATION_RECORD_INVALID,
+                "authorization_record.[REDACTED_ID]",
+            )],
+        );
+    }
     let root: toml::Table = match toml::from_str(text) {
         Ok(root) => root,
         Err(_) => {
@@ -796,6 +899,9 @@ fn parse_record(text: &str, raw: &[u8]) -> (Option<Record>, Vec<Violation>) {
 
 fn parse_revocations(text: &str) -> Result<BTreeSet<String>, Vec<Violation>> {
     let path = "authorization_record.revoked";
+    if !toml_dialect_supported(text) {
+        return Err(vec![violation(AUTHORIZATION_RECORD_INVALID, path)]);
+    }
     let root: toml::Table = match toml::from_str(text) {
         Ok(root) => root,
         Err(_) => return Err(vec![violation(AUTHORIZATION_RECORD_INVALID, path)]),
@@ -920,7 +1026,8 @@ fn reason_ok(value: &str) -> bool {
     if value.contains("://") {
         for segment in value.split("://").skip(1) {
             let authority = segment.split(char::is_whitespace).next().unwrap_or("");
-            let before_path = authority.split('/').next().unwrap_or(authority);
+            let cut = authority.find(['/', '?', '#']).unwrap_or(authority.len());
+            let before_path = &authority[..cut];
             if let Some((userinfo, _host)) = before_path.rsplit_once('@')
                 && userinfo.contains(':')
             {
@@ -1007,8 +1114,22 @@ fn reason_ok(value: &str) -> bool {
             continue;
         }
         if [
-            "sk-", "sk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "aiza", "ya29.", "xoxb-",
-            "xoxp-", "xoxa-", "xoxr-", "akia", "bearer",
+            "sk-",
+            "sk_",
+            "ghp_",
+            "gho_",
+            "ghu_",
+            "ghs_",
+            "ghr_",
+            "github_pat_",
+            "aiza",
+            "ya29.",
+            "xoxb-",
+            "xoxp-",
+            "xoxa-",
+            "xoxr-",
+            "akia",
+            "bearer",
         ]
         .iter()
         .any(|prefix| lower.starts_with(prefix))
@@ -1202,9 +1323,29 @@ mod tests {
     }
 
     #[test]
+    fn credential_free_audit_url_userinfo_is_accepted() {
+        assert!(reason_ok(
+            "audit https://example.com:443?email=user@example.com"
+        ));
+        assert!(reason_ok(
+            "audit https://example.com:443#user:pass@example.com"
+        ));
+    }
+
+    #[test]
     fn timestamp_year_zero_is_rejected() {
         assert!(parse_timestamp("0000-01-01T00:00:00Z").is_none());
         assert!(parse_timestamp("0001-01-01T00:00:00Z").is_some());
+    }
+
+    #[test]
+    fn shared_toml_dialect_rejects_short_hex_escapes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/authorization_golden/dialect_short_hex_escape.toml");
+        let text = fs::read_to_string(path).expect("dialect fixture");
+        let (record, violations) = parse_record(&text, text.as_bytes());
+        assert!(record.is_none());
+        assert_eq!(violations[0].code, AUTHORIZATION_RECORD_INVALID);
     }
 
     #[test]
@@ -1294,6 +1435,10 @@ mod tests {
             (
                 "reason_credential",
                 base.replace("golden fixture reason", "sk-live-secret"),
+            ),
+            (
+                "reason_credential_github_fine_grained",
+                base.replace("golden fixture reason", "github_pat_11ABCDEF0123456789"),
             ),
             (
                 "reason_credential_assignment",
@@ -1838,6 +1983,26 @@ mod tests {
                 AUTHORIZATION_RECORD_INVALID
             );
         }
+
+        // A NUL byte in an earlier-missing custom path is rejected by the
+        // initial raw scan, not treated as an empty record set.
+        use std::os::unix::ffi::OsStringExt;
+        let nul_path = PathBuf::from(std::ffi::OsString::from_vec(
+            b"/tmp/absent-parent/evil\0path".to_vec(),
+        ));
+        let snapshot = RecordSnapshot::load(
+            &AuthorizationSettings {
+                dir: nul_path,
+                xdg: None,
+                xdg_missing: false,
+            },
+            &project,
+        );
+        assert!(!snapshot.set_ok);
+        assert_eq!(
+            snapshot.structural_violations[0].code,
+            AUTHORIZATION_RECORD_INVALID
+        );
 
         // Symlinked intermediate and leaf directory components fail closed.
         let linked_parent = temp.path().join("linked-parent");
