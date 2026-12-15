@@ -107,7 +107,7 @@ Profile 名称解析优先级（4A-3.4 起）：
 
 沿用现有约定：`policy` 在 `validation != PASS` 或 `runtime.binding != PASS` 时返回 2。新命令不引入第三个退出码，避免调用方需要新增分支。
 
-`config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。4A-4 起偏离 `ROUTING.yaml` 的主模型可由唯一有效且匹配的授权记录覆盖（`validation = PASS`、`authorization = AUTHORIZED`，但 `binding = NOT_BOUND`、退出码仍受运行时未绑定约束）；无有效记录或任意 Schema §6 第 1–10 步约束违反返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0。
+`config validate` 的 `0` 只表示「配置自洽 + 约束满足 + 授权记录成立」；它**不**表示可以派发。JSON 中 `binding` 恒为 `NOT_BOUND`（直到 Runtime 契约支持）。4A-4 起偏离 `ROUTING.yaml` 的主模型可由唯一有效且匹配的授权记录覆盖（`validation = PASS`、`authorization = AUTHORIZED`、`binding = NOT_BOUND`）；`config validate` 退出码只由 `validation` 与 `authorization` 决定（`PASS` + `AUTHORIZED` 返回 0，与 `binding = NOT_BOUND` 无关；Runtime 未绑定只影响派发门禁的 `PROFILE_UNBOUND`/`gate DENY`）；无有效记录或任意 Schema §6 第 1–10 步约束违反返回 `authorization = NOT_AUTHORIZED` 与退出码 2；`profiles list` 仍逐条输出并返回 0。
 
 4A-3.1 的 `STRUCTURE` 阶段尚未求值授权与绑定：此时 `0` 仅表示「Profile 文档结构通过」，`authorization = NOT_AUTHORIZED`、`binding = NOT_BOUND`、`pending = ["RESOLVE","AUTHORIZE","BIND"]`。未提供 `--profile` 时命令**不读取任何 Profile 文件**（全局配置与项目元数据仍照常加载），返回 `PROFILE_NOT_RESOLVED` 与退出码 2，绝不返回 `0`；全局配置本身不可读或版本不符时更早失败关闭。
 

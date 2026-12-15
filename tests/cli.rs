@@ -652,11 +652,14 @@ fn registry_effort_policy_version_and_independence_are_required()
     fs::write(&registry, &source)?;
     let unauthorized_deepseek = source.replace(
         "excluded_providers:",
-        "  unauthorized_deepseek:\n    cli: opencode\n    model_id: deepseek/deepseek-unauthorized\n    default_effort: none\n    supported_efforts: []\n    enabled: true\n    fallback_eligible: true\nexcluded_providers:",
+        "  unauthorized_deepseek:\n    cli: opencode\n    provider: deepseek\n    model_id: deepseek-v4-pro\n    default_effort: none\n    supported_efforts: [none]\n    enabled: true\n    fallback_eligible: false\n    authorization_scope: [R3_PRIMARY_DEVELOPER]\nexcluded_providers:",
     );
     assert_ne!(unauthorized_deepseek, source);
     fs::write(&registry, &unauthorized_deepseek)?;
-    assert_eq!(f.policy()?.0.status.code(), Some(2));
+    let (output, value) = f.policy()?;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(value["registry"], "PASS");
+    assert_eq!(value["validation"], "FAIL");
 
     fs::write(&registry, &source)?;
     fs::remove_file(registry)?;

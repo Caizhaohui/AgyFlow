@@ -405,10 +405,16 @@ impl Contract {
                     .iter()
                     .all(|scope| known_authorization_scope(scope))
         });
-        let no_unauthorized_deepseek_is_enabled = registry.models.values().all(|model| {
+        let no_unauthorized_deepseek_is_enabled = registry.models.iter().all(|(key, model)| {
+            let is_deepseek = model.provider.as_deref() == Some("deepseek")
+                || model.model_id.starts_with("deepseek/");
             !model.enabled
-                || !model.model_id.starts_with("deepseek/")
-                || model.model_id == "deepseek/deepseek-flash"
+                || !is_deepseek
+                || (matches!(key.as_str(), "opencode_deepseek_flash")
+                    && matches!(
+                        model.model_id.as_str(),
+                        "deepseek/deepseek-flash" | "deepseek-flash"
+                    ))
         });
         let mut enabled_bindings = BTreeSet::new();
         let every_enabled_binding_is_unique = registry.models.values().all(|model| {

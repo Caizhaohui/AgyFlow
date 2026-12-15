@@ -1,6 +1,6 @@
 schema = "agyflow.profile-authorization"
 version = 1
-id = "auth-gv6-baseline-dup"
+id = "auth-gv6-baseline-existing"
 issuer = "maintainer:golden"
 review_ref = "review-golden"
 issued_at = "2026-11-01T00:00:00Z"

@@ -67,7 +67,7 @@ HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{7,63}\Z")
 ISSUER_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,128}\Z")
 REVIEW_RE = re.compile(r"^[A-Za-z0-9._/-]{7,64}\Z")
-TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+TIMESTAMP_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z")
 
 PRIORITY = {
     "AUTHORIZATION_RECORD_INVALID": 1,
@@ -128,7 +128,7 @@ def reason_ok(value: object) -> bool:
         return False
     if "://" in value:
         for segment in value.split("://")[1:]:
-            authority = re.split(r"[\s\"'<>(),;]", segment, maxsplit=1)[0]
+            authority = re.split(r"[\s\"'<>()]", segment, maxsplit=1)[0]
             before_path = authority.split("/", 1)[0]
             if "@" in before_path:
                 userinfo, _host = before_path.rsplit("@", 1)
@@ -638,9 +638,9 @@ class AuthorizationGoldenTests(unittest.TestCase):
                 baseline, records, revocations, structural, set_ok
             )
             self.assertEqual(authorization, expected_auth, key)
+            self.assertIsNone(contributor, key)
             if expected_code is not None:
                 self.assertIn(expected_code, codes, key)
-                self.assertIsNone(contributor, key)
 
     def test_strict_toml_integer_and_regex_anchors(self) -> None:
         for version in ("true", "1.0"):
@@ -657,6 +657,7 @@ class AuthorizationGoldenTests(unittest.TestCase):
             parsed, _violations = parse_record(record, record.encode())
             self.assertIsNone(parsed, version)
         self.assertIsNone(ID_RE.match("auth-good-id\n"))
+        self.assertIsNone(parse_timestamp("2026-12-15T00:00:0\u0660Z"))
 
     def test_reason_rejects_credentials_and_unicode_line_separators(self) -> None:
         self.assertTrue(reason_ok("golden fixture authorization"))
@@ -670,6 +671,7 @@ class AuthorizationGoldenTests(unittest.TestCase):
             "password: fixture-value",
             '{"password":"fixture-value"}',
             "see https://user:fixture-value@example.com/path",
+            "see https://user:fixture,value@example.com/path",
             "api_key=abc123",
             "Bearer token",
             "-----BEGIN PRIVATE KEY-----",

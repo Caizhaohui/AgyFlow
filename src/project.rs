@@ -1,5 +1,6 @@
 use std::{
     env, fs, io,
+    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -58,26 +59,14 @@ impl Project {
         if inspection.stdout != b"true\n" {
             return Err(Error::Git);
         }
-        let paths = git(
+        let root = git_path(
             &cwd,
-            &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--show-toplevel",
-                "--git-common-dir",
-            ],
+            &["rev-parse", "--path-format=absolute", "--show-toplevel"],
         )?;
-        let text = std::str::from_utf8(&paths.stdout).map_err(|_| Error::Git)?;
-        let mut lines = text.lines();
-        let (Some(root), Some(common), None) = (lines.next(), lines.next(), lines.next()) else {
-            return Err(Error::Git);
-        };
-        if !paths.status.success()
-            || !Path::new(root).is_absolute()
-            || !Path::new(common).is_absolute()
-        {
-            return Err(Error::Git);
-        }
+        let common = git_path(
+            &cwd,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?;
         let root = fs::canonicalize(root).map_err(|_| Error::Git)?;
         let common = fs::canonicalize(common).map_err(|_| Error::Git)?;
         if !cwd.starts_with(&root) || !common.is_dir() {
@@ -134,6 +123,24 @@ impl Project {
     }
 }
 
+fn git_path(root: &Path, args: &[&str]) -> Result<PathBuf, Error> {
+    let output = git(root, args)?;
+    if !output.status.success() {
+        return Err(Error::Git);
+    }
+    git_path_bytes(&output.stdout).ok_or(Error::Git)
+}
+
+/// Decodes one raw Git path output: only the single output terminator newline
+/// is removed, embedded newlines and non-UTF-8 bytes are preserved.
+fn git_path_bytes(bytes: &[u8]) -> Option<PathBuf> {
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    if bytes.is_empty() || bytes.first() != Some(&b'/') {
+        return None;
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())))
+}
+
 fn git(root: &Path, args: &[&str]) -> Result<Output, Error> {
     let isolate_configuration = env::var_os("AGYFLOW_TEST_ISOLATE_GIT_CONFIG").is_some();
     git_command(root, isolate_configuration)?
@@ -176,6 +183,17 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::{Path, git_command};
+
+    #[test]
+    fn git_paths_preserve_raw_bytes_and_embedded_newlines() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = super::git_path_bytes(b"/tmp/caf\xe9\n").expect("raw path");
+        assert_eq!(raw.as_os_str().as_bytes(), b"/tmp/caf\xe9");
+        let dotted = super::git_path_bytes(b"/tmp/a\nb\n").expect("newline path");
+        assert_eq!(dotted.as_os_str().as_bytes(), b"/tmp/a\nb");
+        assert!(super::git_path_bytes(b"relative/path\n").is_none());
+        assert!(super::git_path_bytes(b"\n").is_none());
+    }
 
     #[test]
     fn git_configuration_is_isolated_only_for_fixtures() -> Result<(), super::Error> {

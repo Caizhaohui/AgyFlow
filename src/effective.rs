@@ -2856,6 +2856,7 @@ effort = "high"
                 resolved.authorization, expected_authorization,
                 "{directory}"
             );
+            assert!(resolved.authorization_record.is_none(), "{directory}");
             if let Some(code) = expected_code {
                 assert!(
                     resolved
@@ -2865,7 +2866,6 @@ effort = "high"
                     "{directory}: {:?}",
                     resolved.violations
                 );
-                assert!(resolved.authorization_record.is_none(), "{directory}");
             }
         }
         assert_eq!(

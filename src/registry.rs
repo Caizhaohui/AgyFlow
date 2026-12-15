@@ -173,7 +173,13 @@ impl Registry {
             excluded.segments().any(|entry| {
                 entry == model.cli
                     || entry == model.model_id
-                    || explicit_provider.is_some_and(|provider| entry == provider)
+                    || explicit_provider.is_some_and(|provider| {
+                        entry == provider
+                            || entry
+                                .strip_prefix(provider)
+                                .and_then(|rest| rest.strip_prefix('/'))
+                                .is_some_and(|rest| rest == model.model_id)
+                    })
                     || entry.strip_suffix("/*").is_some_and(|provider| {
                         has_provider(model, provider) || explicit_provider == Some(provider)
                     })
@@ -364,6 +370,14 @@ excluded_providers:
         let mut explicit_suffix = model("opencode", "fixture/example-free");
         explicit_suffix.provider = Some("omo".to_string());
         assert!(registry.is_excluded(&explicit_suffix));
+        let qualified_doc = DOC.replace(
+            "  - provider: \"cursor / cursor/* / omo/*-free\"",
+            "  - provider: \"deepseek/deepseek-v4-pro\"",
+        );
+        let qualified = parse(&qualified_doc).expect("qualified exclusion registry");
+        let mut provider_model = model("opencode", "deepseek-v4-pro");
+        provider_model.provider = Some("deepseek".to_string());
+        assert!(qualified.is_excluded(&provider_model));
     }
 
     #[test]

@@ -922,7 +922,7 @@ fn reason_ok(value: &str) -> bool {
             let authority = segment
                 .split(|character: char| {
                     character.is_whitespace()
-                        || matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
+                        || matches!(character, '"' | '\'' | '<' | '>' | '(' | ')')
                 })
                 .next()
                 .unwrap_or("");
@@ -1306,13 +1306,23 @@ mod tests {
             ),
             (
                 "reason_credential_quoted",
-                base.replace("golden fixture reason", "{\"password\":\"fixture-value\"}"),
+                base.replace(
+                    "golden fixture reason",
+                    r#"{\"password\":\"fixture-value\"}"#,
+                ),
             ),
             (
                 "reason_credential_url",
                 base.replace(
                     "golden fixture reason",
                     "see https://user:fixture-value@example.com/path",
+                ),
+            ),
+            (
+                "reason_credential_url_comma",
+                base.replace(
+                    "golden fixture reason",
+                    "see https://user:fixture,value@example.com/path",
                 ),
             ),
             (
