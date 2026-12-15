@@ -14,7 +14,7 @@
 | R5 | 授权后的隔离长稳与跨项目测试 | 未开始 |
 | R6 | 二进制、依赖、插件资源、升级、回退、迁移与运行手册 | 未开始 |
 | **R2-C / 4A** | **可配置角色路由：架构、Schema、CLI、兼容性、验证矩阵冻结** | **4A-1 设计 PASS（`c11ef7a`）；4A-2 已关闭（`c97b047`）；4A-3 进行中** |
-| **R2-C / 4B** | **Runtime 契约 v2：Effective Configuration 消费与只读纵切片** | **隔离候选进行中：已获 `allow_oma_patch`/`allow_oma_isolated_branch`/`allow_oma_readonly_audit`，生产修改仍禁止** |
+| **R2-C / 4B** | **Runtime 契约 v2：Effective Configuration 消费与只读纵切片** | **隔离候选进行中：已获 `allow_oma_patch`/`allow_oma_isolated_branch`/`allow_oma_readonly_audit`，候选 `28b5357` 已通过 Slurm 测试 `3558833` 81/81 与集成 `3558834` PASS，待第五轮独立复审；生产修改仍禁止** |
 | **R2-C / 4C** | **原子 ownership/session 与 `start`/`resume` 放开** | **阻塞：需 4B 完成与独立复审** |
 
 ## 2. R2-C 子阶段

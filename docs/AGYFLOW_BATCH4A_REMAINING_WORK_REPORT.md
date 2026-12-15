@@ -105,7 +105,7 @@ RUNTIME_INTEGRATION_BLOCKED
 
 ## 8. 建议的下一步
 
-1. 独立 Codex CLI 第十轮复审 4A-3.4 与 4A-4 规范/矩阵（`7633e3e`/Slurm `3558666` + 第四至第九轮文档修订）；修至 `ACCEPT*`。独立 OMA 隔离只读切片（`553eed0` 后第四轮复审 `AMEND_REQUIRED` 的 3 P2 + 1 P3 修复中，本地 80 项测试通过，待 Slurm 重验与第五轮独立复审）。**工作区子代理额度已阻断，不得视为已复审。**
+1. 独立 Codex CLI 第十轮复审 4A-3.4 与 4A-4 规范/矩阵（`7633e3e`/Slurm `3558666` + 第四至第九轮文档修订）；修至 `ACCEPT*`。独立 OMA 隔离只读切片（`553eed0` 后第四轮独立 Codex CLI 复审判 `AMEND_REQUIRED`：0 P1、3 P2 + 1 P3；修复提交 `28b5357ba8416bb3eae32d99e638df06d5dc59f7` 已通过 Slurm 隔离测试 `3558833` 81/81 与跨仓库只读集成 `3558834` PASS，待第五轮独立复审）。**工作区子代理额度已阻断，不得视为已复审。**
 2. 批准 §4 的五个决策（尤其方案 B、全局前置条件/单记录贡献与七个追加码）。
 3. 实现授权记录（规范 §13 步骤 1–5），仍保持 `gate = DENY`。
 4. 在获得 `allow_oma_patch` 后推进 4B：契约 v2、dispatch 复核、conformance 逐角色 `MATCH`/`DRIFT`。
