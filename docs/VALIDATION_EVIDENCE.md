@@ -284,3 +284,14 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 6. P3：CLI 契约 §8.1 将授权失败混入行级 `validation = FAIL` 且 §6 基线授权未显式说明记录集前置条件；文档对齐为 `validation` 与 `authorization` 独立字段（合法基线 Profile 遇畸形记录集可 `validation = PASS` + `authorization = NOT_AUTHORIZED` 且列表退出 0），§6 明确基线无需贡献记录以记录集全局前置条件成立为前提。
 
 修复后完整 Slurm 作业 `3562837` 验证 revision `3dc4cc93b2f4c4b6549905d13c264e39d3beeedc`：Rust 114 单元 + 51 CLI + 3 exit-code，Python 42 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-47ba06afdaab406fba128b4ba43baf8d/release/agyflow`，SHA-256 `ffb43705784204a35a494d390dca00eb3b00b43512c6e3b07515022b77311b2f`；`MANIFEST.json` SHA-256 `1dcd763611ea8dbd645eff0bff14648faa03c8d2392dce30268d565d583bc96e`，日志 `target/slurm-3562837.log`。当前待第八轮独立复审。
+
+### 4A-4 实现第八轮独立复审与修复
+
+第八轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `3dc4cc9`/`355bc62`，日志/裁决 `/tmp/opencode/4a4_impl_round8_log.txt`、`/tmp/opencode/4a4_impl_round8_verdict.md`）判 `AMEND_REQUIRED`（0 P1；1 P2 + 4 P3），确认第七轮 Unicode 标点边界、凭据形态 ID 拒绝/脱敏、inline table 方言夹具、角色 companion 去重、回退能力 `CAPABILITY_MISSING` 伴随码与 CLI §6/§8.1 修复均生效：
+1. P2：凭据令牌边界保留 `.` 导致前导句点遮蔽已识别前缀（如 `...github_pat_...`）；Rust/Python 前缀检测改为令牌内任一前缀出现且其前为令牌开头或非 ASCII 字母数字即命中，新增 `...github_pat_SYNTHETICMARKER`、`...sk-live-secret` 双语言负例。
+2. P3：TOML 1.1 无秒时间（`issued_at = 12:34`）Rust 解析器接受而 Python 在解析阶段拒绝，导致伴随角色诊断分化；TOML 1.0 方言扫描器在字符串/注释外拒绝无秒 `HH:MM`（仍允许 `HH:MM:SS`、日期与 `±HH:MM` 时区偏移），新增共享夹具 `dialect_seconds_free_time.toml`（含未知角色）由 Rust/Python 双方断言只输出单条 `AUTHORIZATION_RECORD_INVALID`。
+3. P3：目录内两个语法非法 `.toml` 的重复脱敏诊断 Python 输出两条而 Rust 枚举阶段去重为一条；Python `load_records` 对完全相同的 `(code, id, slot)` 诊断去重保序，新增临时双畸形文件测试断言单条诊断。
+4. P3：回退候选 `enabled = false` 仅报 `MODEL_DISABLED` 缺 §3.6.1 要求的 `FALLBACK_UNAUTHORIZED`；`check_model` 对回退候选任一模型约束失败（未知 key、Agent/Provider 不符、禁用、排除、ID 不安全、scope 不覆盖、`fallback_eligible = false`）统一追加唯一 `FALLBACK_UNAUTHORIZED`，更新既有精确码序列测试并新增 disabled fallback 断言，路由矩阵 `CFG-FB-05` 同步。
+5. P3：Profile Schema §6 对第 11 步失败给无限定退出码 2、授权记录规范 §11 把明细位置限定为 `config validate`/延后的 `config authorize show`；文档对齐为 `config validate/show/explain` 退出 2、`profiles list` 退出 0，明细同时在 `config validate`/`config show`/`config explain` 的 `violations[]` 与 `profiles list` 行 `violations[]` 出现。
+
+修复后完整 Slurm 作业 `3562843` 验证 revision `619b99c27f39f1f633ce1111a06bb5630d81001e`：Rust 115 单元 + 51 CLI + 3 exit-code，Python 44 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-08e068e5733344deae42e129a1b56463/release/agyflow`，SHA-256 `9639f6e5b7b29c5ed4225939a7d925fb8114361ae6f7760ca4bc76728c09eae8`；`MANIFEST.json` SHA-256 `ee473f8e75cd405b59dc7d2d6b806a18e894e0637db69251bddc6adc1b335ec1`，日志 `target/slurm-3562843.log`。当前待第九轮独立复审。
