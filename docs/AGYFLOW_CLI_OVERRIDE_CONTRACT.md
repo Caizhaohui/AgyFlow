@@ -1,6 +1,6 @@
 # AgyFlow CLI 覆盖契约
 
-状态：`DESIGN_FROZEN_4A / WIRED_4A_3_4`（接口冻结；诊断覆盖、全局 `schema = 2`、项目选择、`doctor --profile` 已接线，授权记录与 Runtime 绑定仍未实现）。
+状态：`DESIGN_FROZEN_4A / WIRED_4A_3_4_4A_4`（接口冻结；诊断覆盖、全局 `schema = 2`、项目选择、`doctor --profile` 与 AgyFlow 侧授权记录校验/唯一贡献记录信封已接线；Runtime 绑定与 Runtime v2 事务内复核仍未实现，生产记录未创建、授权入口未变更）。
 
 本文件冻结可配置角色路由的 CLI 表面：命令分类、覆盖语法、优先级、退出码、JSON 形状与审计要求。目标是**增量兼容**现有 CLI；现有 `doctor` / `status` / `policy` / `gate` / `contract` / `start` / `resume` / `init` 的名称、退出码语义与已有 JSON 键不得改变。
 

@@ -53,7 +53,7 @@ A 部分是 4A-3.4 已落地的授权前置及首轮（Codex A1）与第二轮�
 
 ## B. 授权记录绑定（4A-4，已实现；Runtime v2 部分仍 BLOCKED）
 
-AgyFlow 侧实现与验证证据：`src/authorization.rs`、`src/effective.rs`、`src/config.rs`、`src/project.rs`、`src/policy.rs`、`src/cli.rs`、`tests/cli.rs`、`tests/fixtures/authorization_golden/` 与 `tests/test_authorization_golden.py`；完整 Slurm 验证记录见 [验证证据](VALIDATION_EVIDENCE.md)。
+AgyFlow 侧实现与验证证据：`src/authorization.rs`、`src/effective.rs`、`src/config.rs`、`src/project.rs`、`src/policy.rs`、`src/cli.rs`、`tests/cli.rs`、`tests/fixtures/authorization_golden/` 与 `tests/test_authorization_golden.py`；完整 Slurm 验证记录见 [验证证据](VALIDATION_EVIDENCE.md)：revision `798301091b823340ea1fb2386d8c2798903feba8` / 作业 `3561921`，104 单元 + 50 CLI + 3 exit-code + 36 Python，发布 binary `3612acab…f968`、manifest `859db744…a984`，格式/Clippy/release/隔离 smoke 全部 PASS。
 
 | ID | 规则 | 输入 | 期望 | 状态 |
 |---|---|---|---|---|
