@@ -364,3 +364,5 @@
 | 4A-4 实现第三轮（Codex CLI，`33896f2`/`be0592f`/Slurm `3562051`） | `AMEND_REQUIRED`（0 P1；5 P2 + 3 P3） | P2：显式 Registry provider 排除、全局配置祖先 NOFOLLOW/Project.root 重解析、不同 key 同执行身份/回退别名重复、profiles list 不可用仍 PASS、reason 引号/URL userinfo 凭据；P3：Python 撤销严格 int、GV6 baseline 共享变异夹具、CLI 契约示例同步。修复 `78e671d` 已由 Slurm `3562092` 验证（105 单元 / 51 CLI / 3 exit-code / 38 Python，binary `3c69c026…12fd`，manifest `c24faea7…8c3d`），待第四轮独立复审 |
 
 | 4A-4 实现第四轮（Codex CLI，`78e671d`/`cbf4d30`/Slurm `3562092`） | `AMEND_REQUIRED`（0 P1；2 P2 + 4 P3） | P2：显式 provider 限定排除/非 flash deepseek 守卫、URL 逗号密码与 Rust 引号负例；P3：Python 时间戳非 ASCII 数字、GV6 baseline 单记录增量/初始无信封、CLI §6 退出码文字、Git 原始路径发现。修复 `59218df` 已由 Slurm `3562134` 验证（106 单元 / 51 CLI / 3 exit-code / 38 Python，binary `9ac4e790…d15e`，manifest `e110afd4…33cf`），待第五轮独立复审 |
+
+| 4A-4 实现第五轮（Codex CLI，`59218df`/`ed500df`/Slurm `3562134`） | `AMEND_REQUIRED`（0 P1；2 P2 + 2 P3） | P2：DeepSeek Flash 加主角色 scope 授权为主模型、URL 括号/撇号密码漏检；P3：Python/Rust 非法撤销重复 id 与 year 0000 不一致、CLI §6 退出码表仍矛盾。修复 `839f940` 已由 Slurm `3562180` 验证（107 单元 / 51 CLI / 3 exit-code / 38 Python，binary `751c4a9e…980a`，manifest `f859da29…a66f`），待第六轮独立复审 |

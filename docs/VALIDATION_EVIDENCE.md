@@ -248,3 +248,13 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 6. P3：Git worktree 发现解码 Git 路径输出为 UTF-8 并按换行切分，非 UTF-8/嵌入换行根路径不能进入 §4.2 派生；修复 `git_path` 分别读取两路径并仅去除单个输出终止换行，以原始字节构造 `PathBuf`，新增原始字节/嵌入换行/非绝对负例单测。
 
 修复后完整 Slurm 作业 `3562134` 验证 revision `59218dfd9b9ed4962991638b3221978818d452dd`：Rust 106 单元 + 51 CLI + 3 exit-code，Python 38 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-09b48e27f3844be2b3820732227179bc/release/agyflow`，SHA-256 `9ac4e790e9060886710709faf4840c5d4095a7b75f9ea5cdf0e20a4dd2f9d15e`；`MANIFEST.json` SHA-256 `e110afd4bcd3b86fe12fbaf2295e4e749f73ab33cc7ca9de2d14b03d9aba33cf`，日志 `target/slurm-3562134.log`。当前待第五轮独立复审。
+
+### 4A-4 实现第五轮独立复审与修复
+
+第五轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `59218df`/`ed500df`，日志/裁决 `/tmp/opencode/4a4_impl_round5_log.txt`、`/tmp/opencode/4a4_impl_round5_verdict.md`）判 `AMEND_REQUIRED`（0 P1；2 P2 + 2 P3），确认第四轮非 flash DeepSeek 限定排除、URL 逗号/分号密码、Python 时间戳 ASCII 数字、GV6 单记录增量/初始无信封、CLI §6 段落与 Git 原始路径发现修复均已生效：
+1. P2：`opencode_deepseek_flash` 增加额外主角色 scope 后仍能通过策略检查并作为主模型授权；修复策略 `models_valid` 要求该保留次级回退 key 的 `authorization_scope` 仅含 `R3_SECONDARY_QUOTA_FALLBACK`/`R4_SECONDARY_QUOTA_FALLBACK`，最终 resolver 亦拒绝任何主角色使用保留的次级回退 key（`MODEL_NOT_AUTHORIZED_FOR_ROLE`）；新增 effective 主角色使用 Flash 拒绝用例与 CLI 策略扩展 scope 负例（`registry=PASS/validation=FAIL`）。
+2. P2：URL userinfo 密码含括号或撇号仍因分隔符截断漏检；Rust/Python 改为仅按空白切分 authority，再按最后一个 `@` 检查 userinfo 冒号，新增 `fixture(value)`/`fixture'value` URL 负例测试。
+3. P3：Python 与 Rust 对格式非法撤销列表不一致（重复撤销 id 时 Python 仍保留 id 报 `INVALID`+`REVOKED`，Rust 丢弃列表仅 `INVALID`），且年份 `0000` Rust 接受/Python 拒绝；修复 Python 非法撤销返回空集合与 `False`，Rust 拒绝 year 0000（与 Python `datetime` 一致），并补负例测试。
+4. P3：CLI §6 退出码表仍把“任意违规/未绑定”列为退出 2；更新为阻断性失败才为 2，`validation=PASS`+`authorization=AUTHORIZED` 的 `config validate/show/explain` 返回 0（不要求 `binding`；非阻断记录生命周期诊断不改变退出码）。
+
+修复后完整 Slurm 作业 `3562180` 验证 revision `839f940568af1547f6d01cb9801464d86151c70b`：Rust 107 单元 + 51 CLI + 3 exit-code，Python 38 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-3e52b0a5c98f4fa4a205ed6b5dc4efb8/release/agyflow`，SHA-256 `751c4a9e0fc78148465b02c8d880121da7f560feb04f723894bbc3848d00980a`；`MANIFEST.json` SHA-256 `f859da29c616663ee749f8da864b725d334110820164c4812b3d83923932a66f`，日志 `target/slurm-3562180.log`。当前待第六轮独立复审。
