@@ -1084,7 +1084,7 @@ fn record_key(path: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn sort_violations(violations: &mut [Violation]) {
+pub(crate) fn sort_violations(violations: &mut [Violation]) {
     violations.sort_by(|a, b| {
         let slot_rank = |path: &str| {
             profile::AUTHORIZED_SLOTS

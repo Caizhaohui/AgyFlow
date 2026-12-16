@@ -2917,20 +2917,40 @@ fn policy_failure_preserves_record_diagnostics_and_list_rows()
     f.profile("standard", VALID_PROFILE)?;
     let auth_dir = f.xdg.join("agyflow/authorizations");
     fs::create_dir_all(&auth_dir)?;
-    fs::write(auth_dir.join("bad.toml"), "schema = \"wrong\"\n")?;
+    fs::write(
+        auth_dir.join("a.toml"),
+        "schema = \"wrong\"\nid = \"auth-zulu\"\n",
+    )?;
+    fs::write(
+        auth_dir.join("z.toml"),
+        "schema = \"wrong\"\nid = \"auth-alpha\"\n",
+    )?;
     f.global(&format!(
         "schema = 2\nexpected_policy_fingerprint = \"{}\"\n",
         "0".repeat(64)
     ))?;
     let has_both = |value: &Value| -> bool {
-        value["violations"].as_array().is_some_and(|violations| {
+        let violations = value["violations"].as_array();
+        let has_both = violations.is_some_and(|violations| {
             violations
                 .iter()
                 .any(|item| item["code"] == "PROFILE_NOT_AUTHORIZED")
                 && violations
                     .iter()
                     .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
-        })
+        });
+        let record_paths: Vec<&str> = violations
+            .into_iter()
+            .flatten()
+            .filter(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+            .filter_map(|item| item["path"].as_str())
+            .collect();
+        has_both
+            && record_paths
+                == [
+                    "authorization_record.auth-alpha",
+                    "authorization_record.auth-zulu",
+                ]
     };
     for args in [
         &["config", "validate", "--profile", "standard", "--json"][..],
@@ -3855,6 +3875,36 @@ fn authorization_directory_configuration_and_path_rules_are_fail_closed()
             }),
             "{raw}"
         );
+        // Missing Profile resolution still reports malformed record-set
+        // diagnostics in diagnostic commands.
+        for args in [
+            &["config", "validate", "--json"][..],
+            &["config", "show", "--json"][..],
+            &[
+                "config",
+                "explain",
+                "--field",
+                "roles.R3_PRIMARY_DEVELOPER.model",
+                "--json",
+            ][..],
+        ] {
+            let output = f.run(args)?;
+            assert_eq!(output.status.code(), Some(2), "{raw} {args:?}");
+            let value: Value = serde_json::from_slice(&output.stdout)?;
+            assert_eq!(value["validation"], "FAIL", "{raw} {args:?}");
+            assert_eq!(value["authorization"], "NOT_AUTHORIZED", "{raw} {args:?}");
+            assert!(
+                value["violations"].as_array().is_some_and(|violations| {
+                    violations
+                        .iter()
+                        .any(|item| item["code"] == "PROFILE_NOT_RESOLVED")
+                        && violations
+                            .iter()
+                            .any(|item| item["code"] == "AUTHORIZATION_RECORD_INVALID")
+                }),
+                "{raw} {args:?}: {value}"
+            );
+        }
         // An unresolved explicit Profile still folds the global record-set
         // failure into the closed gate vocabulary.
         let gate = f.run(&["gate", "--json", "--profile", "standard"])?;

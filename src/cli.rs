@@ -882,27 +882,29 @@ fn record_supplemented_violations(
         code,
         path: path.to_owned(),
     }];
-    for item in context.snapshot.structural_violations() {
+    for item in context.snapshot.sorted_structural_violations() {
         if !violations
             .iter()
             .any(|existing| existing.code == item.code && existing.path == item.path)
         {
-            violations.push(item.clone());
+            violations.push(item);
         }
     }
+    effective::sort_violations(&mut violations);
     violations
 }
 
 fn extend_record_violations(report: &mut ConfigReport, context: &authorization::Context) {
-    for item in context.snapshot.structural_violations() {
+    for item in context.snapshot.sorted_structural_violations() {
         if !report
             .violations
             .iter()
             .any(|existing| existing.code == item.code && existing.path == item.path)
         {
-            report.violations.push(item.clone());
+            report.violations.push(item);
         }
     }
+    effective::sort_violations(&mut report.violations);
 }
 
 fn policy_summary(policy: &Policy) -> PolicySummary {
@@ -958,6 +960,7 @@ fn pipeline(
     overrides: &Overrides,
 ) -> (ConfigReport, Option<EffectiveConfig>) {
     let mut report = empty_report(command);
+    let authorization_context = authorization::Context::load(&config.authorizations, project);
     if let Some((path, sha256)) = &config.global_source {
         report.sources.push(profile::Source {
             kind: "GLOBAL",
@@ -991,6 +994,7 @@ fn pipeline(
                 report.state = "FAIL";
                 report.validation = "FAIL";
                 report.violations = violations.clone();
+                extend_record_violations(&mut report, &authorization_context);
                 return (report, None);
             }
         },
@@ -1000,6 +1004,7 @@ fn pipeline(
                 report.state = "FAIL";
                 report.validation = "FAIL";
                 report.violations = violations.clone();
+                extend_record_violations(&mut report, &authorization_context);
                 return (report, None);
             }
         },
@@ -1007,6 +1012,7 @@ fn pipeline(
     let Some(name) = name else {
         // Nothing was read, so nothing can be reported as valid.
         fail(&mut report, "PROFILE_NOT_RESOLVED", "profile");
+        extend_record_violations(&mut report, &authorization_context);
         return (report, None);
     };
     let (mut parsed, path) = match load_selected_profile(config, selection, &name) {
@@ -1015,14 +1021,17 @@ fn pipeline(
             report.state = "FAIL";
             report.validation = "FAIL";
             report.violations = violations;
+            extend_record_violations(&mut report, &authorization_context);
             return (report, None);
         }
         Err(ProfileLoadFailure::Unknown) => {
             fail(&mut report, "PROFILE_UNKNOWN", "profile");
+            extend_record_violations(&mut report, &authorization_context);
             return (report, None);
         }
         Err(ProfileLoadFailure::Path) => {
             fail(&mut report, "PROFILE_PATH_INVALID", "profile");
+            extend_record_violations(&mut report, &authorization_context);
             return (report, None);
         }
     };
@@ -1042,7 +1051,6 @@ fn pipeline(
     });
 
     stage(&mut report, "RESOLVE", &["AUTHORIZE", "BIND"]);
-    let authorization_context = authorization::Context::load(&config.authorizations, project);
     let Some(registry) = policy.checked_registry() else {
         fail(&mut report, "PROFILE_NOT_AUTHORIZED", "registry");
         extend_record_violations(&mut report, &authorization_context);

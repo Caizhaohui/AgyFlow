@@ -15,6 +15,7 @@ import os
 import re
 import tempfile
 import tomllib
+from unittest import mock
 import unicodedata
 import unittest
 from pathlib import Path
@@ -171,9 +172,22 @@ def reason_ok(value: object) -> bool:
         "credentials:",
         "authorization:",
         "authorization=",
+        "cookie=",
+        "cookie:",
+        "set-cookie=",
+        "set-cookie:",
+        "session=",
+        "sessionid=",
+        "sessionid:",
+        "session_id=",
+        "session_id:",
+        "session_cookie=",
+        "session_cookie:",
     ):
         if assignment in compact:
             return False
+    if contains_basic_credential(value):
+        return False
     for item in re.findall(r"[A-Za-z0-9_.-]+", value):
         if credential_token_like(item):
             return False
@@ -197,8 +211,76 @@ CREDENTIAL_PREFIXES = (
     "xoxr-",
     "akia",
     "bearer",
-    "basic",
 )
+
+
+def is_base64url_char(ch: str) -> bool:
+    return ch.isascii() and (ch.isalnum() or ch in "-_")
+
+
+def contains_jwt_like(token: str) -> bool:
+    for start in range(len(token)):
+        if token.startswith("eyJ", start) and (
+            start == 0 or not is_base64url_char(token[start - 1])
+        ):
+            index = start
+            while index < len(token) and is_base64url_char(token[index]):
+                index += 1
+            if index == start or index >= len(token) or token[index] != ".":
+                continue
+            index += 1
+            payload_start = index
+            while index < len(token) and is_base64url_char(token[index]):
+                index += 1
+            if (
+                index == payload_start
+                or index >= len(token)
+                or token[index] != "."
+            ):
+                continue
+            index += 1
+            signature_start = index
+            while index < len(token) and is_base64url_char(token[index]):
+                index += 1
+            if index > signature_start:
+                return True
+    return False
+
+
+def contains_basic_credential(value: str) -> bool:
+    lower = value.lower()
+    start = 0
+    while True:
+        pos = lower.find("basic", start)
+        if pos == -1:
+            return False
+        before = value[pos - 1] if pos > 0 else ""
+        after_index = pos + 5
+        after = value[after_index] if after_index < len(value) else ""
+        boundary_before = not (before.isascii() and before.isalnum())
+        boundary_after = not (after.isascii() and after.isalnum())
+        if boundary_before and boundary_after:
+            index = after_index
+            while index < len(value) and value[index] in " \t":
+                index += 1
+            if index > after_index:
+                token_start = index
+                while index < len(value) and (
+                    (value[index].isascii() and value[index].isalnum())
+                    or value[index] in "+/=-_"
+                ):
+                    index += 1
+                token = value[token_start:index]
+                looks_like_blob = len(token) >= 8 and (
+                    any(ch in "=+/" or ch.isdigit() for ch in token)
+                    or (
+                        any(ch.isupper() for ch in token)
+                        and any(ch.islower() for ch in token)
+                    )
+                )
+                if looks_like_blob:
+                    return True
+        start = pos + 5
 
 
 def credential_token_like(token: str) -> bool:
@@ -211,7 +293,7 @@ def credential_token_like(token: str) -> bool:
             ):
                 return True
             start = lower.find(prefix, start + 1)
-    return False
+    return contains_jwt_like(token)
 
 
 def id_ok(value: object) -> bool:
@@ -226,15 +308,19 @@ INT64_MIN = -(1 << 63)
 INT64_MAX = (1 << 63) - 1
 
 
-def toml_values_supported(value: object) -> bool:
-    if isinstance(value, bool):
-        return True
-    if isinstance(value, int):
-        return INT64_MIN <= value <= INT64_MAX
-    if isinstance(value, list):
-        return all(toml_values_supported(item) for item in value)
-    if isinstance(value, dict):
-        return all(toml_values_supported(item) for item in value.values())
+def toml_values_supported(root: object) -> bool:
+    stack = [root]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int):
+            if not (INT64_MIN <= value <= INT64_MAX):
+                return False
+        elif isinstance(value, list):
+            stack.extend(value)
+        elif isinstance(value, dict):
+            stack.extend(value.values())
     return True
 
 
@@ -376,6 +462,19 @@ def parse_revocations(text: str) -> tuple[set[str], bool]:
     return (ids, True) if ok else (set(), False)
 
 
+def path_has_symlink_component(path: Path) -> bool:
+    absolute = Path(os.path.abspath(os.fspath(path)))
+    current = Path(absolute.anchor or "/")
+    for part in absolute.parts[1:]:
+        current = current / part
+        try:
+            if current.is_symlink():
+                return True
+        except OSError:
+            return False
+    return False
+
+
 def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str, str, str]], bool]:
     violations: list[tuple[str, str, str]] = []
     records: list[dict] = []
@@ -385,6 +484,8 @@ def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str,
     def add_violation(item: tuple[str, str, str]) -> None:
         if item not in violations:
             violations.append(item)
+    if path_has_symlink_component(directory):
+        return [], set(), [("AUTHORIZATION_RECORD_INVALID", "", "")], False
     try:
         entries = list(directory.iterdir())
     except FileNotFoundError:
@@ -397,11 +498,16 @@ def load_records(directory: Path) -> tuple[list[dict], set[str], list[tuple[str,
             continue
         is_revoked = name_bytes == b"revoked.toml"
         error_id = "revoked" if is_revoked else ""
-        if path.is_symlink() or not path.is_file():
+        try:
+            if path.is_symlink() or not path.is_file():
+                set_ok = False
+                add_violation(("AUTHORIZATION_RECORD_INVALID", error_id, ""))
+                continue
+            raw = path.read_bytes()
+        except OSError:
             set_ok = False
             add_violation(("AUTHORIZATION_RECORD_INVALID", error_id, ""))
             continue
-        raw = path.read_bytes()
         if len(raw) > 16 * 1024:
             set_ok = False
             add_violation(("AUTHORIZATION_RECORD_INVALID", error_id, ""))
@@ -854,6 +960,88 @@ class AuthorizationGoldenTests(unittest.TestCase):
         unknown = [item for item in violations if item[0] == "ROLE_UNKNOWN"]
         self.assertEqual(len(unknown), 1, violations)
 
+    def test_basic_text_and_ids_are_not_credentials(self) -> None:
+        self.assertTrue(reason_ok("Basic smoke test completed"))
+        self.assertTrue(id_ok("auth-basic-routing"))
+        base = (ROOT / "gv1-authorize-r3r4" / "records" / "record.toml").read_text()
+        ordinary = base.replace('id = "auth-golden-gv1"', 'id = "auth-basic-routing"')
+        record, violations = parse_record(ordinary, ordinary.encode())
+        self.assertIsNotNone(record, violations)
+        self.assertEqual(violations, [])
+        reason = base.replace(
+            "golden fixture authorization", "Basic smoke test completed"
+        )
+        record, violations = parse_record(reason, reason.encode())
+        self.assertIsNotNone(record, violations)
+        revocations = (
+            'schema = "agyflow.authorization-revocations"\nversion = 1\n'
+            '[[revoked]]\nid = "auth-golden-gv1"\n'
+            'revoked_at = "2026-12-10T00:00:00Z"\nreason = "Basic smoke test completed"\n'
+        )
+        _ids, ok = parse_revocations(revocations)
+        self.assertTrue(ok)
+
+    def test_reasons_reject_session_cookies_and_jwts(self) -> None:
+        bad = (
+            "Cookie: session=fixture-cookie",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        )
+        base = (ROOT / "gv1-authorize-r3r4" / "records" / "record.toml").read_text()
+        revocation_base = (
+            'schema = "agyflow.authorization-revocations"\nversion = 1\n'
+            '[[revoked]]\nid = "auth-golden-gv1"\n'
+            'revoked_at = "2026-12-10T00:00:00Z"\nreason = "{}"\n'
+        )
+        for value in bad:
+            self.assertFalse(reason_ok(value), value)
+            record, _violations = parse_record(
+                base.replace("golden fixture authorization", value),
+                base.encode(),
+            )
+            self.assertIsNone(record, value)
+            _ids, ok = parse_revocations(revocation_base.format(value))
+            self.assertFalse(ok, value)
+
+    def test_loader_rejects_symlink_directory_and_read_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            link = directory / "linked-records"
+            link.symlink_to(
+                ROOT / "gv1-authorize-r3r4" / "records", target_is_directory=True
+            )
+            _records, _revocations, structural, set_ok = load_records(link)
+            self.assertFalse(set_ok)
+            self.assertEqual(
+                structural, [("AUTHORIZATION_RECORD_INVALID", "", "")]
+            )
+            (directory / "a.toml").write_text('schema = "wrong"\n')
+            with mock.patch.object(
+                Path, "read_bytes", side_effect=PermissionError("denied")
+            ):
+                _records, _revocations, structural, set_ok = load_records(directory)
+            self.assertFalse(set_ok)
+            self.assertEqual(
+                structural, [("AUTHORIZATION_RECORD_INVALID", "", "")]
+            )
+
+    def test_deep_dotted_key_does_not_raise(self) -> None:
+        dotted = ".".join(f"k{index}" for index in range(550))
+        base = (ROOT / "gv1-authorize-r3r4" / "records" / "record.toml").read_text()
+        text = base + dotted + " = 1\n"
+        record, violations = parse_record(text, text.encode())
+        self.assertIsNone(record)
+        self.assertEqual(len(violations), 1, violations)
+        self.assertEqual(violations[0][0], "AUTHORIZATION_RECORD_INVALID")
+        self.assertIn(violations[0][1], ("auth-golden-gv1", "[REDACTED_ID]"))
+        revocation = (
+            'schema = "agyflow.authorization-revocations"\nversion = 1\n'
+            + dotted
+            + " = 1\n"
+        )
+        ids, ok = parse_revocations(revocation)
+        self.assertFalse(ok)
+        self.assertEqual(ids, set())
+
     def test_reason_rejects_credentials_and_unicode_line_separators(self) -> None:
         self.assertTrue(reason_ok("golden fixture authorization"))
         self.assertTrue(reason_ok("本项目需使用已授权的 GLM 主路由"))
@@ -872,6 +1060,9 @@ class AuthorizationGoldenTests(unittest.TestCase):
             "see ...sk-live-secret",
             "Authorization = Basic Zm9vOmJhcg==",
             "Basic Zm9vOmJhcg==",
+            "Cookie: session=fixture-cookie",
+            "Set-Cookie: sessionid=fixture-cookie",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
             "password = secret",
             "password: fixture-value",
             '{"password":"fixture-value"}',

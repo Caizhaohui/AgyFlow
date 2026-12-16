@@ -172,6 +172,21 @@ fn violation_priority(code: &str) -> u8 {
     }
 }
 
+fn sort_record_violations(violations: &mut [Violation]) {
+    violations.sort_by(|left, right| {
+        violation_priority(left.code)
+            .cmp(&violation_priority(right.code))
+            .then_with(|| match (record_key(&left.path), record_key(&right.path)) {
+                (Some((left_id, left_slot)), Some((right_id, right_slot))) => left_id
+                    .cmp(right_id)
+                    .then_with(|| left_slot.cmp(right_slot)),
+                _ => left.path.cmp(&right.path),
+            })
+            .then_with(|| left.path.cmp(&right.path))
+            .then_with(|| left.code.cmp(right.code))
+    });
+}
+
 fn record_key(path: &str) -> Option<(&str, &str)> {
     if path == "authorization_record" {
         return Some(("", ""));
@@ -223,8 +238,10 @@ impl RecordSnapshot {
         !self.set_ok
     }
 
-    pub(crate) fn structural_violations(&self) -> &[Violation] {
-        &self.structural_violations
+    pub(crate) fn sorted_structural_violations(&self) -> Vec<Violation> {
+        let mut violations = self.structural_violations.clone();
+        sort_record_violations(&mut violations);
+        violations
     }
 
     pub(crate) fn load(settings: &AuthorizationSettings, project: &Project) -> Self {
@@ -388,18 +405,7 @@ impl RecordSnapshot {
         } else {
             None
         };
-        violations.sort_by(|left, right| {
-            violation_priority(left.code)
-                .cmp(&violation_priority(right.code))
-                .then_with(|| match (record_key(&left.path), record_key(&right.path)) {
-                    (Some((left_id, left_slot)), Some((right_id, right_slot))) => left_id
-                        .cmp(right_id)
-                        .then_with(|| left_slot.cmp(right_slot)),
-                    _ => left.path.cmp(&right.path),
-                })
-                .then_with(|| left.path.cmp(&right.path))
-                .then_with(|| left.code.cmp(right.code))
-        });
+        sort_record_violations(&mut violations);
         RecordEvaluation {
             violations,
             record_gate_ok,
@@ -1144,10 +1150,24 @@ fn reason_ok(value: &str) -> bool {
         "credentials:",
         "authorization:",
         "authorization=",
+        "cookie=",
+        "cookie:",
+        "set-cookie=",
+        "set-cookie:",
+        "session=",
+        "sessionid=",
+        "sessionid:",
+        "session_id=",
+        "session_id:",
+        "session_cookie=",
+        "session_cookie:",
     ] {
         if compact.contains(assignment) {
             return false;
         }
+    }
+    if contains_basic_credential(value) {
+        return false;
     }
     for token in value.split(|character: char| {
         !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
@@ -1159,7 +1179,7 @@ fn reason_ok(value: &str) -> bool {
     true
 }
 
-const CREDENTIAL_PREFIXES: [&str; 17] = [
+const CREDENTIAL_PREFIXES: [&str; 16] = [
     "sk-",
     "sk_",
     "ghp_",
@@ -1176,7 +1196,6 @@ const CREDENTIAL_PREFIXES: [&str; 17] = [
     "xoxr-",
     "akia",
     "bearer",
-    "basic",
 ];
 
 fn credential_token_like(token: &str) -> bool {
@@ -1189,7 +1208,85 @@ fn credential_token_like(token: &str) -> bool {
                     .and_then(|head| head.chars().next_back())
                     .is_none_or(|character| !character.is_ascii_alphanumeric())
         })
-    })
+    }) || contains_jwt_like(token)
+}
+
+fn is_base64url(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+}
+
+fn contains_jwt_like(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    for start in 0..bytes.len() {
+        if bytes[start..].starts_with(b"eyJ") && (start == 0 || !is_base64url(bytes[start - 1])) {
+            let mut index = start;
+            while index < bytes.len() && is_base64url(bytes[index]) {
+                index += 1;
+            }
+            if index == start || bytes.get(index) != Some(&b'.') {
+                continue;
+            }
+            index += 1;
+            let payload_start = index;
+            while index < bytes.len() && is_base64url(bytes[index]) {
+                index += 1;
+            }
+            if index == payload_start || bytes.get(index) != Some(&b'.') {
+                continue;
+            }
+            index += 1;
+            let signature_start = index;
+            while index < bytes.len() && is_base64url(bytes[index]) {
+                index += 1;
+            }
+            if index > signature_start {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn contains_basic_credential(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let lower = value.to_ascii_lowercase();
+    let lower_bytes = lower.as_bytes();
+    let mut search = 0;
+    while let Some(offset) = lower[search..].find("basic") {
+        let start = search + offset;
+        let boundary_before = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let after_scheme = start + 5;
+        let boundary_after =
+            after_scheme == bytes.len() || !bytes[after_scheme].is_ascii_alphanumeric();
+        if boundary_before && boundary_after && lower_bytes.get(start..start + 5) == Some(b"basic")
+        {
+            let mut index = after_scheme;
+            while index < bytes.len() && matches!(bytes[index], b' ' | b'\t') {
+                index += 1;
+            }
+            if index > after_scheme {
+                let token_start = index;
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphanumeric()
+                        || matches!(bytes[index], b'+' | b'/' | b'=' | b'-' | b'_'))
+                {
+                    index += 1;
+                }
+                let token = &value[token_start..index];
+                let looks_like_blob = token.len() >= 8
+                    && (token
+                        .bytes()
+                        .any(|byte| matches!(byte, b'=' | b'+' | b'/') || byte.is_ascii_digit())
+                        || (token.bytes().any(|byte| byte.is_ascii_uppercase())
+                            && token.bytes().any(|byte| byte.is_ascii_lowercase())));
+                if looks_like_blob {
+                    return true;
+                }
+            }
+        }
+        search = start + 5;
+    }
+    false
 }
 
 fn id_value_ok(value: &str) -> bool {
@@ -1401,6 +1498,12 @@ mod tests {
             "{violations:?}"
         );
         assert_eq!(violations[0].path, "authorization_record.[REDACTED_ID]");
+
+        // An ordinary ID containing "basic" is not a credential.
+        let ordinary = base.replace("id = \"auth-valid-record\"", "id = \"auth-basic-routing\"");
+        let (record, violations) = parse_record(&ordinary, ordinary.as_bytes());
+        assert!(violations.is_empty(), "{violations:?}");
+        assert!(record.is_some());
     }
 
     #[test]
@@ -1412,6 +1515,9 @@ mod tests {
             "see ...github_pat_SYNTHETICMARKER",
             "see ...sk-live-secret",
             "Basic Zm9vOmJhcg==",
+            "Cookie: session=fixture-cookie",
+            "Set-Cookie: sessionid=fixture-cookie",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
         ] {
             assert!(!reason_ok(value), "{value}");
         }
@@ -1432,6 +1538,20 @@ mod tests {
             let valid = "schema = \"agyflow.authorization-revocations\"\nversion = 1\n\n[[revoked]]\nid = \"auth-golden-gv1\"\nrevoked_at = \"2026-12-10T00:00:00Z\"\nreason = \"golden fixture\"\n";
             assert!(parse_revocations(valid).is_ok(), "{name}");
         }
+    }
+
+    #[test]
+    fn revocation_reasons_reject_session_cookies_and_jwts() {
+        let base = "schema = \"agyflow.authorization-revocations\"\nversion = 1\n\n[[revoked]]\nid = \"auth-golden-gv1\"\nrevoked_at = \"2026-12-10T00:00:00Z\"\n";
+        for reason in [
+            "Cookie: session=fixture-cookie",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        ] {
+            let text = format!("{base}reason = \"{reason}\"\n");
+            assert!(parse_revocations(&text).is_err(), "{reason}");
+        }
+        let valid = format!("{base}reason = \"Basic smoke test completed\"\n");
+        assert!(parse_revocations(&valid).is_ok());
     }
 
     #[test]
@@ -1503,6 +1623,7 @@ mod tests {
 
     #[test]
     fn credential_free_audit_url_userinfo_is_accepted() {
+        assert!(reason_ok("Basic smoke test completed"));
         assert!(reason_ok(
             "audit https://example.com:443?email=user@example.com"
         ));
@@ -1640,6 +1761,20 @@ mod tests {
             (
                 "reason_credential_basic_scheme",
                 base.replace("golden fixture reason", "Basic Zm9vOmJhcg=="),
+            ),
+            (
+                "reason_credential_session_cookie",
+                base.replace(
+                    "golden fixture reason",
+                    "Cookie: session=fixture-cookie",
+                ),
+            ),
+            (
+                "reason_credential_jwt",
+                base.replace(
+                    "golden fixture reason",
+                    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+                ),
             ),
             (
                 "reason_credential_assignment",
