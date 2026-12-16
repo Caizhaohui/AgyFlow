@@ -224,7 +224,30 @@ Linux 上已验证 152 passed / 6 skipped（6 项 `NATIVE_TEST_PENDING`）；Win
 | `scripts\verify.ps1` 无法执行 | 使用 `powershell -ExecutionPolicy Bypass -File ...`；确认 PowerShell 5.1+ 与 `cargo`/`rustc`/`git`/Python 在 PATH |
 | 期望交叉链接 EXE | 本批次不要求 HPC 生成 EXE；按本指南在 Windows 原生 MSVC 构建即可 |
 
-## 10. 交接检查单
+## 10. 使用 Codex CLI 辅助执行（可选）
+
+若希望由 Codex 在 Windows 上代为跑验收，可在已 checkout `feature/windows-portability` 的仓库根目录
+启动 `codex`，并粘贴以下约束清晰的提示（前提是已安装 Git for Windows、Rust MSVC 工具链与
+Python 3.11+）：
+
+```text
+You are on a Windows host in the AgyFlow repository checkout on branch
+feature/windows-portability. Perform the native acceptance steps documented in
+docs/AGYFLOW_WINDOWS_ACCEPTANCE_GUIDE.md:
+1. Run scripts\verify.ps1 with PowerShell and report source_revision,
+   target_triple, cargo_lock_sha256, binary_sha256 and manifest manifest_sha256.
+2. Run isolated security checks from section 7 using disposable fixture
+   directories only; do not modify production config, %USERPROFILE% policy,
+   policy/* files, Cargo.lock, or source code.
+3. Report failures with exact output; do not bypass checks or merge branches.
+Do not push, do not modify remote main, do not create releases, and do not
+activate production Runtime or start QuotaFlow.
+```
+
+若 Codex 发现环境缺失（例如 MSVC linker 或 Python），让它先报告缺失项与对应安装步骤，再按
+§2/§3 安装后重跑；不要让它修改安全测试或策略文件来“通过”验证。
+
+## 11. 交接检查单
 
 - [ ] `git switch feature/windows-portability` 后运行 `scripts\verify.ps1` 全绿，保存 manifest 与 SHA-256。
 - [ ] 按 §7 完成安全验收 1–9 并保存独立 fixture 记录（不提交真实用户名/内部路径）。
