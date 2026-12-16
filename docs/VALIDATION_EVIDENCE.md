@@ -357,3 +357,13 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 发现：P1 无；P2 无；阻断 P3 无。非阻断观察（本轮不要求整改）：Python `contains_basic_credential` 用全 Unicode `str.lower()` 而 Rust 用 `to_ascii_lowercase`，对会变长的 Unicode 小写（如 İ）理论上字符索引对齐可能不同；对已校验的 ASCII 凭据形态不可达、不改变任何记录判定（reason 禁控制字符，主判据为赋值标签 + 前缀 + JWT），非 §4.1 缺陷、无黄金向量覆盖；可选后续以 ASCII-only 小写做字节级对齐加固。
 
 结论：`ACCEPT`。4A-4 AgyFlow 侧步骤 1–5 实现复审闭合；Runtime v2 消费、生产记录创建与授权入口变更仍 BLOCKED/禁止，生产激活仍禁止。状态报告：AUTHORIZATION_BINDING_VALIDATED / RUNTIME_READONLY_INTERFACE_VALIDATED / PRODUCTION_ACTIVATION_BLOCKED。
+
+### Phase 5.1 — 最小真实 Rust Adapter 验证（Batch 5 第一项）
+
+随 Batch 4 收口（`BATCH4_CLOSED_WITH_USER_REVIEW_EXCEPTION`）后，按既有“隔离候选代码 + 只读接口开发”授权实施最小真实 Rust Adapter 并接线 `gate`（应用户 Batch 5 工作单第 4 节授权条款；无 Runtime v2 行为修改、无生产状态副作用）。
+
+实现要点：`DeployedRuntime` 以 binding canonical root 为信任锚，按 R2 契约冻结命令形态调用 `<root>/scripts/oma_cli.py contract <capability> --json`（仅 project-status/ownership-status/session-verify/conformance 四个只读能力；三个写能力恒 missing）；字面 python3 候选 + `env_clear` + 5s 超时 kill+reap + ≤1 MiB 输出上限；严格 JSON 校验（精确键集/状态词表/40·64 hex/绝对路径无遍历/无控制字符/身份绑定与 project 一致性）；任何失败回退到既有 `UnavailableRuntime` 逐字节相同 legacy 结果（前任 gate 字节兼容夹具原样通过）；`reason` 字段 `&'static str`→`String`（序列化形状不变）；trait `project_status` 增加 `policy_fingerprint` 参数匹配契约请求字段。
+
+Slurm 全量验证 job `3563355`，revision `ffbf8d0be27be0c50aeea70acf343cda59f1975d`：Rust 124 单元 + 60 CLI + 3 exit-code，Python 50 项，fmt/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；binary `.agyflow-verified-artifacts/agyflow-verified-93d855a8edaa4a6d98bc0c562371c780/release/agyflow`，SHA-256 `55a5c3afbebdc595a562c3a8fe0b3293cd1311045689c6498a79b771b0478245`；`MANIFEST.json` SHA-256 `52636dc7ee83b3c95e4072125f94b1bd28dcd36624aeb9f812626e250e4c92b6`，日志 `target/slurm-3563355.log`。
+
+判定用例（新增 6 个 CLI 集成测试 + 3 个适配器单测）：契约合规 fixture 四能力真实状态呈现且 gate 仍 DENY（写能力恒 missing + compatibility UNVERIFIED）；截断 JSON/超时挂起/V4.0 未知子命令全部 UNVERIFIED fail-closed；非 `contract` 调用写标记恒不存在（从不触碰可写 `status`/`tick`）；runtime 自报 BOUND 而 revision 不同由 gate 独立比对阻断 `RUNTIME_SESSION_REVISION_MISMATCH`；策略指纹不一致阻断 `RUNTIME_CONFORMANCE_POLICY_MISMATCH`；项目/根不一致解析拒绝。详见 `AGYFLOW_REAL_RUNTIME_ADAPTER_VALIDATION_REPORT.md`。状态：`RUNTIME_READONLY_ADAPTER_VALIDATED`。
