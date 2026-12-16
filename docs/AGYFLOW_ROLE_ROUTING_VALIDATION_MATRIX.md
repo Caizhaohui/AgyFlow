@@ -380,3 +380,5 @@
 | 4A-4 实现第十轮（Codex CLI，`5d336d2`/`2623e1a`/Slurm `3562851`） | `AMEND_REQUIRED`（0 P1；1 P2 + 6 P3） | P2：独立 `Basic` 方案凭据漏检；P3：`..` 悬空 XDG 别名误判缺失、TOML year 0000/大整数值范围顺序差异、Python 坏目录/非 UTF-8 文件名异常、非 UTF-8 工作树根 gate JSON 不完整、策略失败漏记录诊断及列表行、当前树验证行混写历史作业 `3558666`。修复 `8337e75` 已由 Slurm `3562858` 验证（119 单元 / 54 CLI / 3 exit-code / 46 Python，binary `a9a94948…6143`，manifest `543883e0…1ca0`），待第十一轮独立复审 |
 
 | 4A-4 实现第十一轮（Codex CLI，`8337e75`/`43bc012`/Slurm `3562858`） | `AMEND_REQUIRED`（0 P1；1 P2 + 6 P3） | P2：session-cookie 头与独立 JWT 凭据漏检；P3：`basic` 前缀误拒普通文本/ID、策略失败诊断按文件名排序、无 Profile 解析漏畸形授权目录诊断、Python 目录符号链接/读取 PermissionError 与深层点分键 RecursionError、放行条件表引用历史作业。修复 `00bd7af` 已由 Slurm `3562991` 验证（120 单元 / 54 CLI / 3 exit-code / 50 Python，binary `a1da1283…92b7`，manifest `e19b0ec6…2c1a`），待第十二轮独立复审 |
+
+| 4A-4 实现第十二轮（Qwen4 Max 于本对话，应用户指示替代额度耗尽的 GPT-6.2；`00bd7af`/`a7718d6`/Slurm `3562991`） | `ACCEPT`（0 P1；0 P2；0 阻断 P3；1 条非阻断观察） | 第十一轮 1 P2 + 6 P3 逐项核验已修复；核心不变量无回归；证据哈希/台账一致；Python 50 项只读重跑全过。非阻断观察：Python Basic 助手全 Unicode 小写 vs Rust ASCII 小写的理论索引对齐差异（对 ASCII 凭据不可达、不改判定）。4A-4 实现复审闭合；Runtime v2/生产记录/生产激活仍 BLOCKED/禁止 |

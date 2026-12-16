@@ -334,3 +334,26 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 7. P3：4A-4 放行条件表仍引用初始实现验证 `3561921`/`7983010` 未标历史；更新为当前 `3562991`/`00bd7af`（120 单元 / 54 CLI / 3 exit-code / 50 Python，binary `a1da1283…92b7`，manifest `e19b0ec6…2c1a`），原实现作业标为历史记录。
 
 修复后完整 Slurm 作业 `3562991` 验证 revision `00bd7af5f02a0d7a470aad3187df7b8604a31d31`：Rust 120 单元 + 54 CLI + 3 exit-code，Python 50 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-77be79617eaf4135b454c38df7265b4d/release/agyflow`，SHA-256 `a1da12831dcf56125c1fe6b719e927b321472fdbf39f628687e77697d6c992b7`；`MANIFEST.json` SHA-256 `e19b0ec6c0d461aa325c5ddfa01d158e22552a6d6ab9a541a40818030aca2c1a`，日志 `target/slurm-3562991.log`。当前待第十二轮独立复审。
+
+### 4A-4 实现第十二轮复审（ACCEPT，复审方式按用户指示变更）
+
+背景：GPT-6.2（`gpt-6.2-sol`）账号额度耗尽（Codex CLI 报 usage limit，重置 12:05），且第十二轮首次 Codex 运行因其插件/skill 路径并行派生复审子代理耗尽额度并在 exec 临时目录上竞态（`CreateProcess: No such file or directory`），未实际检查仓库即返回 `AMEND_REQUIRED`，该次结果作废。用户明确指示：“GPT-6.2 没有额度了，qwen4 max 替代 gpt-6.2 进行工作”“不是调用 codex，是在当前对话中执行 gpt-6.2 应该干的工作”。据此，第十二轮复审改由 Qwen4 Max 在当前 OpenCode 对话中直接执行（只读检查 + 只读重跑独立 Python 判据），替代 Codex CLI/gpt-6.2-sol；本轮不再要求独立 Codex CLI。独立性说明：复审者与先前各轮修复的实现者为同一助手，用户已接管该决定；建议 GPT 额度恢复后如需可再补一次独立 Codex CLI 复核，但按用户指示本轮不以之为闭合前提。
+
+对象：代码 `00bd7af`（`00bd7af5f02a0d7a470aad3187df7b8604a31d31`）、文档/证据 `a7718d6`。方法：read/grep/git/sha256sum 只读检查；`python3 -I -m unittest discover -s tests -p "test_*.py"` 只读重跑 50 项全过；未在对话内执行 cargo 构建/测试（HPC 规则归 Slurm），Rust 结果取自已记录的 Slurm 作业。裁决文件 `/tmp/opencode/4a4_impl_round12_verdict.md`。
+
+第十一轮 1 P2 + 6 P3 逐项核验均已真实修复：
+1. P2 session-cookie/JWT：Rust/Python 赋值表加入 cookie/set-cookie/session/sessionid/session_id/session_cookie 的 `=`/`:` 形态，JWT 三段 base64url `eyJ` 检测双语言接入 `credential_token_like`；记录/撤销/reason 负例齐全，只读探针确认 Cookie:/Set-Cookie:/独立 JWT 均拒绝。
+2. P3 `basic` 误拒：`basic` 移出通用前缀，专用 `contains_basic_credential` 仅在词边界后随空白 + 凭据 blob（≥8 且含数字/=+/ 或大小写混合）时拒绝；探针确认 “Basic smoke test completed” reason 与 `auth-basic-routing` id 放行、`Basic Zm9vOmJhcg==` 拒绝。
+3. P3 诊断排序：`sort_record_violations` 复用至 `sorted_structural_violations`，CLI 助手追加后调用 `effective::sort_violations`；a.toml=auth-zulu/z.toml=auth-alpha 断言 auth-alpha 先于 auth-zulu（validate/show/explain 与列表行）。
+4. P3 无 Profile 畸形授权目录：pipeline 入口加载记录上下文并在所有预解析失败分支附加记录诊断；三命令无 Profile 时断言 PROFILE_NOT_RESOLVED + AUTHORIZATION_RECORD_INVALID。
+5. P3 Python 文件系统健壮性：全路径 symlink 分量检查 + 逐文件 OSError（含 PermissionError）捕获；符号链接目录与 mock PermissionError 测试通过。
+6. P3 深层点分键 RecursionError：`toml_values_supported` 改迭代栈遍历；550 分量点分键记录/撤销不抛出并返回非法判定。
+7. P3 放行条件表：4A-4 行引用当前 `3562991`/`00bd7af`（120/54/3/50），`3561921`/`7983010` 标历史。
+
+核心不变量复核无回归：七码优先级、gate/contract 封闭词表无记录码、最终 M1–M10（Controller 独占/Scientist 升级/保留次级回退主模型拒绝/执行绑定唯一/回退唯一/非 GPT Reviewer 回退/scope）、记录仅替换主模型 ROUTING 等值、基线也过全局记录集门、至多一条贡献、单记录信封在 E/指纹之外、authorization 在 E/指纹之内、dirfd NOFOLLOW/原始 dot/NUL/16KiB/UTF-8/BOM/类型失败关闭/缺失 vs 错误分量/项目内拒绝/悬空 XDG（含 ..）不判缺失/§4.2 原始字节 worktree_id/≤90 天/±60s/撤销 vs 删除、TOML 1.0 方言双语言一致、AUTH-GV-1…6 一致且 GV6 Runtime v2 BLOCKED。
+
+证据核验：`target/slurm-3562991.log` source_revision=`00bd7af…`，120 单元 + 54 CLI + 3 exit-code + 50 Python，fmt/Clippy/release/隔离 smoke PASS；重算 binary SHA-256 `a1da12831dcf56125c1fe6b719e927b321472fdbf39f628687e77697d6c992b7`、manifest SHA-256 `e19b0ec6c0d461aa325c5ddfa01d158e22552a6d6ab9a541a40818030aca2c1a` 均与日志一致。台账（DEVELOPMENT_STATE 当前树验证行、绑定矩阵 §D、role-routing、roadmap、剩余工作报告、两规范状态行）一致记录第十一轮修复与本轮闭合。
+
+发现：P1 无；P2 无；阻断 P3 无。非阻断观察（本轮不要求整改）：Python `contains_basic_credential` 用全 Unicode `str.lower()` 而 Rust 用 `to_ascii_lowercase`，对会变长的 Unicode 小写（如 İ）理论上字符索引对齐可能不同；对已校验的 ASCII 凭据形态不可达、不改变任何记录判定（reason 禁控制字符，主判据为赋值标签 + 前缀 + JWT），非 §4.1 缺陷、无黄金向量覆盖；可选后续以 ASCII-only 小写做字节级对齐加固。
+
+结论：`ACCEPT`。4A-4 AgyFlow 侧步骤 1–5 实现复审闭合；Runtime v2 消费、生产记录创建与授权入口变更仍 BLOCKED/禁止，生产激活仍禁止。状态报告：AUTHORIZATION_BINDING_VALIDATED / RUNTIME_READONLY_INTERFACE_VALIDATED / PRODUCTION_ACTIVATION_BLOCKED。
