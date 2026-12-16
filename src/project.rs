@@ -1,9 +1,11 @@
 use std::{
     env, fs, io,
-    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    time::Duration,
 };
+
+use crate::{platform, process};
 
 use serde::{Serialize, Serializer};
 use sha2::{Digest, Sha256};
@@ -64,7 +66,7 @@ where
 impl Project {
     pub fn discover() -> Result<Self, Error> {
         let cwd = env::current_dir()
-            .and_then(fs::canonicalize)
+            .and_then(|path| platform::canonicalize(&path))
             .map_err(|_| Error::Directory)?;
         let inspection = git(&cwd, &["rev-parse", "--is-inside-work-tree"])?;
         if !inspection.status.success() {
@@ -91,9 +93,9 @@ impl Project {
             &cwd,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?;
-        let root = fs::canonicalize(root).map_err(|_| Error::Git)?;
-        let common = fs::canonicalize(common).map_err(|_| Error::Git)?;
-        if !cwd.starts_with(&root) || !common.is_dir() {
+        let root = platform::canonicalize(&root).map_err(|_| Error::Git)?;
+        let common = platform::canonicalize(&common).map_err(|_| Error::Git)?;
+        if !platform::path_within(&cwd, &root) || !common.is_dir() {
             return Err(Error::Git);
         }
         let head = git(&root, &["rev-parse", "--verify", "HEAD"])?;
@@ -159,37 +161,39 @@ fn git_path(root: &Path, args: &[&str]) -> Result<PathBuf, Error> {
 /// is removed, embedded newlines and non-UTF-8 bytes are preserved.
 fn git_path_bytes(bytes: &[u8]) -> Option<PathBuf> {
     let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-    if bytes.is_empty() || bytes.first() != Some(&b'/') {
+    if bytes.is_empty() {
         return None;
     }
-    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec())))
+    let value = platform::os_path_from_output(bytes);
+    if Path::new(&value).is_absolute() {
+        Some(PathBuf::from(value))
+    } else {
+        None
+    }
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Output, Error> {
     let isolate_configuration = env::var_os("AGYFLOW_TEST_ISOLATE_GIT_CONFIG").is_some();
-    git_command(root, isolate_configuration)?
-        .args(args)
-        .output()
-        .map_err(|_| Error::Git)
-}
-
-pub(crate) fn git_binary() -> Result<PathBuf, Error> {
-    [
-        "/usr/bin/git",
-        "/bin/git",
-        "/usr/local/bin/git",
-        "/opt/homebrew/bin/git",
-    ]
-    .into_iter()
-    .find_map(|path| fs::canonicalize(path).ok().filter(|exe| exe.is_file()))
+    let mut command = git_command(root, isolate_configuration)?;
+    command.args(args);
+    process::run_limited(
+        &mut command,
+        Duration::from_secs(5),
+        2 * 1024 * 1024,
+        2 * 1024 * 1024,
+    )
     .ok_or(Error::Git)
 }
 
+pub(crate) fn git_binary(project_root: &Path) -> Result<PathBuf, Error> {
+    platform::git_binary(Some(project_root)).map_err(|_| Error::Git)
+}
+
 fn git_command(root: &Path, isolate_configuration: bool) -> Result<Command, Error> {
-    let mut command = Command::new(git_binary()?);
+    let mut command = Command::new(git_binary(root)?);
     command
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", platform::git_env_path())
         .env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .current_dir(root)
@@ -197,16 +201,17 @@ fn git_command(root: &Path, isolate_configuration: bool) -> Result<Command, Erro
     if isolate_configuration {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+            .env("GIT_CONFIG_GLOBAL", platform::git_null_device());
     }
     Ok(command)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::ffi::OsStr;
 
     use super::{Path, git_command};
+    use crate::platform;
 
     #[test]
     fn git_paths_preserve_raw_bytes_and_embedded_newlines() {
@@ -221,10 +226,10 @@ mod tests {
 
     #[test]
     fn git_configuration_is_isolated_only_for_fixtures() -> Result<(), super::Error> {
-        let command = git_command(Path::new("/"), true)?;
+        let command = git_command(Path::new("/tmp"), true)?;
         for (name, expected) in [
             ("GIT_CONFIG_NOSYSTEM", "1"),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_GLOBAL", platform::git_null_device()),
         ] {
             assert!(
                 command.get_envs().any(|(key, value)| {
@@ -233,7 +238,7 @@ mod tests {
                 "missing isolated Git setting {name}"
             );
         }
-        let normal_command = git_command(Path::new("/"), false)?;
+        let normal_command = git_command(Path::new("/tmp"), false)?;
         assert!(
             normal_command
                 .get_envs()

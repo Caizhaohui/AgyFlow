@@ -10,16 +10,11 @@
 //! resolver still has to satisfy the Schema §7.2 predicate, and `gate` still
 //! appends `PROFILE_UNBOUND` because the Runtime contract has no binding.
 
-use std::{fs, os::fd::OwnedFd};
-
-use rustix::{
-    fs::{Mode, OFlags, open, openat},
-    io::Errno,
-};
 use sha2::{Digest, Sha256};
 
 use crate::{
     config::{Config, ProjectSelection},
+    platform,
     profile::{self, Profile, Violation},
     project::Project,
 };
@@ -27,15 +22,6 @@ use crate::{
 const MAX_SELECTION_BYTES: u64 = 64 * 1024;
 const DIRECTORY: &str = ".agyflow";
 const SELECTION: &str = "profile.toml";
-const DIR_FLAGS: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
-const FILE_FLAGS: OFlags = OFlags::RDONLY
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::NONBLOCK)
-    .union(OFlags::CLOEXEC);
-
 /// Where the effective Profile name came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
@@ -163,15 +149,15 @@ impl Document {
 /// Reads and structurally validates `.agyflow/profile.toml`. `None` means the
 /// file is absent; every other failure is a violation.
 fn read_selection(project: &Project) -> Result<Option<(ProjectSource, Document)>, Vec<Violation>> {
-    let root = open(&project.root, DIR_FLAGS, Mode::empty())
+    let root = platform::open_dir(&project.root)
         .map_err(|_| vec![violation("PROFILE_PATH_INVALID", "project")])?;
     let Some(directory) = open_optional(&root, DIRECTORY)? else {
         return Ok(None);
     };
-    let Some(file) = open_selection(&directory, SELECTION)? else {
+    let Some(mut file) = open_selection(&directory, SELECTION)? else {
         return Ok(None);
     };
-    let bytes = read_limited(fs::File::from(file))?;
+    let bytes = read_limited(&mut file)?;
     let text = String::from_utf8(bytes)
         .map_err(|_| vec![violation("PROFILE_SCHEMA_INVALID", "document")])?;
     if text.starts_with('\u{feff}') {
@@ -192,33 +178,34 @@ fn read_selection(project: &Project) -> Result<Option<(ProjectSource, Document)>
     parse_document(&root).map(|document| Some((source, document)))
 }
 
-fn open_optional(parent: &OwnedFd, name: &str) -> Result<Option<OwnedFd>, Vec<Violation>> {
-    match openat(parent, name, DIR_FLAGS, Mode::empty()) {
-        Ok(fd) => Ok(Some(fd)),
-        Err(Errno::NOENT) => Ok(None),
+fn open_optional(
+    parent: &platform::DirHandle,
+    name: &str,
+) -> Result<Option<platform::DirHandle>, Vec<Violation>> {
+    match platform::open_dir_child(parent, std::ffi::OsStr::new(name)) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(platform::OpenFail::Missing) => Ok(None),
         Err(_) => Err(vec![violation("PROFILE_PATH_INVALID", "profile")]),
     }
 }
 
-fn open_selection(parent: &OwnedFd, name: &str) -> Result<Option<OwnedFd>, Vec<Violation>> {
-    match openat(parent, name, FILE_FLAGS, Mode::empty()) {
-        Ok(fd) => Ok(Some(fd)),
-        Err(Errno::NOENT) => Ok(None),
+fn open_selection(
+    parent: &platform::DirHandle,
+    name: &str,
+) -> Result<Option<platform::FileHandle>, Vec<Violation>> {
+    match platform::open_file_child(parent, std::ffi::OsStr::new(name)) {
+        Ok(file) => Ok(Some(file)),
+        Err(platform::OpenFail::Missing) => Ok(None),
         Err(_) => Err(vec![violation("PROFILE_PATH_INVALID", "profile")]),
     }
 }
 
-fn read_limited(file: fs::File) -> Result<Vec<u8>, Vec<Violation>> {
-    use std::io::Read;
-    let metadata = file
-        .metadata()
-        .map_err(|_| vec![violation("PROFILE_PATH_INVALID", "profile")])?;
-    if !metadata.is_file() || metadata.len() > MAX_SELECTION_BYTES {
+fn read_limited(file: &mut platform::FileHandle) -> Result<Vec<u8>, Vec<Violation>> {
+    if !file.is_regular() || file.len().unwrap_or(MAX_SELECTION_BYTES + 1) > MAX_SELECTION_BYTES {
         return Err(vec![violation("PROFILE_PATH_INVALID", "profile")]);
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_SELECTION_BYTES + 1)
-        .read_to_end(&mut bytes)
+    let bytes = file
+        .read_to_end()
         .map_err(|_| vec![violation("PROFILE_PATH_INVALID", "profile")])?;
     if bytes.len() as u64 > MAX_SELECTION_BYTES {
         return Err(vec![violation("PROFILE_PATH_INVALID", "profile")]);

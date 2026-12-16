@@ -9,34 +9,25 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsStr,
-    fs,
-    io::Read,
-    os::fd::OwnedFd,
-    os::unix::ffi::OsStrExt,
-    path::{Component, Path, PathBuf},
+    ffi::OsString,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(all(test, unix))]
+use std::fs;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::{
     config::AuthorizationSettings,
+    platform,
     profile::{AUTHORIZED_SLOTS, KNOWN_SLOTS, Violation},
     project::Project,
 };
 
 const MAX_RECORD_BYTES: u64 = 16 * 1024;
-const DIR_FLAGS: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
-    .union(rustix::fs::OFlags::DIRECTORY)
-    .union(rustix::fs::OFlags::NOFOLLOW)
-    .union(rustix::fs::OFlags::CLOEXEC);
-const FILE_FLAGS: rustix::fs::OFlags = rustix::fs::OFlags::RDONLY
-    .union(rustix::fs::OFlags::NOFOLLOW)
-    .union(rustix::fs::OFlags::NONBLOCK)
-    .union(rustix::fs::OFlags::CLOEXEC);
-
 pub(crate) const AUTHORIZATION_RECORD_INVALID: &str = "AUTHORIZATION_RECORD_INVALID";
 pub(crate) const AUTHORIZATION_RECORD_DUPLICATE: &str = "AUTHORIZATION_RECORD_DUPLICATE";
 pub(crate) const AUTHORIZATION_RECORD_AMBIGUOUS: &str = "AUTHORIZATION_RECORD_AMBIGUOUS";
@@ -252,17 +243,17 @@ impl RecordSnapshot {
         let directory = if let Some(pinned_root) = &settings.xdg {
             if settings.xdg_missing {
                 let candidate = lexical_normalize(&settings.dir);
-                if candidate.starts_with(&project_root) {
+                if platform::path_within(&candidate, &project_root) {
                     return Self::invalid();
                 }
                 return Self::empty();
             }
             let candidate = pinned_root.join("agyflow").join("authorizations");
-            if lexical_normalize(&candidate).starts_with(&project_root) {
+            if platform::path_within(&lexical_normalize(&candidate), &project_root) {
                 return Self::invalid();
             }
             let root = match open_pinned_directory(pinned_root) {
-                Ok(Some(fd)) => fd,
+                Ok(Some(dir)) => dir,
                 Ok(None) | Err(()) => return Self::invalid(),
             };
             let Some(agyflow) = open_optional_component(&root, "agyflow") else {
@@ -279,36 +270,18 @@ impl RecordSnapshot {
             };
             authorizations
         } else {
-            let components = match custom_components(&settings.dir) {
-                Ok(components) => components,
-                Err(()) => return Self::invalid(),
-            };
-            let mut candidate = PathBuf::from("/");
-            for name in &components {
-                candidate.push(name);
-            }
-            if lexical_normalize(&candidate).starts_with(&project_root) {
+            if custom_components(&settings.dir).is_err() {
                 return Self::invalid();
             }
-            let mut current = match open_directory(Path::new("/")) {
-                Ok(fd) => fd,
-                Err(()) => return Self::invalid(),
-            };
-            let mut missing = false;
-            for name in components {
-                match rustix::fs::openat(&current, name, DIR_FLAGS, rustix::fs::Mode::empty()) {
-                    Ok(next) => current = next,
-                    Err(rustix::io::Errno::NOENT) => {
-                        missing = true;
-                        break;
-                    }
-                    Err(_) => return Self::invalid(),
-                }
+            let candidate = lexical_normalize(&settings.dir);
+            if platform::path_within(&candidate, &project_root) {
+                return Self::invalid();
             }
-            if missing {
-                return Self::empty();
+            match platform::open_absolute_dir(&settings.dir) {
+                Ok(dir) => dir,
+                Err(platform::OpenFail::Missing) => return Self::empty(),
+                Err(_) => return Self::invalid(),
             }
-            current
         };
         enumerate_directory(&directory)
     }
@@ -415,106 +388,70 @@ impl RecordSnapshot {
     }
 }
 
-fn open_directory(path: &Path) -> Result<OwnedFd, ()> {
-    rustix::fs::open(path, DIR_FLAGS, rustix::fs::Mode::empty()).map_err(|_| ())
+fn lexical_normalize(path: &Path) -> PathBuf {
+    platform::lexical_normalize(path)
 }
 
-fn open_optional_component(parent: &OwnedFd, name: &str) -> Option<Option<OwnedFd>> {
-    match rustix::fs::openat(parent, name, DIR_FLAGS, rustix::fs::Mode::empty()) {
-        Ok(fd) => Some(Some(fd)),
-        Err(rustix::io::Errno::NOENT) => Some(None),
+fn open_optional_component(
+    parent: &platform::DirHandle,
+    name: &str,
+) -> Option<Option<platform::DirHandle>> {
+    match platform::open_dir_child(parent, std::ffi::OsStr::new(name)) {
+        Ok(dir) => Some(Some(dir)),
+        Err(platform::OpenFail::Missing) => Some(None),
         Err(_) => None,
     }
 }
 
-fn open_pinned_directory(path: &Path) -> Result<Option<OwnedFd>, ()> {
-    let components = custom_components(path)?;
-    let mut current = open_directory(Path::new("/"))?;
-    for name in components {
-        match rustix::fs::openat(&current, name, DIR_FLAGS, rustix::fs::Mode::empty()) {
-            Ok(next) => current = next,
-            Err(rustix::io::Errno::NOENT) => return Ok(None),
-            Err(_) => return Err(()),
-        }
-    }
-    Ok(Some(current))
-}
-
-fn custom_components(dir: &Path) -> Result<Vec<&OsStr>, ()> {
-    let raw = dir.as_os_str().as_bytes();
-    if raw.first() != Some(&b'/') || raw.contains(&0) {
-        return Err(());
-    }
-    let mut components = Vec::new();
-    for segment in raw.split(|byte| *byte == b'/').skip(1) {
-        if segment.is_empty() {
-            continue;
-        }
-        if segment == b"." || segment == b".." {
-            return Err(());
-        }
-        components.push(OsStr::from_bytes(segment));
-    }
-    Ok(components)
-}
-
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir => normalized.push("/"),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if normalized != Path::new("/") {
-                    normalized.pop();
-                }
-            }
-            Component::Normal(part) => normalized.push(part),
-            Component::Prefix(_) => {}
-        }
-    }
-    if normalized.as_os_str().is_empty() {
-        PathBuf::from("/")
-    } else {
-        normalized
+fn open_pinned_directory(path: &Path) -> Result<Option<platform::DirHandle>, ()> {
+    platform::custom_dir_components(path)?;
+    match platform::open_absolute_dir(path) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(platform::OpenFail::Missing) => Ok(None),
+        Err(_) => Err(()),
     }
 }
 
-fn enumerate_directory(directory: &OwnedFd) -> RecordSnapshot {
+fn custom_components(dir: &Path) -> Result<Vec<OsString>, ()> {
+    platform::custom_dir_components(dir)
+}
+
+fn enumerate_directory(directory: &platform::DirHandle) -> RecordSnapshot {
     let mut snapshot = RecordSnapshot::empty();
-    let entries = match rustix::fs::Dir::read_from(directory) {
-        Ok(entries) => entries,
+    let mut names = match platform::dir_names(directory) {
+        Ok(names) => names,
         Err(_) => return RecordSnapshot::invalid(),
     };
-    let mut names = Vec::new();
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return RecordSnapshot::invalid();
-        };
-        let bytes = entry.file_name().to_bytes();
-        if bytes == b"." || bytes == b".." {
+    names.sort_by_key(|name| platform::name_sort_key(name));
+    let mut records = Vec::new();
+    for name in names {
+        if matches!(name.to_str(), Some(".") | Some("..")) {
             continue;
         }
-        if bytes.ends_with(b".toml") {
-            names.push(bytes.to_vec());
+        let display_name = name.to_string_lossy();
+        let revoked_name = name.to_str() == Some("revoked.toml");
+        if platform::case_insensitive_filenames()
+            && !revoked_name
+            && display_name.eq_ignore_ascii_case("revoked.toml")
+        {
+            snapshot.set_ok = false;
+            push_unique(
+                &mut snapshot.structural_violations,
+                AUTHORIZATION_RECORD_INVALID,
+                "authorization_record.revoked".to_owned(),
+            );
+            continue;
         }
-    }
-    names.sort();
-    let mut records = Vec::new();
-    for name_bytes in names {
-        let revoked_name = name_bytes == b"revoked.toml";
+        if !display_name.ends_with(".toml") {
+            continue;
+        }
         let error_path = if revoked_name {
             "authorization_record.revoked"
         } else {
             "authorization_record"
         };
-        let file = match rustix::fs::openat(
-            directory,
-            OsStr::from_bytes(&name_bytes),
-            FILE_FLAGS,
-            rustix::fs::Mode::empty(),
-        ) {
-            Ok(fd) => fs::File::from(fd),
+        let file = match platform::open_file_child(directory, name.as_os_str()) {
+            Ok(file) => file,
             Err(_) => {
                 snapshot.set_ok = false;
                 push_unique(
@@ -571,9 +508,9 @@ fn enumerate_directory(directory: &OwnedFd) -> RecordSnapshot {
     }
     // Directory-wide id uniqueness; duplicated ids are represented only by the
     // DUPLICATE diagnostic and do not enter per-record evaluation.
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for record in &records {
-        *counts.entry(record.id.as_str()).or_insert(0) += 1;
+        *counts.entry(record.id.clone()).or_insert(0) += 1;
     }
     let duplicate_ids: BTreeSet<String> = counts
         .iter()
@@ -595,16 +532,11 @@ fn enumerate_directory(directory: &OwnedFd) -> RecordSnapshot {
     snapshot
 }
 
-fn read_limited(mut file: fs::File) -> Result<Vec<u8>, ()> {
-    let metadata = file.metadata().map_err(|_| ())?;
-    if !metadata.is_file() || metadata.len() > MAX_RECORD_BYTES {
+fn read_limited(mut file: platform::FileHandle) -> Result<Vec<u8>, ()> {
+    if !file.is_regular() || file.len().unwrap_or(MAX_RECORD_BYTES + 1) > MAX_RECORD_BYTES {
         return Err(());
     }
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take(MAX_RECORD_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| ())?;
+    let bytes = file.read_to_end().map_err(|_| ())?;
     if bytes.len() as u64 > MAX_RECORD_BYTES {
         return Err(());
     }
@@ -1375,7 +1307,7 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::symlink;
 

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::project::Project;
+use crate::{platform, project::Project};
 
 #[derive(Serialize, Clone, Debug)]
 pub struct ProjectStatus {
@@ -243,8 +243,6 @@ const CONTRACT_CAPABILITIES: [&str; 7] = [
 
 const CONTRACT_TIMEOUT_MS: u64 = 5000;
 const CONTRACT_MAX_OUTPUT: usize = 1 << 20;
-const PYTHON_CANDIDATES: [&str; 3] = ["/usr/bin/python3", "/usr/local/bin/python3", "/bin/python3"];
-
 /// Real adapter for the deployed Runtime. It invokes the pinned
 /// `deployed_runtime_path` entry with the frozen R2 contract command shape
 /// (`oma_cli.py contract <capability> --json ...`, read-only capabilities
@@ -270,18 +268,19 @@ impl DeployedRuntime {
 
     fn entry(&self) -> Option<PathBuf> {
         let entry = self.root.as_ref()?.join("scripts").join("oma_cli.py");
-        let metadata = std::fs::symlink_metadata(&entry).ok()?;
-        if metadata.is_symlink() || !metadata.is_file() {
+        let handle = platform::open_file_path(&entry).ok()?;
+        if !handle.is_regular() {
             return None;
         }
         Some(entry)
     }
 
-    fn python(&self) -> Option<&'static str> {
-        PYTHON_CANDIDATES
-            .iter()
-            .copied()
-            .find(|candidate| std::fs::metadata(candidate).is_ok_and(|metadata| metadata.is_file()))
+    fn python_excluding(&self, project_root: Option<&Path>) -> Option<PathBuf> {
+        platform::python_candidates(self.root.as_deref())
+            .into_iter()
+            .find(|candidate| {
+                project_root.is_none_or(|root| !platform::path_within(candidate, root))
+            })
     }
 
     fn mark_observed(&self, capability: &str) {
@@ -298,11 +297,17 @@ impl DeployedRuntime {
     /// spawn error, timeout, non-zero exit, oversized or malformed output).
     /// The child is always reaped; a hung child is killed at the fixed
     /// deadline and then waited on.
-    fn contract_object(&self, capability: &str, arguments: &[(String, String)]) -> Option<Value> {
+    fn contract_object(
+        &self,
+        capability: &str,
+        arguments: &[(String, String)],
+        project_root: Option<&Path>,
+    ) -> Option<Value> {
         let entry = self.entry()?;
-        let python = self.python()?;
-        let mut command = Command::new(python);
+        let python = self.python_excluding(project_root)?;
+        let mut command = Command::new(&python);
         command
+            .arg("-I")
             .arg(&entry)
             .arg("contract")
             .arg(capability)
@@ -312,41 +317,37 @@ impl DeployedRuntime {
         }
         command
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", platform::adapter_env_path())
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut child = command.spawn().ok()?;
+        let temp = tempfile::tempfile().ok()?;
+        let child_file = temp.try_clone().ok()?;
+        command.stdout(Stdio::from(child_file));
+        let mut child = platform::spawn_probe(&mut command).ok()?;
+        let pid = child.id();
         let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if started.elapsed() >= Duration::from_millis(CONTRACT_TIMEOUT_MS) {
-                        let _killed = child.kill();
-                        let _reaped = child.wait();
-                        return None;
-                    }
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                Err(_) => {
-                    let _reaped = child.wait();
-                    return None;
-                }
-            }
-        };
-        if !status.success() {
+        let finished = platform::probe_wait_finished(
+            &mut child,
+            pid,
+            started,
+            Duration::from_millis(CONTRACT_TIMEOUT_MS),
+        );
+        let status = platform::kill_probe_tree(&mut child, pid)?;
+        if !finished || !status.success() {
             return None;
         }
-        let mut output = Vec::new();
-        if child.stdout.take()?.read_to_end(&mut output).is_err() {
+        let mut output = temp;
+        output.seek(SeekFrom::Start(0)).ok()?;
+        let mut data = Vec::new();
+        output
+            .take((CONTRACT_MAX_OUTPUT as u64) + 1)
+            .read_to_end(&mut data)
+            .ok()?;
+        if data.len() > CONTRACT_MAX_OUTPUT {
             return None;
         }
-        if output.len() > CONTRACT_MAX_OUTPUT {
-            return None;
-        }
-        let value: Value = serde_json::from_slice(&output).ok()?;
+        let value: Value = serde_json::from_slice(&data).ok()?;
         if !value.is_object() {
             return None;
         }
@@ -411,7 +412,11 @@ fn optional_path(value: &Value, key: &str) -> Result<Option<PathBuf>, ()> {
                     std::path::Component::ParentDir | std::path::Component::CurDir
                 )
             });
-            if !path.is_absolute() || traverses || text.contains('\0') {
+            if !path.is_absolute()
+                || traverses
+                || text.contains('\0')
+                || !platform::external_absolute_path_ok(path)
+            {
                 Err(())
             } else {
                 Ok(Some(PathBuf::from(text)))
@@ -712,6 +717,7 @@ impl RuntimeAdapter for DeployedRuntime {
                 ("--revision".into(), revision.to_owned()),
                 ("--policy-fingerprint".into(), fingerprint.to_owned()),
             ],
+            Some(&project.root),
         ) else {
             return unverified_project_status();
         };
@@ -739,6 +745,7 @@ impl RuntimeAdapter for DeployedRuntime {
                 ("--revision".into(), revision.to_owned()),
                 ("--policy-fingerprint".into(), fingerprint.to_owned()),
             ],
+            Some(&project.root),
         ) else {
             return unverified_ownership_status();
         };
@@ -762,6 +769,7 @@ impl RuntimeAdapter for DeployedRuntime {
                 ("--revision".into(), revision.to_owned()),
                 ("--policy-fingerprint".into(), fingerprint.to_owned()),
             ],
+            Some(&project.root),
         ) else {
             return unverified_session_status();
         };
@@ -783,6 +791,7 @@ impl RuntimeAdapter for DeployedRuntime {
                 ("--project-id".into(), project.id.clone()),
                 ("--policy-fingerprint".into(), fingerprint.to_owned()),
             ],
+            Some(&project.root),
         ) else {
             return unverified_conformance_status();
         };
@@ -1419,7 +1428,7 @@ mod deployed_probe_tmp {
             revision: Some("c".repeat(40)),
         };
         let entry = adapter.entry();
-        let python = adapter.python();
+        let python = adapter.python_excluding(None);
         println!("entry={entry:?} python={python:?}");
         let status = adapter.project_status(&project, Some(&"d".repeat(64)));
         println!("status={status:?}");
@@ -1432,6 +1441,7 @@ mod deployed_probe_tmp {
                 ("--revision".into(), "c".repeat(40)),
                 ("--policy-fingerprint".into(), "d".repeat(64)),
             ],
+            None,
         );
         println!("object={object:?}");
     }

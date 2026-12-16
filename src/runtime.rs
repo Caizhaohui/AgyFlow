@@ -1,8 +1,8 @@
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::Config;
+use crate::{config::Config, platform};
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -80,21 +80,24 @@ fn verified_runtime(
         || manifest.version != 1
         || manifest.framework_id != "ANTIGRAVITY_MULTI_AGENT_V4"
         || manifest.controller_policy != "STRICT_ANTIGRAVITY_CONTROLLER"
-        || !manifest.deployed_runtime_path.is_absolute()
+        || !platform::external_absolute_path_ok(&manifest.deployed_runtime_path)
         || !valid_revision(&manifest.release_revision)
         || !valid_revision(&manifest.audited_code_revision)
     {
         return Err("Runtime binding manifest is incompatible with V4.2");
     }
     let configured_root = manifest.deployed_runtime_path.clone();
-    let root = fs::canonicalize(configured_root.clone())
+    let root = platform::canonicalize(&configured_root)
         .map_err(|_| "Deployed runtime path is unavailable")?;
-    if root != configured_root {
+    if !platform::same_path(&root, &configured_root) {
         return Err("Deployed runtime path is not an absolute canonical path");
     }
     if let Some(configured) = &config.runtime_dir
-        && fs::canonicalize(configured).map_err(|_| "Configured runtime path is unavailable")?
-            != root
+        && !platform::same_path(
+            &platform::canonicalize(configured)
+                .map_err(|_| "Configured runtime path is unavailable")?,
+            &root,
+        )
     {
         return Err("Configured runtime path differs from the runtime binding");
     }
@@ -104,8 +107,11 @@ fn verified_runtime(
         "src/oma/lease.py",
     ]
     .into_iter()
-    .all(|file| fs::symlink_metadata(root.join(file)).is_ok_and(|metadata| metadata.is_file()))
-    {
+    .all(|file| {
+        platform::open_file_path(&root.join(file))
+            .map(|handle| handle.is_regular())
+            .unwrap_or(false)
+    }) {
         return Err("Runtime entry points are missing or not regular files");
     }
     Ok(VerifiedRuntime {

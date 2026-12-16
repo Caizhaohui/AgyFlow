@@ -8,17 +8,14 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsStr,
-    fs, io,
-    os::fd::{AsFd, OwnedFd},
-    os::unix::ffi::OsStrExt,
+    io,
     path::{Path, PathBuf},
 };
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::{config::ProfileSettings, constraints::Constraints};
+use crate::{config::ProfileSettings, constraints::Constraints, platform};
 
 pub(crate) const MAX_PROFILE_BYTES: u64 = 64 * 1024;
 const PROFILE_DOMAIN: &[u8] = b"agyflow/profile/v1\0";
@@ -291,9 +288,10 @@ pub(crate) fn load_in(
     }
     let (profiles, root) = open_profiles(settings)?;
     let file_name = format!("{name}.toml");
-    let file = open_file(&profiles, &file_name)?;
+    let file = open_file(&profiles, std::ffi::OsStr::new(&file_name))?;
     let path = root.join(&file_name).to_string_lossy().into_owned();
-    let bytes = read_limited(file).map_err(|_| LoadError::Path)?;
+    let mut file = file;
+    let bytes = read_limited(&mut file).map_err(|_| LoadError::Path)?;
     let doc = String::from_utf8(bytes)
         .map_err(|_| LoadError::Invalid(vec![violation("PROFILE_SCHEMA_INVALID", "document")]))?;
     let profile = parse(&doc, Some(name)).map_err(LoadError::Invalid)?;
@@ -302,7 +300,7 @@ pub(crate) fn load_in(
 
 /// Opens the configured Profiles directory and returns the descriptor plus the
 /// logical path prefix used in `sources[]`.
-fn open_profiles(settings: &ProfileSettings) -> Result<(OwnedFd, PathBuf), LoadError> {
+fn open_profiles(settings: &ProfileSettings) -> Result<(platform::DirHandle, PathBuf), LoadError> {
     if settings.xdg_missing {
         return Err(LoadError::Unknown);
     }
@@ -310,43 +308,28 @@ fn open_profiles(settings: &ProfileSettings) -> Result<(OwnedFd, PathBuf), LoadE
         // The canonical root was pinned once by Config::load; walk it without
         // re-canonicalising so a later symlink replacement cannot redirect us.
         let root = open_pinned_directory(pinned_root)?;
-        let agyflow = open_component(&root, "agyflow")?;
-        let profiles = open_component(&agyflow, "profiles")?;
+        let agyflow = open_component(&root, std::ffi::OsStr::new("agyflow"))?;
+        let profiles = open_component(&agyflow, std::ffi::OsStr::new("profiles"))?;
         let path = pinned_root.join("agyflow").join("profiles");
         return Ok((profiles, path));
     }
     let dir = &settings.dir;
-    let components = custom_dir_components(dir)?;
-    let mut path = PathBuf::from("/");
-    let mut current = open_directory(Path::new("/"))?;
-    for name in components {
-        current = open_component_os(&current, name)?;
-        path.push(name);
-    }
+    let _components = custom_dir_components(dir)?;
+    let path = platform::lexical_normalize(dir);
+    let current = match platform::open_absolute_dir(dir) {
+        Ok(dir) => dir,
+        Err(platform::OpenFail::Missing) => return Err(LoadError::Unknown),
+        Err(_) => return Err(LoadError::Path),
+    };
     Ok((current, path))
 }
 
 /// Opens an absolute canonical directory component-wise from `/` with
 /// `O_DIRECTORY|O_NOFOLLOW`, without re-resolving symlinks. Missing or
 /// replaced components fail closed as path defects.
-fn open_pinned_directory(path: &Path) -> Result<OwnedFd, LoadError> {
-    let components = custom_dir_components(path)?;
-    let mut current = open_directory(Path::new("/"))?;
-    for name in components {
-        current = open_component_strict(&current, name)?;
-    }
-    Ok(current)
-}
-
-fn open_component_strict(parent: impl AsFd, name: &std::ffi::OsStr) -> Result<OwnedFd, LoadError> {
-    use rustix::fs::{Mode, OFlags, openat};
-    openat(
-        parent,
-        name,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|_| LoadError::Path)
+fn open_pinned_directory(path: &Path) -> Result<platform::DirHandle, LoadError> {
+    custom_dir_components(path)?;
+    platform::open_absolute_dir(path).map_err(|_| LoadError::Path)
 }
 
 /// Validates the raw path bytes before any filesystem I/O. `Path::components`
@@ -355,22 +338,8 @@ fn open_component_strict(parent: impl AsFd, name: &std::ffi::OsStr) -> Result<Ow
 /// `PROFILE_UNKNOWN` before a later `..` was ever seen. Custom Profile
 /// directories are absolute and may contain neither `.` nor `..`; repeated or
 /// trailing slashes are ignored the same way `Path::components` does.
-fn custom_dir_components(dir: &Path) -> Result<Vec<&OsStr>, LoadError> {
-    let raw = dir.as_os_str().as_bytes();
-    if raw.first() != Some(&b'/') {
-        return Err(LoadError::Path);
-    }
-    let mut components = Vec::new();
-    for segment in raw.split(|byte| *byte == b'/').skip(1) {
-        if segment.is_empty() {
-            continue;
-        }
-        if segment == b"." || segment == b".." {
-            return Err(LoadError::Path);
-        }
-        components.push(OsStr::from_bytes(segment));
-    }
-    Ok(components)
+fn custom_dir_components(dir: &Path) -> Result<Vec<std::ffi::OsString>, LoadError> {
+    platform::custom_dir_components(dir).map_err(|_| LoadError::Path)
 }
 
 /// Canonical JSON `P` from Schema §7.1: the parsed document with the
@@ -776,13 +745,10 @@ pub(crate) fn list_in(settings: &ProfileSettings) -> Result<Vec<(String, String)
         Err(LoadError::Unknown) => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    let directory = rustix::fs::Dir::read_from(&profiles).map_err(|_| LoadError::Path)?;
+    let names_raw = platform::dir_names(&profiles).map_err(|_| LoadError::Path)?;
     let mut names = Vec::new();
-    for entry in directory {
-        let Ok(entry) = entry else {
-            return Err(LoadError::Path);
-        };
-        let Some(file_name) = entry.file_name().to_str().ok() else {
+    for file_name in names_raw {
+        let Some(file_name) = file_name.to_str() else {
             continue;
         };
         let Some(stem) = file_name.strip_suffix(".toml") else {
@@ -826,61 +792,41 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-fn open_directory(path: &Path) -> Result<OwnedFd, LoadError> {
-    use rustix::fs::{Mode, OFlags, open};
-    open(
-        path,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|_| LoadError::Path)
+fn open_component(
+    parent: &platform::DirHandle,
+    name: &std::ffi::OsStr,
+) -> Result<platform::DirHandle, LoadError> {
+    platform::open_dir_child(parent, name).map_err(open_error)
 }
 
-fn open_component(parent: impl AsFd, name: &str) -> Result<OwnedFd, LoadError> {
-    open_component_os(&parent, std::ffi::OsStr::new(name))
-}
-
-fn open_component_os(parent: impl AsFd, name: &std::ffi::OsStr) -> Result<OwnedFd, LoadError> {
-    use rustix::fs::{Mode, OFlags, openat};
-    openat(
-        parent,
-        name,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(open_error)
-}
-
-fn open_file(parent: impl AsFd, name: &str) -> Result<fs::File, LoadError> {
-    use rustix::fs::{Mode, OFlags, openat};
-    let fd = openat(
-        parent,
-        name,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(open_error)?;
-    Ok(fs::File::from(fd))
+fn open_file(
+    parent: &platform::DirHandle,
+    name: &std::ffi::OsStr,
+) -> Result<platform::FileHandle, LoadError> {
+    platform::open_file_child(parent, name).map_err(open_error)
 }
 
 /// A missing `agyflow/`, `profiles/` or `<name>.toml` means the selected
 /// Profile does not exist; every other open failure is a path defect.
-fn open_error(error: rustix::io::Errno) -> LoadError {
-    if error == rustix::io::Errno::NOENT {
-        LoadError::Unknown
-    } else {
-        LoadError::Path
+fn open_error(error: platform::OpenFail) -> LoadError {
+    match error {
+        platform::OpenFail::Missing => LoadError::Unknown,
+        _ => LoadError::Path,
     }
 }
 
-fn read_limited(file: fs::File) -> io::Result<Vec<u8>> {
-    use std::io::Read;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > MAX_PROFILE_BYTES {
+fn read_limited(file: &mut platform::FileHandle) -> io::Result<Vec<u8>> {
+    if !file.is_regular() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a regular file",
+        ));
+    }
+    let metadata_len = file.len()?;
+    if metadata_len > MAX_PROFILE_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid file"));
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_PROFILE_BYTES + 1).read_to_end(&mut bytes)?;
+    let bytes = file.read_to_end()?;
     if bytes.len() as u64 > MAX_PROFILE_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "file too large"));
     }

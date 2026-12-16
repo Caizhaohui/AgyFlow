@@ -1,17 +1,14 @@
 use std::{
     fs,
-    io::Read,
-    os::unix::fs::MetadataExt,
-    os::unix::process::CommandExt,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::mpsc,
-    thread,
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, geteuid, kill_process_group, waitid};
 use serde::Serialize;
+
+use crate::{platform, process};
 
 #[derive(Clone, Copy)]
 enum Stream {
@@ -53,73 +50,46 @@ pub fn resolve(
     home: &Path,
 ) -> Option<PathBuf> {
     let valid = |path: &Path| {
-        let canonical = fs::canonicalize(path).ok()?;
-        (!path.starts_with(project) && !canonical.starts_with(project) && is_executable(&canonical))
+        let canonical = platform::resolve_program(path)?;
+        (!platform::path_within(path, project) && !platform::path_within(&canonical, project))
             .then_some(canonical)
     };
     if let Some(path) = explicit {
         return valid(path);
     }
-    [
-        home.join(".local/bin"),
-        home.join(".opencode/bin"),
-        PathBuf::from("/usr/local/bin"),
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/opt/homebrew/bin"),
-    ]
-    .iter()
-    .find_map(|dir| valid(&dir.join(tool.name())))
+    let exe_name = format!("{}{}", tool.name(), platform::cli_executable_suffix());
+    platform::cli_candidate_dirs(home)
+        .iter()
+        .find_map(|dir| valid(&dir.join(&exe_name)))
 }
 
-fn is_executable(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    metadata.is_file()
-}
-
-fn trusted_temp_parent(parent: &Path, current_uid: u32) -> bool {
-    parent.ancestors().all(|directory| {
-        let Ok(metadata) = fs::symlink_metadata(directory) else {
-            return false;
-        };
-        let mode = metadata.mode();
-        let owned_private =
-            (metadata.uid() == 0 || metadata.uid() == current_uid) && mode & 0o022 == 0;
-        let root_sticky = metadata.uid() == 0 && mode & 0o1002 == 0o1002;
-        metadata.is_dir() && (owned_private || root_sticky)
-    })
+fn trusted_temp_parent(parent: &Path) -> bool {
+    platform::probe_scratch_parent_trusted(parent)
 }
 
 fn inside_git_repository(directory: &Path) -> bool {
     // A bare repository has no `.git` entry, so Git discovery itself decides.
     // Reuse the fixed-path resolver from project discovery; anything other
     // than an explicit "not a git repository" failure fails closed.
-    let Ok(git) = crate::project::git_binary() else {
+    let Ok(git) = crate::project::git_binary(directory) else {
         return true;
     };
-    match Command::new(git)
+    let mut command = Command::new(git);
+    command
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", platform::git_env_path())
         .env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", platform::git_null_device())
         .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
         .current_dir(directory)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-    {
-        Ok(output) => {
+        .args(["rev-parse", "--is-inside-work-tree"]);
+    match process::run_limited(&mut command, Duration::from_secs(4), 64 * 1024, 64 * 1024) {
+        Some(output) => {
             output.status.success() || !output.stderr.starts_with(b"fatal: not a git repository")
         }
-        Err(_) => true,
+        None => true,
     }
 }
 
@@ -136,27 +106,25 @@ fn has_git_marker(path: &Path) -> bool {
 }
 
 fn trusted_tempdir(project: &Path) -> Option<tempfile::TempDir> {
-    let current_uid = geteuid().as_raw();
     // Fixed scratch roots only: inherited TMPDIR may point into production
     // directories that ownership alone does not authorize for diagnostics.
-    let candidates = [
-        PathBuf::from("/tmp/opencode"),
-        PathBuf::from("/tmp"),
-        PathBuf::from("/var/tmp"),
-    ];
-    for candidate in &candidates {
-        let Ok(parent) = fs::canonicalize(candidate) else {
+    for candidate in platform::probe_scratch_roots() {
+        let Some(candidate) = candidate.to_str() else {
+            continue;
+        };
+        let candidate = PathBuf::from(candidate);
+        let Ok(parent) = platform::canonicalize(&candidate) else {
             continue;
         };
         // Reject candidates that redirect outside the approved scratch root.
-        if parent != candidate.as_path() {
+        if !platform::same_path(&parent, &candidate) {
             continue;
         }
         if !parent.is_dir()
-            || !trusted_temp_parent(&parent, current_uid)
+            || !trusted_temp_parent(&parent)
             || has_git_marker(&parent)
             || inside_git_repository(&parent)
-            || parent.starts_with(project)
+            || platform::path_within(&parent, project)
         {
             continue;
         }
@@ -279,70 +247,40 @@ fn version_number(value: &str) -> Option<String> {
 fn capture(exe: &Path, args: &[&str], home: &Path, stream: Stream) -> Option<String> {
     const MAX_BYTES: u64 = 2 * 1024 * 1024;
     const TIMEOUT: Duration = Duration::from_secs(4);
+    let temp = tempfile::tempfile().ok()?;
+    let child_file = temp.try_clone().ok()?;
     let (stdout, stderr) = match stream {
-        Stream::Stdout => (Stdio::piped(), Stdio::null()),
-        Stream::Stderr => (Stdio::null(), Stdio::piped()),
+        Stream::Stdout => (Stdio::from(child_file), Stdio::null()),
+        Stream::Stderr => (Stdio::null(), Stdio::from(child_file)),
     };
-    let mut child = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .args(args)
         .current_dir(home)
         .env_clear()
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("USERPROFILE", home)
+        .env("PATH", platform::probe_env_path())
         .env("LC_ALL", "C")
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(stdout)
-        .stderr(stderr)
-        .spawn()
-        .ok()?;
-    let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return None;
-    };
-    let pipe: Option<Box<dyn Read + Send>> = match stream {
-        Stream::Stdout => child.stdout.take().map(|pipe| Box::new(pipe) as _),
-        Stream::Stderr => child.stderr.take().map(|pipe| Box::new(pipe) as _),
-    };
+        .stderr(stderr);
+    let mut child = platform::spawn_probe(&mut command).ok()?;
+    let pid = child.id();
     let start = Instant::now();
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let reader = thread::Builder::new().spawn(move || {
-        let result = pipe.and_then(|pipe| {
-            let mut data = Vec::new();
-            pipe.take(MAX_BYTES + 1)
-                .read_to_end(&mut data)
-                .ok()
-                .filter(|len| *len as u64 <= MAX_BYTES)
-                .and_then(|_| String::from_utf8(data).ok())
-        });
-        let _ = sender.send(result);
-    });
-    let finished = reader.is_ok() && wait_without_reaping(pid, start, TIMEOUT);
-    // The group leader is still our unreaped child, so its PID cannot be reused.
-    let _ = kill_process_group(pid, Signal::KILL);
-    let status = child.wait().ok()?;
-    if finished && status.success() {
-        receiver
-            .recv_timeout(TIMEOUT.saturating_sub(start.elapsed()))
-            .ok()
-            .flatten()
-    } else {
-        None
+    let finished = platform::probe_wait_finished(&mut child, pid, start, TIMEOUT);
+    let status = platform::kill_probe_tree(&mut child, pid)?;
+    if !finished || !status.success() {
+        return None;
     }
-}
-
-fn wait_without_reaping(pid: Pid, start: Instant, timeout: Duration) -> bool {
-    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    loop {
-        match waitid(WaitId::Pid(pid), options) {
-            Ok(Some(_)) => return true,
-            Ok(None) | Err(rustix::io::Errno::INTR) if start.elapsed() < timeout => {
-                thread::sleep(Duration::from_millis(10));
-            }
-            Ok(None) | Err(_) => return false,
-        }
+    let mut output = temp;
+    output.seek(SeekFrom::Start(0)).ok()?;
+    let mut data = Vec::new();
+    output.take(MAX_BYTES + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 > MAX_BYTES {
+        return None;
     }
+    String::from_utf8(data).ok()
 }
 
 #[cfg(test)]

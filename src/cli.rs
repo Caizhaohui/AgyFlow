@@ -273,7 +273,6 @@ impl Error {
             Self::Config(config::Error::Schema) => Some("PROFILE_SCHEMA_INVALID"),
             Self::Config(config::Error::Path) => Some("PROFILE_CONFIG_INVALID"),
             Self::Config(config::Error::Home)
-            | Self::Config(config::Error::Read)
             | Self::Config(config::Error::PolicyDir)
             | Self::Project(_)
             | Self::PolicyOverride
