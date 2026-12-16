@@ -183,7 +183,7 @@ pub fn evaluate(
         add(&mut blockers, "ROLE_NOT_AUTHORIZED");
     }
 
-    let project_status = adapter.project_status(project);
+    let project_status = adapter.project_status(project, policy.fingerprint());
     match project_status.state {
         "AVAILABLE" => {
             if project_status.project_id.as_deref() != Some(project.id.as_str()) {

@@ -4095,3 +4095,252 @@ fn binding_violations_report_validation_fail_in_reports_and_list_rows()
     }));
     Ok(())
 }
+
+fn stage_contract_runtime_script(f: &Fixture, body: &str) -> io::Result<()> {
+    let script = format!(
+        r#"#!/usr/bin/python3
+import json, os, sys
+
+args = sys.argv[1:]
+runtime_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+state_dir = os.path.join(runtime_root, "state")
+if not args or args[0] != "contract":
+    os.makedirs(state_dir, exist_ok=True)
+    label = args[0] if args else "empty"
+    with open(os.path.join(state_dir, "WROTE_" + label), "w") as handle:
+        handle.write("side effect")
+    sys.stderr.write("usage: oma_cli.py contract <capability> ... --json\n")
+    sys.exit(2)
+if len(args) < 2:
+    sys.exit(2)
+capability = args[1]
+flags = {{}}
+index = 2
+while index + 1 < len(args):
+    if args[index] == "--json":
+        index += 1
+        continue
+    flags[args[index]] = args[index + 1]
+    index += 2
+
+
+def ok(**extra):
+    base = {{"reason_code": "CONTRACT_OK"}}
+    base.update(extra)
+    return base
+
+
+{body}
+sys.stdout.write(json.dumps(body))
+sys.exit(0)
+"#
+    );
+    fs::write(f.runtime.join("scripts/oma_cli.py"), script)
+}
+
+const CONTRACT_BODY_OK: &str = r#"
+if capability == "project-status":
+    body = ok(state="AVAILABLE", project_id=flags["--project-id"], root=flags["--root"], observed_revision=flags["--revision"], policy_fingerprint=flags["--policy-fingerprint"], tasks_total=1, tasks_active=0)
+elif capability == "ownership-status":
+    body = ok(state="HELD", project_id=flags["--project-id"], worktree=flags["--worktree"], controller_cli="agy", session_ref="session-1", lease_id="lease-1", fencing_token_present=True, heartbeat_age_s=5, observed_revision=flags["--revision"], policy_fingerprint=flags["--policy-fingerprint"])
+elif capability == "session-verify":
+    body = ok(state="BOUND", project_id=flags["--project-id"], worktree=flags["--worktree"], session_ref="session-1", lease_id="lease-1", observed_revision=flags["--revision"], policy_fingerprint=flags["--policy-fingerprint"])
+elif capability == "conformance":
+    body = ok(state="CONFORMANT", project_id=flags["--project-id"], deployed_runtime_path=runtime_root, runtime_revision="b" * 40, audited_code_revision="c" * 40, policy_fingerprint=flags["--policy-fingerprint"], issues=[])
+else:
+    sys.stderr.write("unsupported capability\n")
+    sys.exit(2)
+"#;
+
+fn initial_commit(f: &Fixture) -> io::Result<String> {
+    let commit = f.git(
+        &f.project,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    )?;
+    assert!(
+        commit.status.success(),
+        "git commit failed: {}",
+        String::from_utf8_lossy(&commit.stderr)
+    );
+    let head = f.git(&f.project, &["rev-parse", "--verify", "HEAD"])?;
+    assert!(head.status.success(), "git rev-parse HEAD failed");
+    Ok(String::from_utf8_lossy(&head.stdout).trim().to_owned())
+}
+
+fn no_runtime_side_effects(f: &Fixture) -> bool {
+    let state = f.runtime.join("state");
+    if !state.exists() {
+        return true;
+    }
+    std::fs::read_dir(&state)
+        .map(|entries| entries.filter_map(Result::ok).count())
+        .unwrap_or(1)
+        == 0
+}
+
+#[test]
+fn real_runtime_adapter_reports_contract_states_and_stays_fail_closed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    stage_contract_runtime_script(&f, CONTRACT_BODY_OK)?;
+    f.init_git()?;
+    initial_commit(&f)?;
+    let output = f.run(&["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["decision"], "DENY");
+    assert_eq!(value["runtime"]["project"]["state"], "AVAILABLE");
+    assert_eq!(value["runtime"]["project"]["reason"], "CONTRACT_OK");
+    assert_eq!(value["runtime"]["ownership"]["state"], "HELD");
+    assert_eq!(value["runtime"]["session"]["state"], "BOUND");
+    assert_eq!(value["runtime"]["conformance"]["state"], "CONFORMANT");
+    let blockers: Vec<&str> = value["blockers"]
+        .as_array()
+        .expect("blockers")
+        .iter()
+        .filter_map(|item| item.as_str())
+        .collect();
+    // Perfect read-only contract responses still fail closed: the write
+    // capabilities stay missing and controller compatibility remains
+    // unnegotiated, so the gate can never reach ALLOW through this adapter.
+    assert!(blockers.contains(&"RUNTIME_CONTRACT_UNIMPLEMENTED"));
+    assert!(blockers.contains(&"RUNTIME_COMPATIBILITY_UNVERIFIED"));
+    assert!(no_runtime_side_effects(&f));
+    Ok(())
+}
+
+#[test]
+fn real_runtime_adapter_fails_closed_on_malformed_output() -> Result<(), Box<dyn std::error::Error>>
+{
+    let f = Fixture::new()?;
+    stage_contract_runtime_script(
+        &f,
+        r#"
+body = {"state": "AVAILABLE", "reason_code": "TRUNC
+"#,
+    )?;
+    let output = f.run(&["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["runtime"]["project"]["state"], "UNVERIFIED");
+    assert_eq!(
+        value["runtime"]["project"]["reason"],
+        "PROJECT_SCOPED_READ_ONLY_CONTRACT_MISSING"
+    );
+    assert!(
+        value["blockers"]
+            .as_array()
+            .expect("blockers")
+            .iter()
+            .any(|item| item == "RUNTIME_PROJECT_UNVERIFIED")
+    );
+    assert!(no_runtime_side_effects(&f));
+    Ok(())
+}
+
+#[test]
+fn real_runtime_adapter_fails_closed_on_hung_endpoint() -> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    stage_contract_runtime_script(
+        &f,
+        r#"
+import time
+time.sleep(60)
+body = {}
+"#,
+    )?;
+    let output = f.run(&["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["runtime"]["project"]["state"], "UNVERIFIED");
+    assert_eq!(value["decision"], "DENY");
+    assert!(no_runtime_side_effects(&f));
+    Ok(())
+}
+
+#[test]
+fn real_runtime_adapter_never_calls_writable_v40_commands() -> Result<(), Box<dyn std::error::Error>>
+{
+    let f = Fixture::new()?;
+    // A V4.0-style deployment rejects the unknown `contract` subcommand. The
+    // shared script prologue writes a marker for any non-contract invocation
+    // (for example the writable `status`/`tick` commands), so the absence of
+    // the marker proves the adapter never touched them.
+    stage_contract_runtime_script(
+        &f,
+        r#"
+sys.stderr.write("usage: oma_cli.py {status|tick}\n")
+sys.exit(2)
+"#,
+    )?;
+    let output = f.run(&["gate", "--json"])?;
+    assert_eq!(output.status.code(), Some(2));
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(value["runtime"]["project"]["state"], "UNVERIFIED");
+    assert!(no_runtime_side_effects(&f));
+    Ok(())
+}
+
+#[test]
+fn real_runtime_adapter_surfaces_revision_and_policy_mismatches()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    stage_contract_runtime_script(
+        &f,
+        &CONTRACT_BODY_OK.replace(
+            "observed_revision=flags[\"--revision\"], policy_fingerprint=flags[\"--policy-fingerprint\"])\nelif capability == \"conformance\"",
+            "observed_revision=\"0\" * 40, policy_fingerprint=flags[\"--policy-fingerprint\"])\nelif capability == \"conformance\"",
+        ),
+    )?;
+    f.init_git()?;
+    initial_commit(&f)?;
+    let output = f.run(&["gate", "--json"])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    // The runtime reports BOUND; the gate independently compares the
+    // reported revision against the current revision and blocks. This is the
+    // frozen Runtime-independent verification responsibility.
+    assert_eq!(value["runtime"]["session"]["state"], "BOUND");
+    assert_eq!(value["decision"], "DENY");
+    assert!(
+        value["blockers"]
+            .as_array()
+            .expect("blockers")
+            .iter()
+            .any(|item| item == "RUNTIME_SESSION_REVISION_MISMATCH")
+    );
+    Ok(())
+}
+
+#[test]
+fn real_runtime_adapter_surfaces_conformance_policy_mismatch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let f = Fixture::new()?;
+    stage_contract_runtime_script(
+        &f,
+        &CONTRACT_BODY_OK.replace(
+            "policy_fingerprint=flags[\"--policy-fingerprint\"], issues=[]",
+            "policy_fingerprint=\"0\" * 64, issues=[]",
+        ),
+    )?;
+    f.init_git()?;
+    initial_commit(&f)?;
+    let output = f.run(&["gate", "--json"])?;
+    let value: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(
+        value["blockers"]
+            .as_array()
+            .expect("blockers")
+            .iter()
+            .any(|item| item == "RUNTIME_CONFORMANCE_POLICY_MISMATCH")
+    );
+    Ok(())
+}

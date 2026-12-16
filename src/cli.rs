@@ -562,7 +562,7 @@ pub fn run(args: Args) -> Result<u8, Error> {
                 initialized,
                 role,
                 revision,
-                &runtime_adapter::UnavailableRuntime,
+                &runtime_adapter::DeployedRuntime::from_root(policy.runtime.root.clone()),
             );
             let overrides_present = !role_model.is_empty() || !role_effort.is_empty();
             for blocker in authorization_profile_blockers(
