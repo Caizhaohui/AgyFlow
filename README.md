@@ -1,28 +1,115 @@
 # AgyFlow
 
-AgyFlow 是官方 Antigravity 与现有协作 Runtime 的 Rust 命令行入口。Antigravity 负责 Controller 决策，Runtime 管理任务、Worker 和所有权。当前版本提供 R1 只读诊断、R2 策略门禁与 Runtime 契约输出。
+AgyFlow 是基于官方 Antigravity CLI 的轻量、可迁移、可配置多模型协同持续开发系统的 Rust 命令行入口：Antigravity 保持唯一 Controller 决策，OMA Runtime 保留任务、Worker、quota/budget、持久任务状态与恢复的执行所有权。AgyFlow 提供 Project Profile 配置、最终有效配置解析与授权判定、确定性派发门禁、以及对 Runtime 只读状态的真实 Rust 适配器。
+
+## 当前状态
+
+| 状态 | 含义 |
+|---|---|
+| `BATCH4_CLOSED_WITH_USER_REVIEW_EXCEPTION` | 配置与授权体系（Profile → Effective Configuration → 授权记录 → 门禁）冻结收口 |
+| `RUNTIME_READONLY_ADAPTER_VALIDATED` | AgyFlow Rust 侧对 Runtime 只读契约的真实适配器已实现并通过 Slurm 全量验证 |
+| `RUNTIME_V2_IMPLEMENTATION_READY_FOR_APPROVAL` | Runtime v2 事务内复核的差距分析与最小补丁计划完成，待授权 |
+| `PRODUCTION_ACTIVATION_BLOCKED` | 生产激活保持禁止：`gate` 恒 `DENY`、`start`/`resume` 恒 `BLOCKED`、`binding = NOT_BOUND` |
+
+`gate` 返回 `DENY`、启动命令返回 `BLOCKED` 是**设计使然的安全默认**：Runtime v2 契约与生产授权记录尚未被授权启用，所有未验证状态一律 fail closed。详见 [Batch 4 收口报告](docs/AGYFLOW_BATCH4_CLOSURE_REPORT.md)。
+
+## 核心特性
+
+- **Profile → Effective Configuration**：项目 Profile（角色 → Agent/Provider/Model/effort）解析为规范化 Effective Configuration `E` 并计算 `effective_fingerprint`；支持 `--role-model` / `--role-effort` 覆盖（`--dry-run` 闩锁）与项目级 Profile 选择。
+- **授权记录（方案 B）**：独立 `authorizations/*.toml` 记录绑定 Profile/策略/约束集指纹、`project_id`、可选共享派生 `worktree_id`、有效期与撤销列表；偏离基线的主模型可由唯一有效记录逐槽位覆盖，七种 `AUTHORIZATION_RECORD_*` 诊断码按冻结优先级输出，跨语言（Rust + 独立 Python 判据）黄金向量 `AUTH-GV-1…6` 全量比对。
+- **强制安全语义 M1–M10**：Controller 独占、强制 effort、Reviewer/Developer 独立、回退链恰好且有序、Registry 授权范围、Provider 排除、Scientist 升级禁止、执行参数钳制等——授权记录只能替换主模型等值，**不能放宽**任何 M 门。
+- **确定性门禁与真实 Runtime 适配器**：`gate` 输出 `ALLOW`/`DENY` 与稳定阻断码；`DeployedRuntime` 适配器按冻结契约调用部署 Runtime 的只读 `contract` 端点（严格 JSON 校验、5s 超时、零副作用），端点缺失/异常时逐字节回退 legacy fail-closed 结果。
+- **脱敏与防泄漏**：未知键、凭据形态值、未注册模型/Agent 一律脱敏；授权记录 `id` 形似凭据即拒绝且诊断路径回落 `[REDACTED_ID]`。
+- **全量 Slurm 验证**：fmt + Clippy（`unwrap_used=deny`、`unsafe_code=forbid`）+ 124 单元 + 60 CLI + 3 exit-code + 50 Python 判据，release/隔离 smoke/artifact manifest 全部通过并绑定 revision 与二进制哈希。
+
+## 快速开始
 
 ```bash
-agyflow
-agyflow doctor --json
+# 构建
+cargo build --release
+
+# HPC：完整验证（fmt/Clippy/全部测试/release/隔离 smoke/产物 manifest）
+./scripts/submit_slurm_verify.sh
+
+# 初始化项目元数据（写入 .agyflow/project.toml；worktree 共享项目 ID）
 agyflow init
+
+# 诊断
 agyflow status --json
+agyflow doctor --json
 agyflow policy --json
+
+# 配置与授权
+agyflow config validate --profile standard --json
+agyflow config show --profile standard --json
+agyflow profiles list --json
+
+# 派发门禁与 Runtime 契约（当前恒 DENY / 契约 v1 未实现）
 agyflow gate --json
 agyflow contract --json
+
+# 候选策略只读校验
 agyflow policy --policy-dir "$PWD/policy/v4.2-candidate" --json
-agyflow start --dry-run
-agyflow resume --dry-run
 ```
 
-无参入口打印状态和可用的检查命令。项目初始化将元数据写入当前工作树根目录的 `.agyflow/project.toml`，在非 Git 目录则写入当前规范化目录下。同一仓库的 Worktree 共享项目 ID，各自保存工作目录。全局配置优先读取 `$XDG_CONFIG_HOME/agyflow/config.toml` 或 `~/.config/agyflow/config.toml`；新配置不存在时，会只读兼容旧的 `agy-collab/config.toml`。
+全局配置读取 `$XDG_CONFIG_HOME/agyflow/config.toml`（兼容旧 `agy-collab/config.toml` 只读回退），权威策略默认位于 `~/.config/ai-collaboration-v4`。示例见 [config/agyflow.example.toml](config/agyflow.example.toml)。
 
-默认策略仍读取本机发现的 `~/.config/ai-collaboration-v4`；这是现有 Runtime 的外部权威目录，不随产品改名。CLI 默认查找常见用户与系统安装目录。其他安装目录可通过全局配置的绝对可执行路径显式绑定。项目元数据仅支持身份和局部测试/HPC 声明。参见 [配置示例](config/agyflow.example.toml)。
+## 架构与安全模型
 
-`--policy-dir` 是只读覆盖，用于在不改动全局权威配置的情况下校验候选策略包。`policy/v4.2-candidate/` 已于 2026-12-08 安全迁移为全局活动策略（活动指纹 `16b73f3e042328521db1844ec2195179995bae6e987ecdba4aa78dc8b39847e2`），迁移、备份与回滚见 [R2-A 全局策略迁移](docs/R2A_GLOBAL_POLICY_MIGRATION.md)。
+```text
+Project Profile ──► Effective Configuration (E + fingerprint)
+        │                     │
+        ▼                     ▼
+ Authorization Records ──► Authorization Verification (M1–M10 + 记录集全局门)
+        │                     │
+        ▼                     ▼
+ Runtime Execution Plan ──► Worker Dispatch (OMA Runtime 所有权；v2 复核待授权)
+```
 
-`gate` 是确定性派发门禁，输出 `ALLOW` / `DENY` 与稳定阻断码；`contract` 输出 OMA Runtime 需要实现的最小只读状态、原子所有权和会话绑定接口。当前真实 Runtime 尚未实现这些接口，因此 `gate` 返回 `DENY`，`start` / `resume` 继续返回 `BLOCKED`。改名保留了 `agy-collab.*` 项目标识、策略指纹算法和 V4.2 Runtime 绑定格式，避免破坏已记录的契约。参见 [R2 策略执行](docs/R2_POLICY_ENFORCEMENT.md) 与 [Runtime 接口契约](docs/R2_RUNTIME_INTERFACE_CONTRACT.md)。
+- **Antigravity 唯一 Controller**；AgyFlow 不做派发决策，只做配置解析、授权判定与 fail-closed 门禁。
+- **Runtime 所有权**：quota/budget/dispatch/持久任务状态/recovery 属 OMA Runtime；AgyFlow 仅通过只读契约探测状态。
+- 派发前置契约与阻断码清单见 [Runtime 接口契约](docs/R2_RUNTIME_INTERFACE_CONTRACT.md)。
 
-`status` 的正常输出返回 0，启动就绪度由摘要字段表示。策略或诊断有已确认失败时返回 2。当前 `start` 和 `resume`（含 dry-run）返回 2。dry-run 的 `verified_launch_arguments` 是空列表，Runtime 尚无已验证的原子会话绑定与所有权接口。只读状态接口未验证的字段显示 `UNVERIFIED`。
+## 验证证据
 
-[重命名迁移记录](docs/AGYFLOW_RENAME_MIGRATION_REPORT.md) · [R0 审计与架构](docs/R0_AUDIT_AND_ARCHITECTURE.md) · [V4.2 策略对齐](docs/V4.2_POLICY_ALIGNMENT.md) · [R2-A 全局迁移](docs/R2A_GLOBAL_POLICY_MIGRATION.md) · [R2 策略执行](docs/R2_POLICY_ENFORCEMENT.md) · [Runtime 接口契约](docs/R2_RUNTIME_INTERFACE_CONTRACT.md) · [Runtime 执行层差异](docs/V4.2_RUNTIME_CONFORMANCE_GAP.md) · [R1 实现](docs/AGYCOLLAB_R1_IMPLEMENTATION_REPORT.md) · [R1 验证](docs/AGYCOLLAB_R1_VALIDATION_REPORT.md) · [安装与回退](docs/INSTALLATION_AND_ROLLBACK.md)
+- 最新全量验证：Slurm `3563355` @ revision `ffbf8d0`（binary `55a5c3af…478245`、manifest `52636dc7…4c92b6`）。
+- 逐轮独立复审台账（1–11 轮 Codex CLI `AMEND_REQUIRED` → 修复闭环；第 22 轮设计复审 `ACCEPT`）、第 12 轮用户特批自审例外、以及 Batch 4 收口见 [验证证据](docs/VALIDATION_EVIDENCE.md) 与 [Batch 4 收口报告](docs/AGYFLOW_BATCH4_CLOSURE_REPORT.md)。
+- 测试策略：单元 + CLI 集成 + 退出码 + 跨语言黄金向量 + 迁移边界；`unsafe_code = forbid`。
+
+## 文档索引
+
+配置与授权
+- [Profile Schema 规范](docs/AGYFLOW_PROFILE_SCHEMA_SPEC.md)（E/指纹/M1–M10/词表）
+- [授权记录规范](docs/AGYFLOW_AUTHORIZATION_RECORD_SPEC.md)（方案 B/七码/事务边界）
+- [CLI 覆盖契约](docs/AGYFLOW_CLI_OVERRIDE_CONTRACT.md)
+- [绑定验证矩阵](docs/AGYFLOW_AUTHORIZATION_BINDING_VALIDATION_MATRIX.md)
+
+Runtime
+- [Runtime 接口契约](docs/R2_RUNTIME_INTERFACE_CONTRACT.md)
+- [Runtime v2 差距分析](docs/AGYFLOW_RUNTIME_V2_GAP_ANALYSIS.md)
+- [真实 Runtime Adapter 验证报告](docs/AGYFLOW_REAL_RUNTIME_ADAPTER_VALIDATION_REPORT.md)
+
+计划与治理
+- [Batch 4 收口报告](docs/AGYFLOW_BATCH4_CLOSURE_REPORT.md)
+- [Batch 5 最小实现计划](docs/AGYFLOW_BATCH5_MINIMAL_IMPLEMENTATION_PLAN.md)
+- [Profile-aware 路由计划](docs/AGYFLOW_PROFILE_AWARE_ROUTING_PLAN.md)
+- [Batch 6 MVP 验收计划](docs/AGYFLOW_BATCH6_MVP_ACCEPTANCE_PLAN.md)
+- [Runtime 授权请求](docs/AGYFLOW_RUNTIME_AUTHORIZATION_REQUEST.md)
+
+历史与审计
+- [R0 审计与架构](docs/R0_AUDIT_AND_ARCHITECTURE.md) · [R2 策略执行](docs/R2_POLICY_ENFORCEMENT.md) · [R2-A 全局策略迁移](docs/R2A_GLOBAL_POLICY_MIGRATION.md) · [V4.2 策略对齐](docs/V4.2_POLICY_ALIGNMENT.md) · [V4.2 Runtime 执行层差异](docs/V4.2_RUNTIME_CONFORMANCE_GAP.md) · [安装与回退](docs/INSTALLATION_AND_ROLLBACK.md) · [决策日志](docs/DECISION_LOG.md) · [开发状态](docs/DEVELOPMENT_STATE.md)
+
+## 仓库结构与边界
+
+```text
+src/                 Rust CLI（profile/effective/authorization/gate/runtime_adapter/contract/…）
+config/              示例与候选配置
+constraints/         v4.2 嵌入约束集（指纹冻结）
+policy/              v4.2 候选策略包（ROUTING / MODEL_REGISTRY / POLICY / RUNTIME_BINDING）
+scripts/             Slurm 提交与全量验证脚本、策略迁移工具
+tests/               Rust 集成测试 + 跨语言黄金向量 + Python 独立判据
+docs/                规范、验证矩阵、证据与计划文档
+native-plugin/       Antigravity 原生插件清单
+```
+
+安全边界：不创建生产授权记录、不变更生产授权入口、不改生产 Runtime 状态、不做生产 Worker dispatch、不进行活动策略迁移；二进制发布仅经 Slurm 验证产物；`Cargo.lock` 入库。
