@@ -321,3 +321,16 @@ agy-collab contract : agy-collab.runtime-contract v1 UNIMPLEMENTED
 7. P3：`DEVELOPMENT_STATE` 当前树验证行把 revision `5d336d2` 与历史作业 `3558666`（绑定 `7633e3e`）混写；改为当前作业 `3562858` 开头并单独标注历史基线作业。
 
 修复后完整 Slurm 作业 `3562858` 验证 revision `8337e7502deda8feb3dbef3c90033f9d39b12844`：Rust 119 单元 + 54 CLI + 3 exit-code，Python 46 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-4f843fd6b3d842218d3db730f8c820a3/release/agyflow`，SHA-256 `a9a949486d3592b716e13769332014ba78285f04df2465296147894885c26143`；`MANIFEST.json` SHA-256 `543883e0d43dd2230f4f5096f6628c22087665ea8340c99a4377647d608c1ca0`，日志 `target/slurm-3562858.log`。当前待第十一轮独立复审。
+
+### 4A-4 实现第十一轮独立复审与修复
+
+第十一轮独立 Codex CLI 复审（模型 `gpt-6.2-sol`，effort high，只读；对象 `8337e75`/`43bc012`，日志/裁决 `/tmp/opencode/4a4_impl_round11_log.txt`、`/tmp/opencode/4a4_impl_round11_verdict.md`）判 `AMEND_REQUIRED`（0 P1；1 P2 + 6 P3），确认第十轮独立 `Basic` 方案、`..` 悬空 XDG 别名、TOML year 0000/大整数值范围、Python 原始字节目录枚举、非 UTF-8 工作树根 lossy 序列化、策略预失败记录诊断与当前树验证行分离修复均生效：
+1. P2：记录/撤销 reason 仍接受可识别凭据——合成 session-cookie 头与独立 JWT 形态令牌均通过；Rust/Python 赋值列表加入 `cookie=`/`cookie:`/`set-cookie=`/`set-cookie:`/`session=`/`sessionid=`/`session_id=`/`session_cookie=` 等，令牌检测加入 `eyJ` 三段 base64url JWT 形态；新增记录、撤销与 `reason_ok` 双语言负例。
+2. P3：`basic` 作为无条件前缀会误拒普通审计文本 `Basic smoke test completed` 与合法 `id = "auth-basic-routing"`；从通用前缀移除 `basic`，改为仅当 `basic` 词边界后跟随空白与凭据形态 blob（长度 ≥8 且含数字/`=+/` 或大小写混合）时拒绝；新增正例 reason/ID/修订记录与 Basic 方案负例保留。
+3. P3：策略指纹不匹配时早期响应与 `profiles list` 行按文件名顺序附加记录结构诊断，未满足 §11 优先级→记录 id→槽位排序；`RecordSnapshot::sorted_structural_violations` 复用统一排序，`record_supplemented_violations`/`extend_record_violations` 追加后调用 `effective::sort_violations`；CLI 回归测试以 `a.toml`=auth-zulu、`z.toml`=auth-alpha 断言输出序为 auth-alpha→auth-zulu。
+4. P3：无 Profile 解析时 `config validate/show/explain` 提前返回仅报 `PROFILE_NOT_RESOLVED`，漏掉畸形授权目录路径的 `AUTHORIZATION_RECORD_INVALID`；pipeline 提前加载记录上下文并在所有预解析失败分支（选择缺陷、无解析名、Profile 未知/路径/非法）追加并排序记录结构诊断；CLI 测试覆盖三命令。
+5. P3：Python 验证器经目录符号链接加载 GV1 返回 `AUTHORIZED`、且记录读取 `PermissionError` 未转为 `INVALID`；`load_records` 增加全路径分量 symlink 检查与逐文件 `OSError` 捕获，新增符号链接目录与 mock `PermissionError` 测试。
+6. P3：Python `toml_values_supported` 递归遍历在深层点分键（550 分量）触发 `RecursionError` 而非返回判定；改为显式栈迭代遍历，新增深层点分键记录/撤销不抛出测试并放宽记录 id 形态断言。
+7. P3：4A-4 放行条件表仍引用初始实现验证 `3561921`/`7983010` 未标历史；更新为当前 `3562991`/`00bd7af`（120 单元 / 54 CLI / 3 exit-code / 50 Python，binary `a1da1283…92b7`，manifest `e19b0ec6…2c1a`），原实现作业标为历史记录。
+
+修复后完整 Slurm 作业 `3562991` 验证 revision `00bd7af5f02a0d7a470aad3187df7b8604a31d31`：Rust 120 单元 + 54 CLI + 3 exit-code，Python 50 项，格式/Clippy/release/隔离 smoke/artifact manifest 全部 PASS；发布 binary `.agyflow-verified-artifacts/agyflow-verified-77be79617eaf4135b454c38df7265b4d/release/agyflow`，SHA-256 `a1da12831dcf56125c1fe6b719e927b321472fdbf39f628687e77697d6c992b7`；`MANIFEST.json` SHA-256 `e19b0ec6c0d461aa325c5ddfa01d158e22552a6d6ab9a541a40818030aca2c1a`，日志 `target/slurm-3562991.log`。当前待第十二轮独立复审。
