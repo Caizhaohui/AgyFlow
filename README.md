@@ -10,6 +10,7 @@ AgyFlow 是基于官方 Antigravity CLI 的轻量、可迁移、可配置多模�
 | `RUNTIME_READONLY_ADAPTER_VALIDATED` | AgyFlow Rust 侧对 Runtime 只读契约的真实适配器已实现并通过 Slurm 全量验证 |
 | `RUNTIME_V2_IMPLEMENTATION_READY_FOR_APPROVAL` | Runtime v2 事务内复核的差距分析与最小补丁计划完成，待授权 |
 | `PRODUCTION_ACTIVATION_BLOCKED` | 生产激活保持禁止：`gate` 恒 `DENY`、`start`/`resume` 恒 `BLOCKED`、`binding = NOT_BOUND` |
+| `WINDOWS_PORTABILITY_IMPLEMENTATION_COMPLETE` / `WINDOWS_TARGET_CHECK_VALIDATED` / `WINDOWS_CANDIDATE_PUBLISHED` | Windows 跨平台移植（Batch W，分支 `feature/windows-portability` 已发布）：PAL + Windows 安全文件系统/进程/发现适配；W7.1 独立 Codex 复审 9 项发现已最小修复；Linux Slurm `3565168`（124/60/3/50）与 MSVC/GNU 检查/Clippy `3565180` 通过；交叉 release 链接为可选非必要项（历史阻塞记录保留）；原生验收待用户在 Windows 运行 `scripts\verify.ps1`（`WINDOWS_NATIVE_ACCEPTANCE_PENDING`）；OMA 只读候选已恢复并本地隔离适配（未发布），可写 Runtime 未激活 |
 
 `gate` 返回 `DENY`、启动命令返回 `BLOCKED` 是**设计使然的安全默认**：Runtime v2 契约与生产授权记录尚未被授权启用，所有未验证状态一律 fail closed。详见 [Batch 4 收口报告](docs/AGYFLOW_BATCH4_CLOSURE_REPORT.md)。
 
@@ -50,6 +51,9 @@ agyflow contract --json
 
 # 候选策略只读校验
 agyflow policy --policy-dir "$PWD/policy/v4.2-candidate" --json
+
+# Windows 原生验证（来自仓库根目录）
+# powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 ```
 
 全局配置读取 `$XDG_CONFIG_HOME/agyflow/config.toml`（兼容旧 `agy-collab/config.toml` 只读回退），权威策略默认位于 `~/.config/ai-collaboration-v4`。示例见 [config/agyflow.example.toml](config/agyflow.example.toml)。
@@ -95,6 +99,12 @@ Runtime
 - [Profile-aware 路由计划](docs/AGYFLOW_PROFILE_AWARE_ROUTING_PLAN.md)
 - [Batch 6 MVP 验收计划](docs/AGYFLOW_BATCH6_MVP_ACCEPTANCE_PLAN.md)
 - [Runtime 授权请求](docs/AGYFLOW_RUNTIME_AUTHORIZATION_REQUEST.md)
+
+Windows 移植（Batch W）
+- [Windows 平台审计](docs/AGYFLOW_WINDOWS_PORTABILITY_AUDIT.md)
+- [Windows 实现报告](docs/AGYFLOW_WINDOWS_IMPLEMENTATION_REPORT.md)
+- [跨平台验证报告](docs/AGYFLOW_CROSS_PLATFORM_VALIDATION_REPORT.md)
+- [Windows 原生验收指南](docs/AGYFLOW_WINDOWS_ACCEPTANCE_GUIDE.md)
 
 历史与审计
 - [R0 审计与架构](docs/R0_AUDIT_AND_ARCHITECTURE.md) · [R2 策略执行](docs/R2_POLICY_ENFORCEMENT.md) · [R2-A 全局策略迁移](docs/R2A_GLOBAL_POLICY_MIGRATION.md) · [V4.2 策略对齐](docs/V4.2_POLICY_ALIGNMENT.md) · [V4.2 Runtime 执行层差异](docs/V4.2_RUNTIME_CONFORMANCE_GAP.md) · [安装与回退](docs/INSTALLATION_AND_ROLLBACK.md) · [决策日志](docs/DECISION_LOG.md) · [开发状态](docs/DEVELOPMENT_STATE.md)

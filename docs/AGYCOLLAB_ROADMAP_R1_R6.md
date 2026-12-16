@@ -75,3 +75,7 @@
 本轮授权覆盖 R2-C / 4A 的**设计与契约冻结**，以及既有 R2-B 硬化维护。OMA 源码修改范围仍为 `adapter_and_contract_only`。
 
 在 Runtime 实现只读项目状态、原子所有权、会话绑定与 conformance 报告之前，不启用任何真实会话或调度；`gate` 保持 `DENY`，`start` / `resume` 保持 `BLOCKED`。
+
+## Batch W — Windows 跨平台移植
+
+分支 `feature/windows-portability`（持久化 worktree `07_agyflow-windows`，起点 `4d944c6`，已推送至现有 GitHub 仓库，未合并 `main`）：AgyFlow 侧实现完成（PAL、Windows 安全文件系统/进程/发现、`tests/windows_smoke.rs`、隔离 `scripts/verify.ps1`），W7.1 独立 Codex CLI 复审针对 `e2ecbaf` 判 `AMEND_REQUIRED`（9 项确认发现），全部在最终代码 `3e656e7` 最小修复；Slurm `3565168` Linux 回归 PASS（124/60/3/50 = 237，与基线一致）、`3565180` MSVC+GNU check/clippy PASS；交叉 release 链接为可选非必要项（历史 `3565025` 阻塞记录保留）。W7.2 从持久化副本恢复精确候选 `abc0c1f`；W7.3 在本地隔离仓库 `08_oma-runtime-windows` 提交 `d83f634` 完成只读契约最小 Windows 适配（Slurm `3565181`：152 passed / 6 skipped，Windows-only 测试 `NATIVE_TEST_PENDING`；未发布 OMA 源码，未触碰活动 Runtime，可写执行层与 Runtime v2 未授权）。状态：`WINDOWS_PORTABILITY_IMPLEMENTATION_COMPLETE` / `WINDOWS_TARGET_CHECK_VALIDATED` / `LINUX_REGRESSION_VALIDATED` / `WINDOWS_CANDIDATE_PUBLISHED` / `WINDOWS_NATIVE_ACCEPTANCE_PENDING` / `OMA_RUNTIME_SOURCE_RECOVERY_STATUS=RECOVERED_ABC0C1F` / `OMA_WINDOWS_PORTABILITY_STATUS=READONLY_CANDIDATE_LINUX_VALIDATED_NATIVE_TEST_PENDING` / `RUNTIME_V2_STATUS=RUNTIME_V2_IMPLEMENTATION_READY_FOR_APPROVAL` / `QUOTAFLOW_PILOT_PENDING` / `PRODUCTION_ACTIVATION_BLOCKED`；AgyFlow 侧停在 `READY_FOR_WINDOWS_NATIVE_ACCEPTANCE`，待用户在真实 Windows 运行 `scripts\verify.ps1` 与安全验收后启动 QuotaFlow 试点。

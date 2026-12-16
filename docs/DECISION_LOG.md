@@ -71,3 +71,10 @@
 | 2026-12-16 | Phase 5.1 真实 Rust Adapter 失败路径回退 legacy 逐字节结果 | 保持前任 gate 字节兼容夹具与既有消费方零破坏；真实端点缺失时行为与旧版完全一致，端点可用时呈现真实状态 | 兼容性/fail-closed | 实现并验证（`ffbf8d0`/`3563355`） |
 | 2026-12-16 | `RuntimeAdapter::project_status` 增加 `policy_fingerprint` 参数；runtime 状态结构 `reason` 改 `String` | 匹配 R2 契约请求字段；JSON 序列化形状不变；状态词表仍为封闭集合 | 接口对齐 | 实现并验证 |
 | 2026-12-16 | Runtime v2 实施（GAP P1–P4）与 Batch 6 真实派发暂缓，待授权请求批复 | 现有授权仅覆盖差距分析与计划；生产激活保持禁止 | 授权边界 | 生效 |
+| 2026-12-16 | Batch W Windows 移植采用单一 PAL（`platform.rs` + unix/windows 后端），不 fork；Windows 无 dirfd 时以盘符根逐分量全祖先句柄链 + reparse 句柄拒绝 + 只读/不含 DELETE 共享模式 + canonical 等式替代 | 维持一套源码与同一安全契约；无法证明的残余竞态失败关闭并列入原生验收 | 安全/可维护性 | 实现并 W7.1 复审修复（`3e656e7`） |
+| 2026-12-16 | Windows 发布采用 temp `create_new`+`sync_all`+`hard_link` 无覆盖协议，替代 `rename` 替换 | 保证并发初始化不覆盖既有有效文件；目录 flush 仍记为 advisory 偏差 | 并发安全 | 实现并验证（Linux 回归/Windows 交叉检查） |
+| 2026-12-16 | W7.1 独立 Codex CLI `gpt-6.2-sol` HIGH 复审隔离修复结果：对 `e2ecbaf` 判 `AMEND_REQUIRED`（9 项确认发现），全部在 `3e656e7` 最小修复，不再开启多轮设计复审 | 独立复审发现真实启动路径/并发/进程/隔离缺陷；按用户指令最小修复并 Slurm 重验 | 独立审查 | 已完成一轮独立复审与修复；修复后独立复审未执行，Windows 原生待验收 |
+| 2026-12-16 | W7.2 从持久化 `oma-trackb-abc0c1f` 副本恢复精确历史候选 `abc0c1f` 至本地 `08_oma-runtime-windows`；不伪造 revision、不触碰活动 Runtime | 候选源码实际存在且 refs/objects/集成证据哈希匹配；恢复优于重建 | 源码恢复 | `OMA_RUNTIME_SOURCE_RECOVERY_STATUS=RECOVERED_ABC0C1F` |
+| 2026-12-16 | W7.3 OMA 仅实施隔离只读契约的最小 Windows 平台适配（`d83f634`）；不发布 OMA 源码、不修改写状态机/lease/dispatch/预算/配额语义、不激活生产 | 既有授权仅覆盖隔离只读切片；可写执行层 Windows 化与 Runtime v2 需新授权 | 授权边界 | Linux 152 passed/6 skipped（Windows 测试 `NATIVE_TEST_PENDING`）；原生待验收 |
+| 2026-12-16 | Batch W 最终交叉 release 链接改为可选非必要项（由用户 Windows 原生 MSVC 构建），保留历史真实阻塞记录；分支 `feature/windows-portability` 通过隐私扫描后仅推送该分支，无 main merge/force push/release | 用户明确指示；Linux 回归/Windows 目标检查/独立复审修复完成，生产激活与 QuotaFlow 仍未启动 | 发布边界 | AgyFlow 侧停在 `READY_FOR_WINDOWS_NATIVE_ACCEPTANCE` |
+
